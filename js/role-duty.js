@@ -1,7 +1,7 @@
 /**
- * js/role-duty.js
+ * js/role-duty.js (v3)
  * หน้างานจริงของ ครูเวรประจำวัน และ ครูกีฬาปรับพฤติกรรม
- * 3 แท็บ: ป้อมยาม (ไป-กลับ) · รับส่ง 6 หอ · กีฬาเย็น
+ * - แก้ปัญหาช่องค้นหาหลุดโฟกัสขณะพิมพ์ในทั้งหน้าป้อมยามและแผงเพิ่มเด็กกีฬาเย็น
  */
 import { FB } from './firebase-core.js';
 import { addDoc, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
@@ -14,8 +14,8 @@ export const DutyRole = {
   app: null,
   isSportOnly: false,
   dateISO: todayISO(),
-  tab: 'gate', // 'gate' | 'dorms' | 'sport'
-  gateMode: 'in', // 'in' | 'out'
+  tab: 'gate',
+  gateMode: 'in',
   search: '',
   dayStudents: [],
   dormStudentsMap: {},
@@ -95,9 +95,17 @@ export const DutyRole = {
     else this.renderSportTab(root);
   },
 
-  /* ========================================================================
-   * แท็บ 1: ป้อมยาม (รับเข้าเช้า + ส่งกลับเย็น 16:00 เด็กไป-กลับ)
-   * ======================================================================== */
+  filterGateDomList(qVal) {
+    this.search = qVal;
+    const q = qVal.trim().toLowerCase();
+    const box = document.getElementById('dutyGateList');
+    if (!box) return;
+    box.querySelectorAll('[data-gate-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
   renderGateTab(root) {
     const recs = this.gateDoc?.records || {};
     const q = this.search.trim().toLowerCase();
@@ -108,9 +116,7 @@ export const DutyRole = {
       return r && ['PRESENT','LATE'].includes(r.status) && !r.dismissed && !r.earlyLeave && !r.inInfirmary;
     });
 
-    const shown = (this.gateMode === 'out' ? waitingOut : this.dayStudents).filter(st =>
-      !q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)
-    );
+    const baseList = this.gateMode === 'out' ? waitingOut : this.dayStudents;
 
     root.innerHTML = `
       <div class="space-y-4">
@@ -131,17 +137,21 @@ export const DutyRole = {
           </div>
         </section>
 
+        <!-- ช่องค้นหาแยกจากกล่องรายการเพื่อไม่ให้หลุดโฟกัส -->
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-          <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DUTY.search=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+          <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DUTY.filterGateDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
         </div>
 
-        <section class="space-y-2.5">
-          ${shown.map(st => {
+        <section id="dutyGateList" class="space-y-2.5">
+          ${baseList.map(st => {
             const r = recs[st.id];
             const arrived = r && ['PRESENT','LATE'].includes(r.status);
+            const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
+            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+
             return `
-              <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card flex items-center justify-between gap-2">
+              <div data-gate-row data-hay="${esc(hay)}" ${hide} class="bg-white rounded-3xl border border-line p-3.5 shadow-card flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
@@ -297,9 +307,6 @@ export const DutyRole = {
     await updateDailySummaryDay(this.dateISO, { total: this.dayStudents.length, present, late, absent });
   },
 
-  /* ========================================================================
-   * แท็บ 2: รับส่งนักเรียนทั้ง 6 หอนอน (เช้าเข้าเรียน / เย็นส่งกลับหอ)
-   * ======================================================================== */
   renderDormsHandoffTab(root) {
     root.innerHTML = `
       <div class="space-y-3 text-xs">
@@ -349,9 +356,6 @@ export const DutyRole = {
     this.app.toast(`บันทึก${period === 'morning' ? 'รับเข้าชั้นเรียน' : 'ส่งกลับหอนอน'} หอ${getDorm(dormId).short} แล้วค่ะ`, 'success');
   },
 
-  /* ========================================================================
-   * แท็บ 3: กีฬาปรับพฤติกรรมเย็น (เช็คชื่อลงสนาม + ส่งกลับหอนอน)
-   * ======================================================================== */
   renderSportTab(root) {
     const entries = this.sportDoc?.entries || [];
     const active = entries.filter(e => !e.sentToDorm);
@@ -405,32 +409,38 @@ export const DutyRole = {
     `;
   },
 
+  /* แผงเพิ่มเด็กกีฬาเย็น: แยก <input> ออกจากกล่องผลลัพธ์เพื่อให้พิมพ์ต่อเนื่องได้ไม่เด้งหลุด */
   openAddSportSheet() {
     this.sportAddSearch = '';
-    this.renderAddSportSheet();
-  },
-
-  renderAddSportSheet() {
-    const allBoarders = DORMS.flatMap(dm => this.dormStudentsMap[dm.id] || []);
-    const existingIds = new Set((this.sportDoc?.entries || []).map(e => e.studentId));
-    const q = this.sportAddSearch.trim().toLowerCase();
-    const list = allBoarders.filter(st => !existingIds.has(st.id) && (!q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q))).slice(0, 30);
-
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
         <h3 class="font-display font-bold text-base text-ink">เพิ่มนักเรียนเข้ากีฬาเย็น</h3>
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-2.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
-        <input type="text" value="${esc(this.sportAddSearch)}" oninput="window.ROLE_DUTY.sportAddSearch=this.value;window.ROLE_DUTY.renderAddSportSheet();" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-        ${list.map(st => `
-          <button onclick="window.ROLE_DUTY.addStudentToSport('${esc(st.id)}','${esc(st.dormId)}')" class="w-full p-3 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
-            <div><p class="font-semibold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div>
-            <span class="px-2.5 py-1 rounded-xl bg-orange-50 text-orange-700 font-semibold">+ เพิ่ม</span>
-          </button>
-        `).join('') || '<p class="text-center text-muted py-6">ไม่พบรายชื่อนักเรียนประจำ</p>'}
+        <input type="text" value="" oninput="window.ROLE_DUTY.updateAddSportList(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
+        <div id="dutySportAddList" class="space-y-2"></div>
       </div>
     `, false);
+    this.updateAddSportList('');
+  },
+
+  updateAddSportList(qVal) {
+    this.sportAddSearch = qVal;
+    const box = document.getElementById('dutySportAddList');
+    if (!box) return;
+    const allBoarders = DORMS.flatMap(dm => this.dormStudentsMap[dm.id] || []);
+    const existingIds = new Set((this.sportDoc?.entries || []).map(e => e.studentId));
+    const q = qVal.trim().toLowerCase();
+    const list = allBoarders.filter(st => !existingIds.has(st.id) && (!q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q))).slice(0, 30);
+
+    box.innerHTML = list.map(st => `
+      <button onclick="window.ROLE_DUTY.addStudentToSport('${esc(st.id)}','${esc(st.dormId)}')" class="w-full p-3 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
+        <div><p class="font-semibold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div>
+        <span class="px-2.5 py-1 rounded-xl bg-orange-50 text-orange-700 font-semibold">+ เพิ่ม</span>
+      </button>
+    `).join('') || '<p class="text-center text-muted py-6">ไม่พบรายชื่อนักเรียนประจำ</p>';
+    if (window.lucide) lucide.createIcons();
   },
 
   async addStudentToSport(sid, dormId) {
@@ -442,7 +452,7 @@ export const DutyRole = {
     }];
     await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
     this.app.toast(`เพิ่ม ${st.nickname} ลงสนามกีฬาเย็นแล้วค่ะ`, 'success');
-    this.renderAddSportSheet();
+    this.updateAddSportList(this.sportAddSearch);
   },
 
   async sendOneSportToDorm(sid) {
