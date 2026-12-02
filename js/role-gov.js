@@ -1,20 +1,18 @@
 /**
- * js/role-gov.js
+ * js/role-gov.js (v3)
  * หน้างานจริงของ ผู้บริหาร (exec) · ครูธุรการ (clerk) · ครูทั่วไป (general)
- * ยึดหลัก PDPA:
- * - general & clerk อ่าน dailySummary (เฉพาะตัวเลข)
- * - clerk อ่าน monthlyRollup สำหรับพิมพ์ A4 (ไม่แตะ studentMedical หรือ dailyDormPrivate)
- * - exec อ่านและพิมพ์ได้ทั้งโรงเรียน (Read-Only)
+ * - ประหยัดโควตา: โหลดสถิติสุขภาพผู้บริหารด้วย getCollectionOnce + แคช
+ * - แก้ช่องค้นหารายชื่อนักเรียนไม่ให้หลุดโฟกัสขณะพิมพ์
  */
 import { FB } from './firebase-core.js';
 import {
-  DORMS, THAI_MONTHS_FULL, esc, getDorm, todayISO, formatThaiDate,
-  avatarHTML, dormTagHTML, sortStudentsMap
+  DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, formatThaiDate,
+  avatarHTML, dormTagHTML, sortStudentsMap, parseKnownMultiSelect
 } from './shared-utils.js';
 
 export const GovRole = {
   app: null,
-  mode: 'exec', // 'exec' | 'clerk' | 'general'
+  mode: 'exec',
   tab: 'overview',
   dateISO: todayISO(),
   monthDormId: 'chai1',
@@ -27,6 +25,7 @@ export const GovRole = {
   rollupDoc: null,
   studentBuckets: {},
   allCases: [],
+  casesLoaded: false,
   dormPrivMap: {},
   charts: {},
 
@@ -41,18 +40,15 @@ export const GovRole = {
   subscribeAll() {
     this.app.clearRoleListeners();
 
-    // ทุกบทบาทในกลุ่มนี้ฟัง dailySummary (PDPA-Safe ตัวเลขล้วน)
     this.app.addRoleUnsub(FB.watchDoc(['dailySummary', this.dateISO], (data) => {
       this.summaryDoc = data || { dorms: {}, day: {} };
       this.app.render();
     }));
 
-    // ผู้บริหารและธุรการฟัง monthlyRollup สำหรับพิมพ์ A4
     if (this.mode === 'exec' || this.mode === 'clerk') {
       this.subscribeRollup();
     }
 
-    // เฉพาะผู้บริหารที่ฟังข้อมูลรายชื่อ เคสสุขภาพ และบันทึกท้ายวัน
     if (this.mode === 'exec') {
       ['chai1','chai2','chai3','chai4','ying1','ying2','day','homeschool'].forEach(bKey => {
         this.app.addRoleUnsub(FB.watchDoc(['students', bKey], (data) => {
@@ -66,10 +62,17 @@ export const GovRole = {
           this.app.render();
         }));
       });
-      this.app.addRoleUnsub(FB.watchCollection('infirmaryCases', [], (rows) => {
-        this.allCases = rows;
-        this.app.render();
-      }));
+    }
+  },
+
+  async ensureExecCasesLoaded(forceRefresh = false) {
+    try {
+      const rows = await FB.getCollectionOnce('infirmary_exec', 'infirmaryCases', [], forceRefresh);
+      this.allCases = rows;
+      this.casesLoaded = true;
+      if (this.tab === 'health') this.app.render();
+    } catch (err) {
+      console.error('Exec health load error:', err);
     }
   },
 
@@ -144,7 +147,6 @@ export const GovRole = {
     else this.renderExecOverview(root);
   },
 
-  /* --- หน้าตัวเลขล้วน PDPA-Safe (ครูทั่วไป & ครูธุรการ) --- */
   renderNumbersOnly(root) {
     const t = this.getTotals();
     const th = this.getTheme();
@@ -185,7 +187,6 @@ export const GovRole = {
     `;
   },
 
-  /* --- หน้าผู้บริหาร: ภาพรวม 6 หอพร้อมประเมินแม่บ้านและบันทึกท้ายวัน --- */
   renderExecOverview(root) {
     const t = this.getTotals();
     root.innerHTML = `
@@ -228,18 +229,25 @@ export const GovRole = {
     `;
   },
 
-  /* --- หน้าผู้บริหาร: สถิติสุขภาพ (อ่านอย่างเดียว) --- */
   renderExecHealth(root) {
+    if (!this.casesLoaded) {
+      root.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-xs text-muted">กำลังโหลดสถิติสุขภาพจากฐานข้อมูล...</div>';
+      this.ensureExecCasesLoaded(false);
+      return;
+    }
+
     const ym = this.dateISO.slice(0, 7);
     const monthCases = this.allCases.filter(c => (c.date || '').startsWith(ym));
     const cats = [...DORMS.map(d => ({ key: d.short, id: d.id, color: d.main })), { key: 'ไป-กลับ', id: 'day', color: '#94A3B8' }];
     const cnt = {};
     cats.forEach(c => cnt[c.id] = 0);
     const symCnt = {};
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+
     monthCases.forEach(c => {
       const dk = c.dormId && cnt[c.dormId] !== undefined ? c.dormId : 'day';
       cnt[dk]++;
-      (c.symptoms || []).forEach(s => symCnt[s] = (symCnt[s] || 0) + 1);
+      parseKnownMultiSelect(c.symptoms, symMaster).forEach(s => symCnt[s] = (symCnt[s] || 0) + 1);
     });
     const topSym = Object.entries(symCnt).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
@@ -249,7 +257,10 @@ export const GovRole = {
           <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#3B5B8C,#274066);"><p class="text-white/85">เจ็บป่วยเดือนนี้ (รายคน)</p><p class="font-display font-bold text-3xl mt-1">${new Set(monthCases.map(c=>c.studentId||c.studentNameNoTitle)).size}</p></div>
           <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#2D7E9B,#1C556B);"><p class="text-white/85">รับบริการ (รายครั้ง)</p><p class="font-display font-bold text-3xl mt-1">${monthCases.length}</p></div>
         </div>
-        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2"><h3 class="font-display font-bold text-sm">เจ็บป่วยรายหอนอนเดือนนี้</h3><div class="h-48"><canvas id="execChDorm"></canvas></div></section>
+        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2">
+          <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">เจ็บป่วยรายหอนอนเดือนนี้</h3><button onclick="window.ROLE_GOV.ensureExecCasesLoaded(true)" class="text-muted"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button></div>
+          <div class="h-48"><canvas id="execChDorm"></canvas></div>
+        </section>
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
           <h3 class="font-display font-bold text-sm">5 อันดับกลุ่มอาการป่วยเดือนนี้</h3>
           ${topSym.map(([n, v], i) => `<div class="space-y-1"><div class="flex justify-between gap-2"><span class="truncate">${i+1}. ${esc(n)}</span><b>${v}</b></div><div class="h-2 bg-canvas rounded-full overflow-hidden"><div class="h-full bg-rose-500 rounded-full" style="width:${(v/(topSym[0]?.[1]||1))*100}%"></div></div></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีข้อมูลเดือนนี้</p>'}
@@ -266,7 +277,6 @@ export const GovRole = {
     }
   },
 
-  /* --- แบบสรุปเดือน A4 แนวนอน (ผู้บริหาร + ครูธุรการ) --- */
   renderMonthlyA4(root) {
     const dm = getDorm(this.monthDormId);
     const daysInMonth = new Date(this.monthYear, this.monthIdx + 1, 0).getDate();
@@ -320,25 +330,39 @@ export const GovRole = {
     `;
   },
 
-  /* --- หน้าผู้บริหาร: ค้นหารายชื่อนักเรียนทั้งโรงเรียน --- */
+  filterDirDomList(qVal) {
+    this.dirSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    const box = document.getElementById('execDirList');
+    if (!box) return;
+    box.querySelectorAll('[data-dir-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
   renderExecDirectory(root) {
     const all = Object.values(this.studentBuckets).flat();
     const q = this.dirSearch.trim().toLowerCase();
-    const filtered = all.filter(st => (this.dirType === 'all' || st.studentType === this.dirType) && (!q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)));
+    const byType = all.filter(st => this.dirType === 'all' || st.studentType === this.dirType);
 
     root.innerHTML = `
       <div class="space-y-3 text-xs">
-        <input type="text" value="${esc(this.dirSearch)}" oninput="window.ROLE_GOV.dirSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl px-4 text-sm outline-none" />
+        <input type="text" value="${esc(this.dirSearch)}" oninput="window.ROLE_GOV.filterDirDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl px-4 text-sm outline-none" />
         <div class="bg-white p-1 rounded-2xl border border-line grid grid-cols-4 gap-1">
           ${[['all','ทั้งหมด'],['ประจำ','ประจำ'],['ไป-กลับ','ไป-กลับ'],['เรียนตามบ้าน','เรียนบ้าน']].map(([k, lbl]) => `<button onclick="window.ROLE_GOV.dirType='${k}';window.APP.render();" class="py-1.5 rounded-xl font-semibold ${this.dirType===k?'bg-slate-800 text-white':'text-muted'}">${lbl}</button>`).join('')}
         </div>
-        <div class="bg-white rounded-3xl border border-line divide-y divide-line overflow-hidden shadow-card">
-          ${filtered.slice(0, 80).map(st => `
-            <div class="p-3 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div></div>
-              <span class="text-muted shrink-0">${esc(st.id)}</span>
-            </div>
-          `).join('') || '<p class="text-center text-muted py-8">ไม่พบรายชื่อนักเรียน</p>'}
+        <div id="execDirList" class="bg-white rounded-3xl border border-line divide-y divide-line overflow-hidden shadow-card">
+          ${byType.map(st => {
+            const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.id}`.toLowerCase();
+            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+            return `
+              <div data-dir-row data-hay="${esc(hay)}" ${hide} class="p-3 flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div></div>
+                <span class="text-muted shrink-0">${esc(st.id)}</span>
+              </div>
+            `;
+          }).join('') || '<p class="text-center text-muted py-8">ไม่พบรายชื่อนักเรียน</p>'}
         </div>
       </div>
     `;
