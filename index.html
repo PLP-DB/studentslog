@@ -160,9 +160,6 @@
       doc, setDoc, deleteDoc, orderBy, limit
     } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
-    /* ------------------------------------------------------------------------
-     * ค่าคงที่กลางของระบบ
-     * ------------------------------------------------------------------------ */
     const DORMS = [
       { id: 'chai1', short: 'ชาย 1', name: 'พุทธรักษา', full: 'พุทธรักษา (ชาย 1)', main: '#6D4C9E', soft: '#F4F0FA', border: '#DFD5F2' },
       { id: 'chai2', short: 'ชาย 2', name: 'กาสะลอง', full: 'กาสะลอง (ชาย 2)', main: '#2E7DA6', soft: '#EEF7FC', border: '#CBE5F5' },
@@ -202,7 +199,20 @@
       weekdayWake: '06:00',
       weekendBed: '22:00',
       weekendWake: '07:00',
-      hospitals: ['รพ.พุทธชินราช พิษณุโลก', 'รพ.มหาวิทยาลัยนเรศวร', 'รพ.สต.มะขามสูง']
+      hospitals: ['รพ.พุทธชินราช พิษณุโลก', 'รพ.มหาวิทยาลัยนเรศวร', 'รพ.สต.มะขามสูง'],
+      gasBridgeUrl: '',
+      gasBridgeSecret: 'PLP-BRIDGE-2569',
+      symptomsList: [
+        'ไข้', 'ไข้ร่วมกับอาการระบบทางเดินหายใจ',
+        'ระบบทางเดินหายใจ (คัดจมูก , มีน้ำมูก , ไอ , เจ็บคอ)',
+        'ปวดศีรษะ', 'ปวดท้อง , ท้องเสีย', 'อาเจียน',
+        'แผล,แผลต่อเนื่อง,ตัดไหม', 'อุบัติเหตุ', 'แผล (ผิวหนังอักเสบ)',
+        'ระบบผิวหนังอื่น ๆ เช่น ฟกช้ำ', 'ผื่นคัน , ลมพิษ',
+        'ตาแดง , กุ้งยิง, ตาอักเสบ', 'ปากร้อนใน', 'กลาก , เกลื้อน',
+        'เล็บขบ', 'กระดูกและข้อ', 'แมลงสัตว์กัดต่อย',
+        'ระบบหัวใจและหลอดเลือด', 'ตรวจ ATK Covid-19 (รับเข้า)',
+        'ตรวจ ATK (ระหว่างอยู่ในโรงเรียน)', 'อื่นๆ'
+      ]
     };
 
     function createDefaultRoster() {
@@ -229,13 +239,9 @@
       return ua.indexOf('Line') > -1;
     }
 
-    /* ------------------------------------------------------------------------
-     * ตัวควบคุมแอปหลัก (ผูกกับ window.APP เพื่อให้ onclick เรียกใช้งานได้สะดวก)
-     * ------------------------------------------------------------------------ */
     const APP = {
       profile: null,
-      activeTab: 'settings', // 'settings' | 'roster' | 'users' | 'audit'
-      // ข้อมูลสดจาก Firestore
+      activeTab: 'settings',
       config: null,
       configLoaded: false,
       roster: null,
@@ -243,13 +249,15 @@
       unlocks: {},
       staffList: [],
       auditLogs: [],
-      // สถานะหน้าจอและ Draft (ใช้เตือนหากยังไม่บันทึก)
       settingsDraft: null,
       settingsDirty: false,
       rosterDraft: null,
       rosterDirty: false,
       rosterDormId: 'chai1',
       simSundayClock: '15:30',
+      usersSubTab: 'staff',
+      syncMeta: null,
+      syncBusy: false,
       staffFilterRole: 'all',
       staffSearch: '',
       sheetDirty: false,
@@ -308,9 +316,6 @@
         return this.settingsDirty || this.rosterDirty || this.sheetDirty;
       },
 
-      /* ======================================================================
-       * 1. หน้าจอล็อกอิน & ไม่มีสิทธิ์
-       * ====================================================================== */
       renderLoginScreen(errorText = '') {
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
@@ -397,9 +402,6 @@
         if (window.lucide) lucide.createIcons();
       },
 
-      /* ======================================================================
-       * 2. เมื่อล็อกอินสำเร็จ: เริ่มเชื่อม Real-Time Firestore Listeners
-       * ====================================================================== */
       onLoginSuccess(profile) {
         this.profile = profile;
         document.getElementById('authGate').classList.add('hidden');
@@ -411,17 +413,22 @@
         document.getElementById('headerBadge').style.backgroundColor = rm.color;
         document.getElementById('headerBadge').innerHTML = `<i data-lucide="${rm.icon}" class="w-4 h-4"></i>`;
 
-        // ฟังเอกสาร config/main แบบสด
         FB.watchDoc(['config', 'main'], (data) => {
           this.config = data;
           this.configLoaded = true;
+          const merged = data ? { ...DEFAULT_CONFIG, ...data } : DEFAULT_CONFIG;
+          FB.setBridgeConfig(merged.gasBridgeUrl, merged.gasBridgeSecret);
           if (!this.settingsDirty) {
-            this.settingsDraft = data ? JSON.parse(JSON.stringify({ ...DEFAULT_CONFIG, ...data })) : JSON.parse(JSON.stringify(DEFAULT_CONFIG));
+            this.settingsDraft = JSON.parse(JSON.stringify(merged));
           }
           this.render();
         });
 
-        // ฟังเอกสาร config/roster แบบสด
+        FB.watchDoc(['config', 'syncMeta'], (data) => {
+          this.syncMeta = data;
+          this.render();
+        });
+
         FB.watchDoc(['config', 'roster'], (data) => {
           this.roster = data;
           this.rosterLoaded = true;
@@ -431,13 +438,11 @@
           this.render();
         });
 
-        // ฟังเอกสาร config/unlocks แบบสด
         FB.watchDoc(['config', 'unlocks'], (data) => {
           this.unlocks = (data && data.items) ? data.items : {};
           this.render();
         });
 
-        // หากเป็น Admin ให้ฟังคอลเลกชัน users และ auditLogs สดๆ ด้วย
         if (profile.role === 'admin') {
           FB.watchCollection('users', [], (rows) => {
             this.staffList = rows.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'th'));
@@ -460,9 +465,6 @@
         });
       },
 
-      /* ======================================================================
-       * 3. ติดตั้งข้อมูลตั้งต้นลง Firestore (1 คลิกสำหรับเปิดระบบครั้งแรก)
-       * ====================================================================== */
       async seedInitialDatabase() {
         if (this.saving) return;
         this.saving = true;
@@ -483,9 +485,6 @@
         }
       },
 
-      /* ======================================================================
-       * 4. เรนเดอร์หน้าจอหลัก
-       * ====================================================================== */
       render() {
         if (!this.profile) return;
         const isAdmin = this.profile.role === 'admin';
@@ -495,7 +494,6 @@
           `${cfg.schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล'} · ปี ${cfg.academicYear || '2569'} เทอม ${cfg.term || '2'}`;
         document.getElementById('unsavedTopChip').classList.toggle('hidden', !(this.settingsDirty || this.rosterDirty));
 
-        // ควบคุมแถบปุ่มบันทึกตรึงตำแหน่ง
         const showSaveBar = isAdmin && (this.activeTab === 'settings' || this.activeTab === 'roster');
         document.getElementById('bottomNav').classList.toggle('hidden', !isAdmin);
         document.getElementById('fixedActionBar').classList.toggle('hidden', !showSaveBar);
@@ -544,7 +542,7 @@
         const items = [
           { id: 'settings', label: 'เวลาและเกณฑ์', icon: 'sliders-horizontal' },
           { id: 'roster', label: 'ตารางเวรหอ', icon: 'calendar-range' },
-          { id: 'users', label: 'บุคลากร', icon: 'user-cog', badge: this.staffList.length },
+          { id: 'users', label: 'บุคลากร/ซิงก์', icon: 'user-cog', badge: this.staffList.length },
           { id: 'audit', label: 'ปลดล็อก/ประวัติ', icon: 'shield-check' }
         ];
 
@@ -571,7 +569,6 @@
         });
       },
 
-      /* --- หน้าจอยืนยันสิทธิ์สำหรับบทบาทอื่น (ระหว่างเตรียมเชื่อมหน้างานรอบที่ 2–3) --- */
       renderNonAdminReadyView(root) {
         const p = this.profile;
         const rm = this.getRoleMeta(p.role);
@@ -605,9 +602,6 @@
         `;
       },
 
-      /* ======================================================================
-       * แท็บ 1 (Admin): ตั้งค่าเวลาและเกณฑ์ (config/main)
-       * ====================================================================== */
       updateSettingField(key, val) {
         this.settingsDraft[key] = val;
         const base = this.config ? { ...DEFAULT_CONFIG, ...this.config } : DEFAULT_CONFIG;
@@ -778,9 +772,6 @@
         `;
       },
 
-      /* ======================================================================
-       * แท็บ 2 (Admin): ตารางเวรครูหอนอนทั้ง 6 หอ (config/roster)
-       * ====================================================================== */
       markRosterDirty() {
         this.rosterDirty = true;
         document.getElementById('unsavedTopChip')?.classList.remove('hidden');
@@ -854,7 +845,6 @@
 
         root.innerHTML = `
           <div class="space-y-4 text-xs">
-            <!-- เลือกหอนอนเพื่อตั้งชื่อครูเวร 3 ชุด × 3 คน -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div>
                 <h2 class="font-display font-bold text-sm text-ink">รายชื่อครูเวรประจำหอนอน (3 ชุด × 3 คน)</h2>
@@ -885,7 +875,6 @@
               </div>
             </section>
 
-            <!-- สร้างตารางเวรวนรอบทั้งเทอม -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div>
                 <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งเทอมอัตโนมัติ (1 → 2 → 3)</h2>
@@ -906,7 +895,6 @@
               </button>
             </section>
 
-            <!-- ทดสอบวันอาทิตย์เปลี่ยนเวร -->
             <section class="bg-indigo-50/70 border border-indigo-200 rounded-3xl p-4 space-y-2.5">
               <div class="flex items-center justify-between gap-2">
                 <p class="font-display font-bold text-sm text-indigo-950">ทดสอบวันอาทิตย์เปลี่ยนเวร</p>
@@ -921,7 +909,6 @@
               </p>
             </section>
 
-            <!-- รายการรอบเวรทั้งหมด -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between">
                 <h3 class="font-display font-bold text-sm text-ink">รอบเวรประจำเทอม (${(rd.schedule || []).length} รอบ)</h3>
@@ -953,10 +940,159 @@
         `;
       },
 
-      /* ======================================================================
-       * แท็บ 3 (Admin): จัดการบุคลากรและสิทธิ์ 8 บทบาท (คอลเลกชัน users/* จริง)
-       * ====================================================================== */
+      async testGasBridge() {
+        const url = document.getElementById('inpBridgeUrl')?.value.trim();
+        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
+        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
+        FB.setBridgeConfig(url, sec);
+        this.syncBusy = true; this.render();
+        try {
+          const res = await FB.callBridgeGet('ping');
+          this.toast(res.message || 'เชื่อมต่อสำเร็จค่ะ', 'success');
+        } catch (err) {
+          this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false; this.render();
+        }
+      },
+
+      async saveBridgeSettingsAndSyncStudents() {
+        const url = document.getElementById('inpBridgeUrl')?.value.trim();
+        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
+        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
+
+        this.syncBusy = true; this.render();
+        try {
+          FB.setBridgeConfig(url, sec);
+          await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
+          this.toast('กำลังดึงรายชื่อ รูปถ่าย และยาจาก StudentData...', 'info');
+          const res = await FB.callBridgeGet('pullMaster');
+          await FB.writeSyncedStudents(res.publicBuckets, res.medicalBuckets, res.summary);
+          await FB.logAudit(`ซิงก์ข้อมูลนักเรียนจาก StudentData สำเร็จ (${res.total} คน, มียาประจำตัว ${res.summary?.activeMedStudents || 0} คน)`);
+          this.toast(`ซิงก์นักเรียนสำเร็จ ${res.total} คน เรียบร้อยแล้วค่ะ`, 'success');
+        } catch (err) {
+          console.error(err);
+          this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false; this.render();
+        }
+      },
+
+      async importOldInfirmaryHistory() {
+        const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
+        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
+        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
+
+        this.syncBusy = true; this.render();
+        try {
+          FB.setBridgeConfig(url, sec);
+          await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
+          this.toast('กำลังดึงประวัติเจ็บป่วยจากแท็บ "บันทึกเจ็บป่วย"...', 'info');
+          const res = await FB.callBridgeGet('pullInfirmary');
+          if (!res.cases || !res.cases.length) {
+            this.toast('ไม่พบข้อมูลในแท็บ "บันทึกเจ็บป่วย"', 'info');
+            return;
+          }
+          await FB.importInfirmaryHistoryBatch(res.cases);
+          await FB.logAudit(`นำเข้าประวัติเจ็บป่วยเก่าจากชีตเรือนพยาบาล (${res.count} เคส)`);
+          this.toast(`นำเข้าประวัติเจ็บป่วยเก่า ${res.count} เคส เรียบร้อยแล้วค่ะ`, 'success');
+        } catch (err) {
+          console.error(err);
+          this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false; this.render();
+        }
+      },
+
       renderAdminUsers(root) {
+        const sub = this.usersSubTab || 'staff';
+        if (sub === 'sync') {
+          const cfg = this.config || DEFAULT_CONFIG;
+          const sm = this.syncMeta;
+          const sum = sm?.summary || {};
+          root.innerHTML = `
+            <div class="space-y-4 text-xs">
+              <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
+                <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted">บุคลากร (${this.staffList.length})</button>
+                <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & นำเข้า</button>
+              </div>
+
+              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+                <div>
+                  <h2 class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
+                    <i data-lucide="link" class="w-4 h-4 text-brand"></i> เชื่อมต่อ Google Apps Script (2 ชีต)
+                  </h2>
+                  <p class="text-muted mt-0.5 leading-relaxed">นำ Web App URL ที่ Deploy จากไฟล์ <b>Code.gs</b> มาวางที่นี่เพื่อซิงก์รายชื่อ รูป ยา และส่งเคสเรือนพยาบาลลงชีตเดิม</p>
+                </div>
+
+                <div class="space-y-2.5">
+                  <div>
+                    <label class="font-semibold text-muted block mb-1">GAS Web App URL</label>
+                    <input id="inpBridgeUrl" type="url" value="${this.esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-11 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
+                  </div>
+                  <div>
+                    <label class="font-semibold text-muted block mb-1">รหัสเชื่อมต่อ (Bridge Secret)</label>
+                    <input id="inpBridgeSecret" type="text" value="${this.esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
+                  </div>
+                </div>
+
+                <button onclick="APP.testGasBridge()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink flex items-center justify-center gap-1.5 active:scale-95 transition">
+                  <i data-lucide="wifi" class="w-4 h-4 text-brand"></i> ทดสอบการเชื่อมต่อ GAS
+                </button>
+              </section>
+
+              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 class="font-display font-bold text-sm text-ink">1. ซิงก์รายชื่อ รูปถ่าย และยา (StudentData)</h3>
+                    <p class="text-muted mt-0.5">ดึงคอลัมน์ A–BA แยกชั้นข้อมูล PDPA และคัดเฉพาะยา Active</p>
+                  </div>
+                </div>
+
+                ${sm && sm.summary ? `
+                  <div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 space-y-2">
+                    <div class="flex justify-between text-emerald-900 font-semibold">
+                      <span>ซิงก์ล่าสุด: ${this.formatTimestamp(sm.lastStudentSyncAt)}</span>
+                      <span>รวม ${sum.total || 0} คน (มียา ${sum.activeMedStudents || 0} คน)</span>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5 text-[11px]">
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช1: ${sum.chai1 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช2: ${sum.chai2 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช3: ${sum.chai3 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช4: ${sum.chai4 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ญ1: ${sum.ying1 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ญ2: ${sum.ying2 || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">ไป-กลับ: ${sum.day || 0}</span>
+                      <span class="px-2 py-0.5 rounded bg-white text-ink">เรียนบ้าน: ${sum.homeschool || 0}</span>
+                    </div>
+                  </div>
+                ` : ''}
+
+                <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition">
+                  <i data-lucide="refresh-cw" class="w-4 h-4 ${this.syncBusy ? 'animate-spin' : ''}"></i>
+                  <span>${this.syncBusy ? 'กำลังซิงก์ข้อมูล...' : 'บันทึกและซิงก์ข้อมูลนักเรียนขึ้น Firestore'}</span>
+                </button>
+              </section>
+
+              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+                <div>
+                  <h3 class="font-display font-bold text-sm text-ink">2. นำเข้าประวัติเจ็บป่วยเก่า (บันทึกเจ็บป่วย)</h3>
+                  <p class="text-muted mt-0.5">ดึงสถิติเคสเดิมจากชีตเรือนพยาบาลเข้า Firestore ครั้งเดียว เพื่อใช้แสดงกราฟรายเดือนต่อเนื่องทันที</p>
+                </div>
+                <button onclick="APP.importOldInfirmaryHistory()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                  <i data-lucide="database-zap" class="w-4 h-4"></i>
+                  <span>นำเข้าประวัติจากแท็บ "บันทึกเจ็บป่วย"</span>
+                </button>
+              </section>
+            </div>
+          `;
+          return;
+        }
+
+        this._renderAdminStaffListOnly(root);
+      },
+
+      _renderAdminStaffListOnly(root) {
         const rf = this.staffFilterRole;
         const q = this.staffSearch.trim().toLowerCase();
         const filtered = this.staffList.filter(u => {
@@ -967,6 +1103,10 @@
 
         root.innerHTML = `
           <div class="space-y-3.5 text-xs">
+            <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
+              <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">บุคลากร (${this.staffList.length})</button>
+              <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted">ซิงก์ชีต & นำเข้า</button>
+            </div>
             <button onclick="APP.openStaffSheet(null)" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition">
               <i data-lucide="user-plus" class="w-4 h-4"></i> เพิ่มบุคลากรและกำหนดสิทธิ์
             </button>
@@ -1128,15 +1268,11 @@
         }
       },
 
-      /* ======================================================================
-       * แท็บ 4 (Admin): ปลดล็อกแก้ย้อนหลัง (config/unlocks) + ประวัติ (auditLogs) + สำรองข้อมูล
-       * ====================================================================== */
       renderAdminAudit(root) {
         const unlockEntries = Object.entries(this.unlocks || {});
 
         root.innerHTML = `
           <div class="space-y-4 text-xs">
-            <!-- ปลดล็อกแก้ไขข้อมูลย้อนหลังเกิน 1 วัน -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
@@ -1159,7 +1295,6 @@
               </div>
             </section>
 
-            <!-- ประวัติการแก้ไขจริงจาก Firestore -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between">
                 <h2 class="font-display font-bold text-sm text-ink">ประวัติการทำงานล่าสุด (Firestore สด)</h2>
@@ -1178,7 +1313,6 @@
               </div>
             </section>
 
-            <!-- สำรองข้อมูล -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
               <h2 class="font-display font-bold text-sm text-ink">สำรองข้อมูลการตั้งค่าและรายชื่อบุคลากร</h2>
               <button onclick="APP.exportAdminBackup()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
@@ -1268,7 +1402,6 @@
         this.toast('ดาวน์โหลดไฟล์สำรองข้อมูลเรียบร้อยแล้วค่ะ', 'success');
       },
 
-      /* --- แผงบัญชีผู้ใช้ & ออกจากระบบ --- */
       openAccountSheet() {
         const p = this.profile;
         const rm = this.getRoleMeta(p.role);
@@ -1292,7 +1425,6 @@
         `, false);
       },
 
-      /* --- Unsaved Guard / Sheet / Toast / Copy --- */
       guardUnsaved(onProceed) {
         if (!this.hasUnsaved()) { onProceed(); return; }
         this._pendingProceed = onProceed;
