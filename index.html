@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Playpen+Sans+Thai:wght@500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS & Lucide Icons -->
+  <!-- Tailwind CSS, Lucide Icons, Chart.js, html2canvas -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -45,8 +45,17 @@
     };
   </script>
   <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
 
   <style>
+    :root {
+      --role-main: #2C3E50;
+      --role-dark: #1A2633;
+      --role-soft: #EEF2F6;
+      --role-border: #CBD5E1;
+    }
+
     * { -webkit-tap-highlight-color: transparent; }
 
     body {
@@ -67,6 +76,7 @@
 
     .safe-pb { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
     .safe-pb-bar { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }
+    .safe-pb-none { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
     .nav-safe-pb { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
     .sheet-safe-pb { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
     .above-nav { bottom: calc(64px + env(safe-area-inset-bottom)); }
@@ -80,15 +90,32 @@
       to { transform: translateY(0); }
     }
     .anim-sheet { animation: sheetUp 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+
+    #captureArea {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      width: 460px;
+      background: #ffffff;
+      z-index: -1;
+    }
+
+    @media print {
+      @page { size: A4 landscape; margin: 10mm; }
+      body { background: #ffffff !important; color: #000000 !important; }
+      .no-print { display: none !important; }
+      #appContainer { max-width: 100% !important; padding: 0 !important; }
+      .print-table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
+      .print-table th, .print-table td { border: 1px solid #334155; padding: 2px 3px; text-align: center; }
+      .print-table td.name-col { text-align: left; white-space: nowrap; }
+    }
   </style>
 </head>
 
 <body class="min-h-screen antialiased">
 
-  <!-- ====================================================================== -->
-  <!-- 1. หน้าจอโหลด / ล็อกอิน / ไม่มีสิทธิ์ (ซ่อนอัตโนมัติเมื่อเข้าสู่ระบบสำเร็จ) -->
-  <!-- ====================================================================== -->
-  <section id="authGate" class="min-h-screen flex items-center justify-center p-5">
+  <!-- 1. หน้าจอโหลด / ล็อกอิน Google / ไม่มีสิทธิ์ -->
+  <section id="authGate" class="no-print min-h-screen flex items-center justify-center p-5">
     <div id="authCard" class="w-full max-w-sm bg-white rounded-[28px] border border-line p-6 shadow-card text-center space-y-5">
       <div class="w-14 h-14 rounded-2xl bg-brand-soft text-brand flex items-center justify-center mx-auto">
         <i data-lucide="loader-2" class="w-7 h-7 animate-spin"></i>
@@ -100,12 +127,18 @@
     </div>
   </section>
 
-  <!-- ====================================================================== -->
-  <!-- 2. เปลือกแอปหลัก (แสดงเมื่อล็อกอินผ่านแล้ว)                             -->
-  <!-- ====================================================================== -->
+  <!-- 2. เปลือกแอปหลัก (ทุกบทบาทใช้เปลือกเดียวกัน) -->
   <div id="appShell" class="hidden">
+    <!-- แถบแจ้งเตือนโหมดทดลองดูบทบาท (แสดงเฉพาะเมื่อผู้ดูแลระบบสลับดูหน้าบทบาทอื่น) -->
+    <div id="previewBanner" class="no-print hidden bg-amber-100 border-b border-amber-300 text-amber-950 text-xs">
+      <div class="max-w-lg mx-auto px-4 py-1.5 flex items-center justify-between gap-2">
+        <span id="previewBannerText" class="font-semibold truncate">กำลังทดลองดูหน้าจอในโหมดบทบาทอื่น</span>
+        <button onclick="APP.switchActiveViewRole('admin')" class="shrink-0 px-2.5 py-0.5 rounded-lg bg-amber-800 text-white font-semibold">กลับหน้าผู้ดูแล</button>
+      </div>
+    </div>
+
     <!-- ส่วนหัวแอป -->
-    <header class="sticky top-0 z-30 bg-canvas/92 backdrop-blur-md border-b border-line/80">
+    <header class="no-print sticky top-0 z-30 bg-canvas/92 backdrop-blur-md border-b border-line/80">
       <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <span id="headerBadge" class="w-9 h-9 rounded-2xl bg-brand text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -113,7 +146,7 @@
           </span>
           <div class="min-w-0">
             <div class="flex items-center gap-1.5">
-              <h1 id="headerTitle" class="font-display font-bold text-[15.5px] text-ink truncate">ผู้ดูแลระบบ</h1>
+              <h1 id="headerTitle" class="font-display font-bold text-[15.5px] text-ink truncate">ระบบดูแลหอนอน</h1>
               <span id="unsavedTopChip" class="hidden px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10.5px] font-semibold shrink-0">ยังไม่บันทึก</span>
             </div>
             <p id="headerSub" class="text-xs text-muted truncate">กำลังโหลดข้อมูล...</p>
@@ -133,87 +166,44 @@
       <div id="viewRoot"></div>
     </main>
 
-    <!-- แถบปุ่มบันทึกตรึงตำแหน่ง (โผล่เมื่ออยู่ในหน้าที่มีการบันทึก ไม่โดนบัง) -->
-    <div id="fixedActionBar" class="hidden fixed left-0 right-0 above-nav z-30 bg-white/96 backdrop-blur-md border-t border-line px-4 py-2.5 shadow-[0_-4px_16px_rgba(30,37,48,0.06)]">
+    <!-- แถบปุ่มบันทึกตรึงตำแหน่ง -->
+    <div id="fixedActionBar" class="no-print hidden fixed left-0 right-0 above-nav z-30 bg-white/96 backdrop-blur-md border-t border-line px-4 py-2.5 shadow-[0_-4px_16px_rgba(30,37,48,0.06)]">
       <div id="fixedActionInner" class="max-w-lg mx-auto"></div>
     </div>
 
     <!-- แถบเมนูด้านล่าง -->
-    <nav id="bottomNav" class="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-line shadow-nav nav-safe-pb">
+    <nav id="bottomNav" class="no-print fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-line shadow-nav nav-safe-pb">
       <div id="bottomNavInner" class="max-w-lg mx-auto px-2 pt-2 grid grid-cols-4 gap-1"></div>
     </nav>
   </div>
 
-  <!-- 3. แผงป๊อปอัปด้านล่าง + แจ้งเตือน -->
-  <div id="sheetBackdrop" onclick="if(event.target===this) APP.requestCloseSheet()" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
+  <!-- 3. แผงป๊อปอัปด้านล่าง + แจ้งเตือน + พื้นที่บันทึกภาพ PNG -->
+  <div id="sheetBackdrop" onclick="if(event.target===this) APP.requestCloseSheet()" class="no-print hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4">
     <div id="sheetPanel" class="bg-white w-full max-w-lg max-h-[92vh] rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden shadow-sheet anim-sheet"></div>
   </div>
 
-  <div id="toastArea" class="fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[90%] max-w-sm pointer-events-none space-y-2"></div>
+  <div id="toastArea" class="no-print fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[90%] max-w-sm pointer-events-none space-y-2"></div>
+  <div id="captureArea"></div>
 
-  <!-- ====================================================================== -->
-  <!-- 4. โค้ดหลักเชื่อม Firebase จริง (ES Module)                              -->
-  <!-- ====================================================================== -->
+  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules) -->
   <script type="module">
     import { FB } from './js/firebase-core.js';
+    import { doc, setDoc, orderBy, limit } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
-      doc, setDoc, deleteDoc, orderBy, limit
-    } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+      DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
+      esc, getDorm, getRoleMeta, addDaysISO, formatThaiDate, formatTimestamp, isLineBrowser
+    } from './js/shared-utils.js';
+    import { DormRole } from './js/role-dorm.js';
+    import { DutyRole } from './js/role-duty.js';
+    import { HomeroomRole } from './js/role-homeroom.js';
+    import { NurseRole } from './js/role-nurse.js';
+    import { GovRole } from './js/role-gov.js';
 
-    const DORMS = [
-      { id: 'chai1', short: 'ชาย 1', name: 'พุทธรักษา', full: 'พุทธรักษา (ชาย 1)', main: '#6D4C9E', soft: '#F4F0FA', border: '#DFD5F2' },
-      { id: 'chai2', short: 'ชาย 2', name: 'กาสะลอง', full: 'กาสะลอง (ชาย 2)', main: '#2E7DA6', soft: '#EEF7FC', border: '#CBE5F5' },
-      { id: 'chai3', short: 'ชาย 3', name: 'ทองปาริชาติ', full: 'ทองปาริชาติ (ชาย 3)', main: '#347A58', soft: '#EFF8F3', border: '#CAE9D8' },
-      { id: 'chai4', short: 'ชาย 4', name: 'ราชพฤกษ์', full: 'ราชพฤกษ์ (ชาย 4)', main: '#C86A2B', soft: '#FDF4ED', border: '#F6DAC5' },
-      { id: 'ying1', short: 'หญิง 1', name: 'ลีลาวดี', full: 'ลีลาวดี (หญิง 1)', main: '#B84343', soft: '#FDF1F1', border: '#F4D0D0' },
-      { id: 'ying2', short: 'หญิง 2', name: 'ศรีตรัง', full: 'ศรีตรัง (หญิง 2)', main: '#B94E7D', soft: '#FDF1F6', border: '#F4D2E1' }
-    ];
-
-    const ROLES = [
-      { id: 'admin', label: 'ผู้ดูแลระบบ', icon: 'settings', color: '#2C3E50' },
-      { id: 'dorm', label: 'ครูหอนอน', icon: 'home', color: '#6D4C9E' },
-      { id: 'duty', label: 'ครูเวรประจำวัน', icon: 'clipboard-check', color: '#3B5B8C' },
-      { id: 'sport', label: 'ครูกีฬาปรับพฤติกรรม', icon: 'footprints', color: '#C86A2B' },
-      { id: 'homeroom', label: 'ครูประจำชั้น', icon: 'book-open', color: '#2D6E6B' },
-      { id: 'nurse', label: 'ครูพยาบาล', icon: 'stethoscope', color: '#256F8A' },
-      { id: 'exec', label: 'ผู้บริหาร', icon: 'bar-chart-3', color: '#3B5B8C' },
-      { id: 'clerk', label: 'ครูธุรการ', icon: 'printer', color: '#475569' },
-      { id: 'general', label: 'ครูทั่วไป', icon: 'eye', color: '#347A58' }
-    ];
-
-    const THAI_MONTHS_SHORT = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.','ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
-
-    const DEFAULT_CONFIG = {
-      schoolName: 'โรงเรียนพิษณุโลกปัญญานุกูล',
-      academicYear: '2569',
-      term: '2',
-      lateTime: '08:00',
-      dismissalTime: '16:00',
-      infirmaryCloseTime: '16:30',
-      sundayShiftTime: '17:00',
-      feverThreshold: 37.5,
-      atkReturnDays: 7,
-      outbreakCount: 2,
-      outbreakWindowDays: 7,
-      weekdayBed: '21:00',
-      weekdayWake: '06:00',
-      weekendBed: '22:00',
-      weekendWake: '07:00',
-      hospitals: ['รพ.พุทธชินราช พิษณุโลก', 'รพ.มหาวิทยาลัยนเรศวร', 'รพ.สต.มะขามสูง'],
-      gasBridgeUrl: '',
-      gasBridgeSecret: 'PLP-BRIDGE-2569',
-      symptomsList: [
-        'ไข้', 'ไข้ร่วมกับอาการระบบทางเดินหายใจ',
-        'ระบบทางเดินหายใจ (คัดจมูก , มีน้ำมูก , ไอ , เจ็บคอ)',
-        'ปวดศีรษะ', 'ปวดท้อง , ท้องเสีย', 'อาเจียน',
-        'แผล,แผลต่อเนื่อง,ตัดไหม', 'อุบัติเหตุ', 'แผล (ผิวหนังอักเสบ)',
-        'ระบบผิวหนังอื่น ๆ เช่น ฟกช้ำ', 'ผื่นคัน , ลมพิษ',
-        'ตาแดง , กุ้งยิง, ตาอักเสบ', 'ปากร้อนใน', 'กลาก , เกลื้อน',
-        'เล็บขบ', 'กระดูกและข้อ', 'แมลงสัตว์กัดต่อย',
-        'ระบบหัวใจและหลอดเลือด', 'ตรวจ ATK Covid-19 (รับเข้า)',
-        'ตรวจ ATK (ระหว่างอยู่ในโรงเรียน)', 'อื่นๆ'
-      ]
-    };
+    window.ROLE_DORM = DormRole;
+    window.ROLE_DUTY = DutyRole;
+    window.ROLE_HOMEROOM = HomeroomRole;
+    window.ROLE_NURSE = NurseRole;
+    window.ROLE_GOV = GovRole;
 
     function createDefaultRoster() {
       const teams = {};
@@ -234,40 +224,42 @@
       };
     }
 
-    function isLineBrowser() {
-      const ua = navigator.userAgent || navigator.vendor || window.opera || '';
-      return ua.indexOf('Line') > -1;
-    }
-
     const APP = {
       profile: null,
-      activeTab: 'settings',
+      viewRole: null,         // บทบาทที่กำลังแสดงอยู่ (Admin สลับจำลองดูบทบาทอื่นได้)
+      previewDormId: 'chai1',
+      previewClassName: 'ป.6/1',
+      roleUnsubs: [],
+
+      // ข้อมูลกลางจาก Firestore
       config: null,
       configLoaded: false,
       roster: null,
       rosterLoaded: false,
+      syncMeta: null,
       unlocks: {},
       staffList: [],
       auditLogs: [],
+
+      // สถานะ Admin
+      adminTab: 'settings',   // 'settings' | 'roster' | 'users' | 'audit'
+      usersSubTab: 'staff',   // 'staff' | 'sync'
       settingsDraft: null,
       settingsDirty: false,
       rosterDraft: null,
       rosterDirty: false,
       rosterDormId: 'chai1',
       simSundayClock: '15:30',
-      usersSubTab: 'staff',
-      syncMeta: null,
-      syncBusy: false,
       staffFilterRole: 'all',
       staffSearch: '',
+      syncBusy: false,
+      saving: false,
       sheetDirty: false,
       staffFormDraft: null,
       unlockFormDraft: null,
-      saving: false,
 
       init() {
         if (window.lucide) lucide.createIcons();
-
         window.addEventListener('beforeunload', (e) => {
           if (this.hasUnsaved()) { e.preventDefault(); e.returnValue = ''; }
         });
@@ -279,44 +271,39 @@
         );
       },
 
-      esc(v) {
-        return String(v || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+      getCfg() {
+        return this.config ? { ...DEFAULT_CONFIG, ...this.config } : DEFAULT_CONFIG;
       },
 
-      getRoleMeta(roleId) {
-        return ROLES.find(r => r.id === roleId) || ROLES[ROLES.length - 1];
+      addRoleUnsub(fn) {
+        if (typeof fn === 'function') this.roleUnsubs.push(fn);
       },
 
-      getDorm(dormId) {
-        return DORMS.find(d => d.id === dormId) || DORMS[0];
+      clearRoleListeners() {
+        this.roleUnsubs.forEach(fn => { try { fn(); } catch (_) {} });
+        this.roleUnsubs = [];
+        try { NurseRole.destroyCharts(); } catch (_) {}
+        try { GovRole.destroyCharts(); } catch (_) {}
       },
 
-      formatThaiDate(iso) {
-        if (!iso || !iso.includes('-')) return '-';
-        const [y, m, d] = iso.split('-').map(Number);
-        return `${d} ${THAI_MONTHS_SHORT[m - 1] || ''} ${y + 543}`;
-      },
-
-      formatTimestamp(ts) {
-        if (!ts) return 'เพิ่งบันทึก';
-        const d = typeof ts.toDate === 'function' ? ts.toDate() : new Date(ts);
-        if (isNaN(d.getTime())) return '-';
-        const hh = String(d.getHours()).padStart(2, '0');
-        const mm = String(d.getMinutes()).padStart(2, '0');
-        return `${d.getDate()} ${THAI_MONTHS_SHORT[d.getMonth()]} ${hh}:${mm}`;
-      },
-
-      addDaysISO(iso, days) {
-        const d = new Date(iso + 'T00:00:00');
-        d.setDate(d.getDate() + days);
-        return d.toISOString().slice(0, 10);
+      getActiveModule() {
+        if (this.viewRole === 'dorm') return DormRole;
+        if (this.viewRole === 'duty' || this.viewRole === 'sport') return DutyRole;
+        if (this.viewRole === 'homeroom') return HomeroomRole;
+        if (this.viewRole === 'nurse') return NurseRole;
+        if (['exec', 'clerk', 'general'].includes(this.viewRole)) return GovRole;
+        return null;
       },
 
       hasUnsaved() {
-        return this.settingsDirty || this.rosterDirty || this.sheetDirty;
+        return this.settingsDirty || this.rosterDirty || this.sheetDirty || (this.viewRole === 'dorm' && DormRole.dirty);
       },
 
+      /* ======================================================================
+       * 1. ล็อกอิน Google & หน้าไม่มีสิทธิ์
+       * ====================================================================== */
       renderLoginScreen(errorText = '') {
+        this.clearRoleListeners();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
         const inLine = isLineBrowser();
@@ -329,24 +316,12 @@
             <h1 class="font-display font-bold text-xl text-ink">ระบบดูแลหอนอนและสุขภาพ</h1>
             <p class="text-xs text-muted">โรงเรียนพิษณุโลกปัญญานุกูล</p>
           </div>
-
-          ${inLine ? `
-            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs text-left leading-relaxed">
-              <b>เปิดผ่านแอป LINE อยู่:</b> หากกดเข้าสู่ระบบไม่ได้ ให้แตะปุ่มจุด 3 จุดมุมขวา แล้วเลือก <b>"เปิดในเบราว์เซอร์เริ่มต้น"</b> (Chrome / Safari) นะคะ
-            </div>
-          ` : ''}
-
-          ${errorText ? `
-            <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs text-left leading-relaxed">
-              ${this.esc(errorText)}
-            </div>
-          ` : ''}
-
+          ${inLine ? `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs text-left leading-relaxed"><b>เปิดผ่านแอป LINE อยู่:</b> หากเข้าสู่ระบบไม่ได้ ให้แตะปุ่มจุด 3 จุดมุมขวา แล้วเลือก <b>"เปิดในเบราว์เซอร์เริ่มต้น"</b> (Chrome / Safari) ค่ะ</div>` : ''}
+          ${errorText ? `<div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs text-left">${esc(errorText)}</div>` : ''}
           <button id="btnGoogleLogin" onclick="APP.doLogin()" class="w-full h-12 rounded-2xl bg-ink hover:bg-slate-800 text-white font-display font-bold text-sm flex items-center justify-center gap-2.5 shadow-sm active:scale-[0.98] transition">
             <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.04c1.9 0 3.53.66 4.86 1.74l3.64-3.64C18.3 1.18 15.4 0 12 0 7.31 0 3.25 2.69 1.27 6.61l4.24 3.29C6.51 6.91 9.03 5.04 12 5.04z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.73 2.9c2.18-2.01 3.69-4.97 3.69-8.72z"/><path fill="#FBBC05" d="M5.51 14.1A7.18 7.18 0 0 1 5.13 12c0-.73.13-1.43.38-2.1L1.27 6.61A11.96 11.96 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.24-3.29z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.73-2.9c-1.08.72-2.45 1.16-4.2 1.16-2.97 0-5.49-1.87-6.49-4.51l-4.24 3.29C3.25 21.31 7.31 24 12 24z"/></svg>
             <span>เข้าสู่ระบบด้วยบัญชี Google</span>
           </button>
-
           <p class="text-[11.5px] text-muted">ใช้อีเมล Google ที่ผู้ดูแลระบบกำหนดสิทธิ์ไว้เท่านั้น</p>
         `;
         if (window.lucide) lucide.createIcons();
@@ -358,17 +333,11 @@
         try {
           await FB.loginWithGoogle();
         } catch (err) {
-          console.error('Login error:', err);
           let msg = 'ไม่สามารถเข้าสู่ระบบได้ กรุณาลองใหม่อีกครั้งค่ะ';
-          if (err.code === 'auth/unauthorized-domain') {
-            msg = `โดเมนนี้ (${location.hostname}) ยังไม่ได้เพิ่มใน Firebase → Authentication → Settings → Authorized domains`;
-          } else if (err.code === 'auth/popup-blocked') {
-            msg = 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน กรุณากดอนุญาตป๊อปอัปแล้วลองใหม่ค่ะ';
-          } else if (err.code === 'auth/popup-closed-by-user') {
-            msg = '';
-          } else if (err.message) {
-            msg = `เกิดข้อผิดพลาด: ${err.code || err.message}`;
-          }
+          if (err.code === 'auth/unauthorized-domain') msg = `โดเมนนี้ (${location.hostname}) ยังไม่ได้เพิ่มใน Firebase → Authentication → Settings → Authorized domains`;
+          else if (err.code === 'auth/popup-blocked') msg = 'เบราว์เซอร์บล็อกหน้าต่างล็อกอิน กรุณากดอนุญาตป๊อปอัปค่ะ';
+          else if (err.code === 'auth/popup-closed-by-user') msg = '';
+          else if (err.message) msg = `เกิดข้อผิดพลาด: ${err.code || err.message}`;
           this.renderLoginScreen(msg);
         }
       },
@@ -376,51 +345,49 @@
       renderUnauthorizedScreen(email, errMsg = '') {
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
-
         document.getElementById('authCard').innerHTML = `
-          <div class="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto">
-            <i data-lucide="shield-alert" class="w-7 h-7"></i>
-          </div>
-          <div class="space-y-1.5">
-            <h1 class="font-display font-bold text-lg text-ink">ยังไม่มีสิทธิ์เข้าใช้งานระบบ</h1>
-            <p class="text-xs text-muted leading-relaxed">
-              บัญชีด้านล่างยังไม่ได้ลงทะเบียนหรือถูกปิดการใช้งาน กรุณาส่งอีเมลนี้ให้ผู้ดูแลระบบเพิ่มสิทธิ์ก่อนนะคะ
-            </p>
-          </div>
-
+          <div class="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto"><i data-lucide="shield-alert" class="w-7 h-7"></i></div>
+          <div class="space-y-1.5"><h1 class="font-display font-bold text-lg text-ink">ยังไม่มีสิทธิ์เข้าใช้งานระบบ</h1><p class="text-xs text-muted">กรุณาส่งอีเมลด้านล่างให้ผู้ดูแลระบบเพิ่มสิทธิ์ก่อนนะคะ</p></div>
           <div class="bg-canvas border border-line rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
-            <span class="font-semibold text-ink truncate">${this.esc(email)}</span>
-            <button onclick="APP.copyText('${this.esc(email)}')" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-line font-semibold text-ink">คัดลอก</button>
+            <span class="font-semibold text-ink truncate">${esc(email)}</span>
+            <button onclick="APP.copyText('${esc(email)}')" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-line font-semibold text-ink">คัดลอก</button>
           </div>
-
-          ${errMsg ? `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-left">รายละเอียด: ${this.esc(errMsg)}</p>` : ''}
-
-          <button onclick="APP.renderLoginScreen()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm active:scale-[0.98] transition">
-            เข้าสู่ระบบด้วยบัญชีอื่น
-          </button>
+          ${errMsg ? `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-left">${esc(errMsg)}</p>` : ''}
+          <button onclick="APP.renderLoginScreen()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">เข้าสู่ระบบด้วยบัญชีอื่น</button>
         `;
         if (window.lucide) lucide.createIcons();
       },
 
+      /* ======================================================================
+       * 2. เข้าสู่ระบบสำเร็จ: เปิด Listener ส่วนกลาง + เปิดบทบาทของผู้ใช้
+       * ====================================================================== */
       onLoginSuccess(profile) {
         this.profile = profile;
+        this.previewDormId = profile.dormId || 'chai1';
+        this.previewClassName = profile.className || 'ป.6/1';
+
         document.getElementById('authGate').classList.add('hidden');
         document.getElementById('appShell').classList.remove('hidden');
-
-        const rm = this.getRoleMeta(profile.role);
-        document.getElementById('headerTitle').textContent = rm.label;
         document.getElementById('headerUserShort').textContent = profile.name || profile.email.split('@')[0];
-        document.getElementById('headerBadge').style.backgroundColor = rm.color;
-        document.getElementById('headerBadge').innerHTML = `<i data-lucide="${rm.icon}" class="w-4 h-4"></i>`;
 
         FB.watchDoc(['config', 'main'], (data) => {
           this.config = data;
           this.configLoaded = true;
-          const merged = data ? { ...DEFAULT_CONFIG, ...data } : DEFAULT_CONFIG;
+          const merged = this.getCfg();
           FB.setBridgeConfig(merged.gasBridgeUrl, merged.gasBridgeSecret);
-          if (!this.settingsDirty) {
-            this.settingsDraft = JSON.parse(JSON.stringify(merged));
-          }
+          if (!this.settingsDirty) this.settingsDraft = JSON.parse(JSON.stringify(merged));
+          this.render();
+        });
+
+        FB.watchDoc(['config', 'roster'], (data) => {
+          this.roster = data;
+          this.rosterLoaded = true;
+          if (!this.rosterDirty) this.rosterDraft = data ? JSON.parse(JSON.stringify(data)) : createDefaultRoster();
+          this.render();
+        });
+
+        FB.watchDoc(['config', 'unlocks'], (data) => {
+          this.unlocks = data?.items || {};
           this.render();
         });
 
@@ -429,199 +396,271 @@
           this.render();
         });
 
-        FB.watchDoc(['config', 'roster'], (data) => {
-          this.roster = data;
-          this.rosterLoaded = true;
-          if (!this.rosterDirty) {
-            this.rosterDraft = data ? JSON.parse(JSON.stringify(data)) : createDefaultRoster();
-          }
-          this.render();
-        });
-
-        FB.watchDoc(['config', 'unlocks'], (data) => {
-          this.unlocks = (data && data.items) ? data.items : {};
-          this.render();
-        });
-
-        if (profile.role === 'admin') {
+        if (profile.role === 'admin' || profile.role === 'exec') {
           FB.watchCollection('users', [], (rows) => {
             this.staffList = rows.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'th'));
             this.render();
           });
+        }
+        if (profile.role === 'admin') {
           FB.watchCollection('auditLogs', [orderBy('createdAt', 'desc'), limit(30)], (rows) => {
             this.auditLogs = rows;
             this.render();
           });
         }
 
-        this.render();
+        this.switchActiveViewRole(profile.role, true);
+      },
+
+      switchActiveViewRole(targetRole, skipGuard = false) {
+        const proceed = () => {
+          this.clearRoleListeners();
+          this.viewRole = targetRole;
+          this.closeSheet(true);
+
+          if (targetRole === 'dorm') {
+            DormRole.mount(this, this.profile.role === 'admin' ? this.previewDormId : (this.profile.dormId || 'chai1'));
+          } else if (targetRole === 'duty' || targetRole === 'sport') {
+            DutyRole.mount(this, targetRole === 'sport');
+          } else if (targetRole === 'homeroom') {
+            HomeroomRole.mount(this, this.profile.role === 'admin' ? this.previewClassName : (this.profile.className || 'ป.6/1'));
+          } else if (targetRole === 'nurse') {
+            NurseRole.mount(this);
+          } else if (['exec', 'clerk', 'general'].includes(targetRole)) {
+            GovRole.mount(this, targetRole);
+          }
+
+          this.render();
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        };
+
+        if (skipGuard) proceed();
+        else this.guardUnsaved(proceed);
       },
 
       async doLogout() {
         this.guardUnsaved(async () => {
           this.closeSheet(true);
+          this.clearRoleListeners();
           await FB.logout();
           this.toast('ออกจากระบบเรียบร้อยแล้วค่ะ', 'info');
         });
       },
 
-      async seedInitialDatabase() {
-        if (this.saving) return;
-        this.saving = true;
-        this.toast('กำลังติดตั้งข้อมูลตั้งต้นลง Firestore...', 'info');
-        try {
-          await FB.saveDocMerge(['config', 'main'], DEFAULT_CONFIG);
-          await FB.saveDocMerge(['config', 'roster'], createDefaultRoster());
-          await FB.saveDocMerge(['config', 'unlocks'], { items: {} });
-          await FB.logAudit('ติดตั้งค่าเริ่มต้นของระบบ (config/main, config/roster, config/unlocks)');
-          this.settingsDirty = false;
-          this.rosterDirty = false;
-          this.toast('ติดตั้งข้อมูลตั้งต้นลงฐานข้อมูลเรียบร้อยแล้วค่ะ', 'success');
-        } catch (err) {
-          console.error(err);
-          this.toast(`บันทึกไม่สำเร็จ: ${err.code || err.message}`, 'error');
-        } finally {
-          this.saving = false;
-        }
-      },
-
-      render() {
+      /* ======================================================================
+       * 3. เรนเดอร์ Chrome (ส่วนหัว / แถบปุ่มบันทึกตรึงตำแหน่ง / เมนูล่าง) + เนื้อหา
+       * ====================================================================== */
+      refreshChrome() {
         if (!this.profile) return;
-        const isAdmin = this.profile.role === 'admin';
-        const cfg = this.config || DEFAULT_CONFIG;
+        const mod = this.getActiveModule();
+        const theme = mod ? mod.getTheme() : { main: '#2C3E50', dark: '#1A2633', soft: '#EEF2F6', border: '#CBD5E1', title: 'ผู้ดูแลระบบ', icon: 'settings' };
+        const cfg = this.getCfg();
 
-        document.getElementById('headerSub').textContent =
-          `${cfg.schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล'} · ปี ${cfg.academicYear || '2569'} เทอม ${cfg.term || '2'}`;
-        document.getElementById('unsavedTopChip').classList.toggle('hidden', !(this.settingsDirty || this.rosterDirty));
+        document.getElementById('headerTitle').textContent = theme.title;
+        document.getElementById('headerSub').textContent = `${cfg.schoolName} · ปี ${cfg.academicYear} เทอม ${cfg.term}`;
+        const badge = document.getElementById('headerBadge');
+        badge.style.backgroundColor = theme.main;
+        badge.innerHTML = `<i data-lucide="${theme.icon}" class="w-4 h-4"></i>`;
 
-        const showSaveBar = isAdmin && (this.activeTab === 'settings' || this.activeTab === 'roster');
-        document.getElementById('bottomNav').classList.toggle('hidden', !isAdmin);
-        document.getElementById('fixedActionBar').classList.toggle('hidden', !showSaveBar);
-        document.getElementById('appContainer').className =
-          `max-w-lg mx-auto px-4 pt-4 ${showSaveBar ? 'safe-pb-bar' : 'safe-pb'}`;
-
-        if (showSaveBar) {
-          this.renderFixedSaveBar();
+        const isPreview = this.profile.role === 'admin' && this.viewRole !== 'admin';
+        const banner = document.getElementById('previewBanner');
+        banner.classList.toggle('hidden', !isPreview);
+        if (isPreview) {
+          document.getElementById('previewBannerText').textContent = `โหมดทดสอบ: ${theme.title} (ข้อมูลจริง Firestore)`;
         }
 
-        if (isAdmin) {
-          this.renderAdminBottomNav();
-          const root = document.getElementById('viewRoot');
-          if (this.activeTab === 'settings') this.renderAdminSettings(root);
-          else if (this.activeTab === 'roster') this.renderAdminRoster(root);
-          else if (this.activeTab === 'users') this.renderAdminUsers(root);
-          else this.renderAdminAudit(root);
-        } else {
-          this.renderNonAdminReadyView(document.getElementById('viewRoot'));
+        const dirty = this.settingsDirty || this.rosterDirty || (this.viewRole === 'dorm' && DormRole.dirty);
+        document.getElementById('unsavedTopChip').classList.toggle('hidden', !dirty);
+
+        // แถบปุ่มบันทึกตรึงตำแหน่ง
+        let barCfg = null;
+        if (this.viewRole === 'admin' && (this.adminTab === 'settings' || this.adminTab === 'roster')) {
+          const isSet = this.adminTab === 'settings';
+          const dFlag = isSet ? this.settingsDirty : this.rosterDirty;
+          barCfg = {
+            dirty: dFlag,
+            sub: dFlag ? 'มีการแก้ไขที่ยังไม่บันทึก' : 'เชื่อมต่อ Firestore แบบสด',
+            title: isSet ? 'ตั้งค่าเวลา เกณฑ์ และกลุ่มอาการ' : 'ตารางเวรครูหอนอนทั้ง 6 หอ',
+            btnLabel: dFlag ? (isSet ? 'บันทึกการตั้งค่า' : 'บันทึกตารางเวร') : 'บันทึกแล้ว',
+            onClick: isSet ? 'APP.saveSettings()' : 'APP.saveRoster()'
+          };
+        } else if (mod) {
+          barCfg = mod.getFixedBarConfig();
         }
 
-        if (window.lucide) lucide.createIcons();
-      },
-
-      renderFixedSaveBar() {
-        const isSet = this.activeTab === 'settings';
-        const dirty = isSet ? this.settingsDirty : this.rosterDirty;
-        const label = isSet ? 'บันทึกการตั้งค่าลงระบบ' : 'บันทึกตารางเวรลงระบบ';
-        const fn = isSet ? 'APP.saveSettings()' : 'APP.saveRoster()';
-
-        document.getElementById('fixedActionInner').innerHTML = `
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <p class="text-[11px] ${dirty ? 'text-amber-700 font-semibold' : 'text-muted'}">${dirty ? 'มีการแก้ไขที่ยังไม่บันทึก' : 'เชื่อมต่อ Firestore แบบสด'}</p>
-              <p class="font-display font-bold text-sm text-ink truncate">${isSet ? 'ตั้งค่าเวลาและเกณฑ์โรงเรียน' : 'ตารางเวรครูหอนอนทั้ง 6 หอ'}</p>
-            </div>
-            <button onclick="${fn}" class="shrink-0 h-11 px-4 rounded-2xl ${dirty ? 'bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm' : 'bg-brand text-white'} font-display font-bold text-xs flex items-center gap-1.5 active:scale-95 transition">
-              <i data-lucide="save" class="w-4 h-4"></i>
-              <span>${dirty ? label : 'บันทึกแล้ว'}</span>
-            </button>
-          </div>
-        `;
-      },
-
-      renderAdminBottomNav() {
-        const items = [
+        const navItems = mod ? mod.getNavItems() : [
           { id: 'settings', label: 'เวลาและเกณฑ์', icon: 'sliders-horizontal' },
           { id: 'roster', label: 'ตารางเวรหอ', icon: 'calendar-range' },
           { id: 'users', label: 'บุคลากร/ซิงก์', icon: 'user-cog', badge: this.staffList.length },
           { id: 'audit', label: 'ปลดล็อก/ประวัติ', icon: 'shield-check' }
         ];
 
-        document.getElementById('bottomNavInner').innerHTML = items.map(it => {
-          const on = this.activeTab === it.id;
-          return `
-            <button onclick="APP.goTab('${it.id}')" class="relative flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${on ? 'bg-brand-soft text-brand font-semibold' : 'text-muted hover:text-ink'}">
-              <div class="relative">
-                <i data-lucide="${it.icon}" class="w-5 h-5"></i>
-                ${it.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[17px] h-4 px-1 rounded-full bg-brand text-white text-[10px] font-bold flex items-center justify-center">${it.badge}</span>` : ''}
+        const showNav = navItems.length > 0;
+        const showBar = Boolean(barCfg);
+        document.getElementById('bottomNav').classList.toggle('hidden', !showNav);
+        document.getElementById('fixedActionBar').classList.toggle('hidden', !showBar);
+        document.getElementById('appContainer').className = `max-w-lg mx-auto px-4 pt-4 ${showBar ? 'safe-pb-bar' : showNav ? 'safe-pb' : 'safe-pb-none'}`;
+
+        if (showBar) {
+          document.getElementById('fixedActionInner').innerHTML = `
+            <div class="flex items-center justify-between gap-3">
+              <div class="min-w-0">
+                <p class="text-[11px] ${barCfg.dirty ? 'text-amber-700 font-semibold' : 'text-muted'}">${esc(barCfg.sub)}</p>
+                <p class="font-display font-bold text-sm text-ink truncate">${esc(barCfg.title)}</p>
               </div>
-              <span class="text-[11.5px] mt-0.5">${it.label}</span>
-            </button>
+              <button onclick="${barCfg.onClick}" class="shrink-0 h-11 px-4 rounded-2xl text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition" style="background:${barCfg.dirty ? '#059669' : theme.main};">
+                <i data-lucide="save" class="w-4 h-4"></i><span>${esc(barCfg.btnLabel)}</span>
+              </button>
+            </div>
           `;
-        }).join('');
+        }
+
+        if (showNav) {
+          const curTab = mod ? mod.tab : this.adminTab;
+          const navInner = document.getElementById('bottomNavInner');
+          navInner.className = `max-w-lg mx-auto px-2 pt-2 grid gap-1 ${navItems.length === 1 ? 'grid-cols-1' : navItems.length === 2 ? 'grid-cols-2' : navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`;
+          navInner.innerHTML = navItems.map(it => {
+            const on = curTab === it.id;
+            return `
+              <button onclick="APP.selectNavTab('${it.id}')" class="relative flex flex-col items-center justify-center py-1.5 rounded-2xl transition ${on ? 'font-semibold' : 'text-muted hover:text-ink'}" style="${on ? `background:${theme.soft};color:${theme.main};` : ''}">
+                <div class="relative">
+                  <i data-lucide="${it.icon}" class="w-5 h-5"></i>
+                  ${it.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[17px] h-4 px-1 rounded-full text-white text-[10px] font-bold flex items-center justify-center" style="background:${it.red ? '#DC2626' : theme.main};">${it.badge}</span>` : ''}
+                </div>
+                <span class="text-[11.5px] mt-0.5">${it.label}</span>
+              </button>
+            `;
+          }).join('');
+        }
+
+        if (window.lucide) lucide.createIcons();
       },
 
-      goTab(tabId) {
-        if (this.activeTab === tabId) return;
-        this.guardUnsaved(() => {
-          this.activeTab = tabId;
-          this.render();
-          window.scrollTo({ top: 0, behavior: 'instant' });
-        });
+      selectNavTab(tabId) {
+        const mod = this.getActiveModule();
+        if (mod) {
+          if (mod.tab === tabId) return;
+          this.guardUnsaved(() => {
+            mod.tab = tabId;
+            this.render();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+          });
+        } else {
+          if (this.adminTab === tabId) return;
+          this.guardUnsaved(() => {
+            this.adminTab = tabId;
+            this.render();
+            window.scrollTo({ top: 0, behavior: 'instant' });
+          });
+        }
       },
 
-      renderNonAdminReadyView(root) {
+      render() {
+        if (!this.profile) return;
+        this.refreshChrome();
+        const root = document.getElementById('viewRoot');
+        const mod = this.getActiveModule();
+
+        if (mod) {
+          mod.render(root);
+        } else {
+          if (this.adminTab === 'settings') this.renderAdminSettings(root);
+          else if (this.adminTab === 'roster') this.renderAdminRoster(root);
+          else if (this.adminTab === 'users') this.renderAdminUsers(root);
+          else this.renderAdminAudit(root);
+        }
+
+        if (window.lucide) lucide.createIcons();
+      },
+
+      /* ======================================================================
+       * 4. แผงบัญชีผู้ใช้ + ตัวสลับทดลองดูทั้ง 8 บทบาท (เฉพาะ Admin)
+       * ====================================================================== */
+      openAccountSheet() {
         const p = this.profile;
-        const rm = this.getRoleMeta(p.role);
-        const dm = p.dormId ? this.getDorm(p.dormId) : null;
-        const cfg = this.config || DEFAULT_CONFIG;
+        const rm = getRoleMeta(p.role);
+        const isAdmin = p.role === 'admin';
 
-        root.innerHTML = `
-          <div class="space-y-4">
-            <section class="hero-brand text-white rounded-[26px] p-5 shadow-card space-y-3">
-              <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">
-                <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> เชื่อมต่อบัญชีและสิทธิ์เรียบร้อย
-              </span>
-              <h2 class="font-display font-bold text-xl">สวัสดีค่ะ ${this.esc(p.name || p.email)}</h2>
-              <p class="text-xs text-white/90 leading-relaxed">
-                บัญชีของคุณผ่านการยืนยันสิทธิ์เรียบร้อยแล้ว ตอนนี้อยู่ระหว่างเปิดใช้งานส่วนผู้ดูแลระบบรอบที่ 1 หน้าทำงานของบทบาท <b>${rm.label}</b> จะเปิดใช้งานในรอบถัดไปค่ะ
-              </p>
-            </section>
-
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5 text-sm">
-              <div class="flex justify-between py-1 border-b border-line/70"><span class="text-muted">อีเมล</span><b class="text-ink">${this.esc(p.email)}</b></div>
-              <div class="flex justify-between py-1 border-b border-line/70"><span class="text-muted">บทบาท</span><b class="text-ink">${rm.label}</b></div>
-              ${p.role === 'dorm' && dm ? `<div class="flex justify-between py-1 border-b border-line/70"><span class="text-muted">หอนอนที่ดูแล</span><span class="px-2.5 py-0.5 rounded-lg text-xs font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.full}</span></div>` : ''}
-              ${p.role === 'homeroom' && p.className ? `<div class="flex justify-between py-1 border-b border-line/70"><span class="text-muted">ห้องเรียน</span><b class="text-ink">${this.esc(p.className)}</b></div>` : ''}
-              <div class="flex justify-between py-1"><span class="text-muted">ภาคเรียนปัจจุบัน</span><b class="text-ink">เทอม ${this.esc(cfg.term)} / ${this.esc(cfg.academicYear)}</b></div>
-            </section>
-
-            <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-white border border-line text-rose-700 font-semibold text-sm active:scale-[0.98] transition">
-              ออกจากระบบ
-            </button>
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <h3 class="font-display font-bold text-base text-ink">บัญชีผู้ใช้งาน</h3>
+            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
-        `;
+          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+            <div class="bg-canvas rounded-2xl p-3.5 border border-line space-y-1">
+              <p class="font-display font-bold text-sm text-ink">${esc(p.name || '-')}</p>
+              <p class="text-muted">${esc(p.email)}</p>
+              <p class="text-emerald-700 font-semibold pt-0.5">สิทธิ์จริง: ${rm.label}</p>
+            </div>
+
+            ${isAdmin ? `
+              <div class="space-y-2.5">
+                <p class="font-display font-bold text-sm text-ink">สลับทดสอบหน้าจอทั้ง 8 บทบาท (ข้อมูลจริง Firestore)</p>
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="text-muted block mb-1">เลือกหอ (สำหรับครูหอนอน)</label>
+                    <select onchange="APP.previewDormId=this.value;" class="w-full h-9 bg-canvas border border-line rounded-xl px-2 font-semibold outline-none">
+                      ${DORMS.map(dm => `<option value="${dm.id}" ${this.previewDormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}
+                    </select>
+                  </div>
+                  <div>
+                    <label class="text-muted block mb-1">เลือกห้อง (สำหรับครูประจำชั้น)</label>
+                    <input type="text" value="${esc(this.previewClassName)}" oninput="APP.previewClassName=this.value;" class="w-full h-9 bg-canvas border border-line rounded-xl px-2.5 font-semibold outline-none" />
+                  </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                  ${ROLES.map(r => `
+                    <button onclick="APP.switchActiveViewRole('${r.id}')" class="p-2.5 rounded-2xl border text-left flex items-center gap-2 transition ${this.viewRole===r.id?'bg-white shadow-sm':'bg-canvas border-line'}" style="${this.viewRole===r.id?`border-color:${r.color};`:''}">
+                      <span class="w-8 h-8 rounded-xl text-white flex items-center justify-center shrink-0" style="background:${r.color};"><i data-lucide="${r.icon}" class="w-4 h-4"></i></span>
+                      <span class="font-display font-bold text-xs text-ink truncate">${r.label}</span>
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-display font-bold text-sm">ออกจากระบบ</button>
+          </div>
+        `, false);
+      },
+
+      /* ======================================================================
+       * 5. ส่วนของผู้ดูแลระบบ (Admin 4 แท็บ: ตั้งค่า · ตารางเวร · บุคลากร/ซิงก์ · ปลดล็อก/ประวัติ)
+       * ====================================================================== */
+      async seedInitialDatabase() {
+        if (this.saving) return;
+        this.saving = true;
+        try {
+          await FB.saveDocMerge(['config', 'main'], DEFAULT_CONFIG);
+          await FB.saveDocMerge(['config', 'roster'], createDefaultRoster());
+          await FB.saveDocMerge(['config', 'unlocks'], { items: {} });
+          await FB.logAudit('ติดตั้งค่าเริ่มต้นของระบบลง Firestore');
+          this.settingsDirty = false;
+          this.rosterDirty = false;
+          this.toast('ติดตั้งข้อมูลตั้งต้นเรียบร้อยแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`ไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.saving = false;
+        }
       },
 
       updateSettingField(key, val) {
         this.settingsDraft[key] = val;
-        const base = this.config ? { ...DEFAULT_CONFIG, ...this.config } : DEFAULT_CONFIG;
-        this.settingsDirty = JSON.stringify(this.settingsDraft) !== JSON.stringify(base);
-        document.getElementById('unsavedTopChip')?.classList.toggle('hidden', !this.settingsDirty);
-        this.renderFixedSaveBar();
-        if (window.lucide) lucide.createIcons();
+        this.settingsDirty = true;
+        this.refreshChrome();
       },
 
-      addHospitalItem() {
-        const inp = document.getElementById('newHospInp');
-        const val = (inp?.value || '').trim();
+      addListItem(field, inputId) {
+        const val = (document.getElementById(inputId)?.value || '').trim();
         if (!val) return;
-        this.settingsDraft.hospitals = [...(this.settingsDraft.hospitals || []), val];
+        this.settingsDraft[field] = [...(this.settingsDraft[field] || []), val];
         this.settingsDirty = true;
         this.render();
       },
 
-      removeHospitalItem(idx) {
-        this.settingsDraft.hospitals.splice(idx, 1);
+      removeListItem(field, idx) {
+        this.settingsDraft[field].splice(idx, 1);
         this.settingsDirty = true;
         this.render();
       },
@@ -631,13 +670,12 @@
         this.saving = true;
         try {
           await FB.saveDocMerge(['config', 'main'], this.settingsDraft);
-          await FB.logAudit(`อัปเดตการตั้งค่าระบบ (ปี ${this.settingsDraft.academicYear} เทอม ${this.settingsDraft.term}, เปลี่ยนเวรอาทิตย์ ${this.settingsDraft.sundayShiftTime})`);
+          await FB.logAudit(`อัปเดตการตั้งค่าระบบ (ปี ${this.settingsDraft.academicYear} เทอม ${this.settingsDraft.term})`);
           this.settingsDirty = false;
           this.toast('บันทึกการตั้งค่าลง Firestore เรียบร้อยแล้วค่ะ', 'success');
           this.render();
         } catch (err) {
-          console.error(err);
-          this.toast(`บันทึกไม่สำเร็จ: ${err.code || err.message}`, 'error');
+          this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.saving = false;
         }
@@ -651,186 +689,93 @@
           <div class="space-y-4 text-xs">
             ${needSeed ? `
               <section class="hero-brand text-white rounded-3xl p-4 shadow-card space-y-3">
-                <div class="flex items-start gap-3">
-                  <span class="w-10 h-10 rounded-2xl bg-white/15 flex items-center justify-center shrink-0">
-                    <i data-lucide="sparkles" class="w-5 h-5"></i>
-                  </span>
-                  <div>
-                    <h2 class="font-display font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
-                    <p class="text-white/85 mt-0.5 leading-relaxed">ยังไม่พบการตั้งค่าใน Firestore กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรอัตโนมัติค่ะ</p>
-                  </div>
-                </div>
-                <button onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-display font-bold text-sm active:scale-[0.98] transition">
-                  ติดตั้งข้อมูลตั้งต้นลงฐานข้อมูล
-                </button>
+                <h2 class="font-display font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
+                <p class="text-white/85">กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรใน Firestore ค่ะ</p>
+                <button onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-display font-bold text-sm">ติดตั้งข้อมูลตั้งต้นลงฐานข้อมูล</button>
               </section>
             ` : ''}
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
-                <i data-lucide="school" class="w-4 h-4 text-brand"></i> ข้อมูลโรงเรียนและภาคเรียน
-              </h2>
-              <div class="space-y-2.5">
-                <div>
-                  <label class="font-semibold text-muted block mb-1">ชื่อโรงเรียน</label>
-                  <input type="text" value="${this.esc(d.schoolName)}" oninput="APP.updateSettingField('schoolName',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                </div>
-                <div class="grid grid-cols-2 gap-2.5">
-                  <div>
-                    <label class="font-semibold text-muted block mb-1">ปีการศึกษา</label>
-                    <input type="text" value="${this.esc(d.academicYear)}" oninput="APP.updateSettingField('academicYear',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                  </div>
-                  <div>
-                    <label class="font-semibold text-muted block mb-1">ภาคเรียน</label>
-                    <select onchange="APP.updateSettingField('term',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none">
-                      <option value="1" ${d.term === '1' ? 'selected' : ''}>ภาคเรียนที่ 1</option>
-                      <option value="2" ${d.term === '2' ? 'selected' : ''}>ภาคเรียนที่ 2</option>
-                    </select>
-                  </div>
-                </div>
+              <h2 class="font-display font-bold text-sm text-ink">ข้อมูลโรงเรียนและภาคเรียน</h2>
+              <input type="text" value="${esc(d.schoolName)}" oninput="APP.updateSettingField('schoolName',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
+              <div class="grid grid-cols-2 gap-2.5">
+                <div><label class="font-semibold text-muted block mb-1">ปีการศึกษา</label><input type="text" value="${esc(d.academicYear)}" oninput="APP.updateSettingField('academicYear',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <div><label class="font-semibold text-muted block mb-1">ภาคเรียน</label><select onchange="APP.updateSettingField('term',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none"><option value="1" ${d.term==='1'?'selected':''}>ภาคเรียนที่ 1</option><option value="2" ${d.term==='2'?'selected':''}>ภาคเรียนที่ 2</option></select></div>
               </div>
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
-                <i data-lucide="clock" class="w-4 h-4 text-brand"></i> เวลาปฏิบัติงานประจำวัน
-              </h2>
+              <h2 class="font-display font-bold text-sm text-ink">เวลาปฏิบัติงานประจำวัน</h2>
               <div class="grid grid-cols-2 gap-2.5">
-                <div class="bg-canvas rounded-2xl p-3 border border-line">
-                  <label class="font-semibold text-muted block">ตัดมาสาย (ป้อมยาม)</label>
-                  <input type="time" value="${d.lateTime}" onchange="APP.updateSettingField('lateTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" />
-                </div>
-                <div class="bg-canvas rounded-2xl p-3 border border-line">
-                  <label class="font-semibold text-muted block">เลิกเรียนปกติ</label>
-                  <input type="time" value="${d.dismissalTime}" onchange="APP.updateSettingField('dismissalTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" />
-                </div>
-                <div class="bg-canvas rounded-2xl p-3 border border-line">
-                  <label class="font-semibold text-muted block">ปิดเรือนพยาบาล</label>
-                  <input type="time" value="${d.infirmaryCloseTime}" onchange="APP.updateSettingField('infirmaryCloseTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" />
-                </div>
-                <div class="bg-indigo-50/70 rounded-2xl p-3 border border-indigo-200">
-                  <label class="font-semibold text-indigo-900 block">เปลี่ยนเวรวันอาทิตย์</label>
-                  <input type="time" value="${d.sundayShiftTime}" onchange="APP.updateSettingField('sundayShiftTime',this.value)" class="w-full font-display font-bold text-base text-indigo-900 bg-transparent outline-none mt-1" />
-                </div>
+                <div class="bg-canvas rounded-2xl p-3 border border-line"><label class="text-muted block">ตัดมาสาย</label><input type="time" value="${d.lateTime}" onchange="APP.updateSettingField('lateTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" /></div>
+                <div class="bg-canvas rounded-2xl p-3 border border-line"><label class="text-muted block">เลิกเรียนปกติ</label><input type="time" value="${d.dismissalTime}" onchange="APP.updateSettingField('dismissalTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" /></div>
+                <div class="bg-canvas rounded-2xl p-3 border border-line"><label class="text-muted block">ปิดเรือนพยาบาล</label><input type="time" value="${d.infirmaryCloseTime}" onchange="APP.updateSettingField('infirmaryCloseTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" /></div>
+                <div class="bg-indigo-50/70 rounded-2xl p-3 border border-indigo-200"><label class="text-indigo-900 font-semibold block">เปลี่ยนเวรอาทิตย์</label><input type="time" value="${d.sundayShiftTime}" onchange="APP.updateSettingField('sundayShiftTime',this.value)" class="w-full font-display font-bold text-base text-indigo-900 bg-transparent outline-none mt-1" /></div>
               </div>
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
-                <i data-lucide="heart-pulse" class="w-4 h-4 text-brand"></i> เกณฑ์สุขภาพและเวลานอนมาตรฐาน
-              </h2>
+              <h2 class="font-display font-bold text-sm text-ink">เกณฑ์สุขภาพและเวลานอน</h2>
               <div class="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label class="font-semibold text-muted block mb-1">เกณฑ์มีไข้ (°C)</label>
-                  <input type="number" step="0.1" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                </div>
-                <div>
-                  <label class="font-semibold text-muted block mb-1">กลับบ้านกี่วันต้องตรวจ ATK</label>
-                  <input type="number" min="1" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                </div>
-                <div>
-                  <label class="font-semibold text-muted block mb-1">เตือนระบาดเมื่อพบ (คน)</label>
-                  <input type="number" min="2" value="${d.outbreakCount}" oninput="APP.updateSettingField('outbreakCount',parseInt(this.value,10)||2)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                </div>
-                <div>
-                  <label class="font-semibold text-muted block mb-1">ภายในระยะเวลา (วัน)</label>
-                  <input type="number" min="1" value="${d.outbreakWindowDays}" oninput="APP.updateSettingField('outbreakWindowDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                </div>
-                <div>
-                  <label class="font-semibold text-muted block mb-1">นอน–ตื่น วันเรียน (จ.–ศ.)</label>
-                  <div class="flex items-center gap-1">
-                    <input type="time" value="${d.weekdayBed}" onchange="APP.updateSettingField('weekdayBed',this.value)" class="flex-1 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                    <input type="time" value="${d.weekdayWake}" onchange="APP.updateSettingField('weekdayWake',this.value)" class="flex-1 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                  </div>
-                </div>
-                <div>
-                  <label class="font-semibold text-muted block mb-1">นอน–ตื่น วันหยุด (ส.–อา.)</label>
-                  <div class="flex items-center gap-1">
-                    <input type="time" value="${d.weekendBed}" onchange="APP.updateSettingField('weekendBed',this.value)" class="flex-1 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                    <input type="time" value="${d.weekendWake}" onchange="APP.updateSettingField('weekendWake',this.value)" class="flex-1 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                  </div>
-                </div>
+                <div><label class="text-muted block mb-1">เกณฑ์มีไข้ (°C)</label><input type="number" step="0.1" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <div><label class="text-muted block mb-1">หยุดกี่วันตรวจ ATK</label><input type="number" min="1" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <div><label class="text-muted block mb-1">ระบาดเมื่อพบ (คน)</label><input type="number" min="2" value="${d.outbreakCount}" oninput="APP.updateSettingField('outbreakCount',parseInt(this.value,10)||2)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <div><label class="text-muted block mb-1">ภายใน (วัน)</label><input type="number" min="1" value="${d.outbreakWindowDays}" oninput="APP.updateSettingField('outbreakWindowDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
               </div>
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
               <h2 class="font-display font-bold text-sm text-ink">รายชื่อโรงพยาบาลปลายทาง</h2>
-              <div class="space-y-1.5">
-                ${(d.hospitals || []).map((h, i) => `
-                  <div class="flex items-center justify-between gap-2 bg-canvas rounded-xl px-3 py-2 border border-line">
-                    <span class="font-semibold text-ink">${this.esc(h)}</span>
-                    <button onclick="APP.removeHospitalItem(${i})" class="text-muted hover:text-rose-600"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
-                  </div>
-                `).join('')}
+              ${(d.hospitals || []).map((h, i) => `<div class="flex justify-between items-center bg-canvas rounded-xl px-3 py-2 border border-line"><span>${esc(h)}</span><button onclick="APP.removeListItem('hospitals',${i})" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`).join('')}
+              <div class="flex gap-2"><input id="newHospInp" type="text" placeholder="เพิ่มโรงพยาบาล..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /><button onclick="APP.addListItem('hospitals','newHospInp')" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button></div>
+            </section>
+
+            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
+              <h2 class="font-display font-bold text-sm text-ink">รายการกลุ่มอาการเรือนพยาบาล (${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม)</h2>
+              <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                ${(d.symptomsList || DEFAULT_SYMPTOMS).map((sym, i) => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-canvas border border-line">${esc(sym)}<button onclick="APP.removeListItem('symptomsList',${i})" class="text-muted hover:text-rose-600">×</button></span>`).join('')}
               </div>
-              <div class="flex gap-2">
-                <input id="newHospInp" type="text" placeholder="เพิ่มชื่อโรงพยาบาล..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                <button onclick="APP.addHospitalItem()" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button>
-              </div>
+              <div class="flex gap-2"><input id="newSymInp" type="text" placeholder="เพิ่มกลุ่มอาการใหม่..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /><button onclick="APP.addListItem('symptomsList','newSymInp')" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button></div>
             </section>
           </div>
         `;
       },
 
-      markRosterDirty() {
-        this.rosterDirty = true;
-        document.getElementById('unsavedTopChip')?.classList.remove('hidden');
-        this.renderFixedSaveBar();
-        if (window.lucide) lucide.createIcons();
-      },
-
-      updateTeamMember(dormId, teamKey, idx, field, val) {
+      markRosterDirty() { this.rosterDirty = true; this.refreshChrome(); },
+      updateTeamMember(dormId, tKey, idx, field, val) {
         if (!this.rosterDraft.teams[dormId]) this.rosterDraft.teams[dormId] = createDefaultRoster().teams[dormId];
-        this.rosterDraft.teams[dormId][teamKey][idx][field] = val;
+        this.rosterDraft.teams[dormId][tKey][idx][field] = val;
         this.markRosterDirty();
       },
-
       generateFullTermRoster() {
         const start = document.getElementById('genStartSun').value;
         const end = document.getElementById('genEndTerm').value;
         const first = document.getElementById('genFirstTeam').value;
         const weeks = parseInt(document.getElementById('genWeeks').value, 10) || 2;
-        if (!start || !end || start >= end) return this.toast('กรุณาเลือกวันเริ่มต้นและวันสิ้นสุดให้ถูกต้องค่ะ', 'error');
-
+        if (!start || !end || start >= end) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
         const seq = ['ชุด 1', 'ชุด 2', 'ชุด 3'];
-        let idx = Math.max(0, seq.indexOf(first));
-        const rows = [];
-        let cur = start;
-        let count = 1;
-        while (cur < end && count <= 20) {
-          const nxt = this.addDaysISO(cur, weeks * 7);
-          rows.push({ id: 'r_' + count + '_' + Date.now(), start: cur, end: nxt, teamNo: seq[idx % 3] });
-          cur = nxt; idx++; count++;
+        let idx = Math.max(0, seq.indexOf(first)), cur = start, rows = [], cnt = 1;
+        while (cur < end && cnt <= 20) {
+          const nxt = addDaysISO(cur, weeks * 7);
+          rows.push({ id: `r_${cnt}_${Date.now()}`, start: cur, end: nxt, teamNo: seq[idx % 3] });
+          cur = nxt; idx++; cnt++;
         }
         this.rosterDraft.schedule = rows;
         this.rosterDirty = true;
-        this.toast(`สร้างตารางเวร ${rows.length} รอบแล้ว กดปุ่มบันทึกด้านล่างเพื่อเก็บลงระบบค่ะ`, 'info');
+        this.toast(`สร้างตารางเวร ${rows.length} รอบแล้ว กดปุ่มบันทึกด้านล่างค่ะ`, 'info');
         this.render();
       },
-
-      addOneRosterRow() {
-        const list = this.rosterDraft.schedule;
-        const last = list[list.length - 1];
-        const seq = ['ชุด 1', 'ชุด 2', 'ชุด 3'];
-        const nextTeam = last ? seq[(seq.indexOf(last.teamNo) + 1) % 3] : 'ชุด 1';
-        const start = last ? last.end : '2026-11-15';
-        list.push({ id: 'rm_' + Date.now(), start, end: this.addDaysISO(start, 14), teamNo: nextTeam });
-        this.rosterDirty = true;
-        this.render();
-      },
-
       async saveRoster() {
         if (this.saving) return;
         this.saving = true;
         try {
           await FB.saveDocMerge(['config', 'roster'], this.rosterDraft);
-          await FB.logAudit(`บันทึกตารางเวรหอนอน (${this.rosterDraft.schedule.length} รอบ) และรายชื่อชุดเวรทั้ง 6 หอ`);
+          await FB.logAudit(`บันทึกตารางเวรหอนอน (${this.rosterDraft.schedule.length} รอบ)`);
           this.rosterDirty = false;
           this.toast('บันทึกตารางเวรลง Firestore เรียบร้อยแล้วค่ะ', 'success');
           this.render();
         } catch (err) {
-          console.error(err);
-          this.toast(`บันทึกไม่สำเร็จ: ${err.code || err.message}`, 'error');
+          this.toast(`ไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.saving = false;
         }
@@ -838,102 +783,39 @@
 
       renderAdminRoster(root) {
         const rd = this.rosterDraft || createDefaultRoster();
-        const dm = this.getDorm(this.rosterDormId);
+        const dm = getDorm(this.rosterDormId);
         const dormTeams = (rd.teams && rd.teams[dm.id]) || createDefaultRoster().teams[dm.id];
-        const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
-        const isAfterCut = this.simSundayClock >= cut;
-
         root.innerHTML = `
           <div class="space-y-4 text-xs">
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div>
-                <h2 class="font-display font-bold text-sm text-ink">รายชื่อครูเวรประจำหอนอน (3 ชุด × 3 คน)</h2>
-                <p class="text-muted mt-0.5">เลือกหอเพื่อกำหนดชื่อและคำลงท้าย (ครับ/ค่ะ) สำหรับภาพส่ง LINE</p>
+              <h2 class="font-display font-bold text-sm text-ink">รายชื่อครูเวร 3 ชุด × 3 คน (เลือกหอ)</h2>
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+                ${DORMS.map(d => `<button onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
               </div>
-
-              <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-                ${DORMS.map(d => `
-                  <button onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border transition" style="${d.id === dm.id ? `background:${d.main};color:#fff;border-color:transparent;` : `background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>
-                `).join('')}
-              </div>
-
-              <div class="space-y-3 pt-1">
-                ${['ชุด 1', 'ชุด 2', 'ชุด 3'].map(tKey => `
-                  <div class="p-3 rounded-2xl border space-y-2" style="background:${dm.soft};border-color:${dm.border};">
-                    <p class="font-display font-bold text-xs" style="color:${dm.main};">หอ${dm.full} · ${tKey}</p>
-                    ${(dormTeams[tKey] || []).map((m, idx) => `
-                      <div class="flex items-center gap-1.5">
-                        <input type="text" value="${this.esc(m.name)}" oninput="APP.updateTeamMember('${dm.id}','${tKey}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx + 1}" class="flex-1 h-9 bg-white border border-line rounded-xl px-2.5 text-sm outline-none" />
-                        <select onchange="APP.updateTeamMember('${dm.id}','${tKey}',${idx},'particle',this.value)" class="h-9 bg-white border border-line rounded-xl px-2 font-semibold outline-none">
-                          <option value="ค่ะ" ${m.particle === 'ค่ะ' ? 'selected' : ''}>ค่ะ</option>
-                          <option value="ครับ" ${m.particle === 'ครับ' ? 'selected' : ''}>ครับ</option>
-                        </select>
-                      </div>
-                    `).join('')}
-                  </div>
-                `).join('')}
-              </div>
-            </section>
-
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div>
-                <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งเทอมอัตโนมัติ (1 → 2 → 3)</h2>
-                <p class="text-muted mt-0.5">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร ${cut} น.)</p>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="font-semibold text-muted block mb-1">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="w-full h-10 bg-canvas border border-line rounded-xl px-2.5 outline-none" /></div>
-                <div><label class="font-semibold text-muted block mb-1">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="w-full h-10 bg-canvas border border-line rounded-xl px-2.5 outline-none" /></div>
-                <div><label class="font-semibold text-muted block mb-1">ชุดเริ่มต้น</label>
-                  <select id="genFirstTeam" class="w-full h-10 bg-canvas border border-line rounded-xl px-2.5 outline-none">
-                    <option value="ชุด 1">ชุด 1</option><option value="ชุด 2">ชุด 2</option><option value="ชุด 3">ชุด 3</option>
-                  </select>
+              ${['ชุด 1', 'ชุด 2', 'ชุด 3'].map(tKey => `
+                <div class="p-3 rounded-2xl border space-y-1.5" style="background:${dm.soft};border-color:${dm.border};">
+                  <p class="font-display font-bold" style="color:${dm.main};">หอ${dm.full} · ${tKey}</p>
+                  ${(dormTeams[tKey] || []).map((m, idx) => `
+                    <div class="flex gap-1.5">
+                      <input type="text" value="${esc(m.name)}" oninput="APP.updateTeamMember('${dm.id}','${tKey}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx+1}" class="flex-1 h-9 bg-white border border-line rounded-xl px-2.5 text-sm outline-none" />
+                      <select onchange="APP.updateTeamMember('${dm.id}','${tKey}',${idx},'particle',this.value)" class="h-9 bg-white border border-line rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                    </div>
+                  `).join('')}
                 </div>
-                <div><label class="font-semibold text-muted block mb-1">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" value="2" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 outline-none" /></div>
-              </div>
-              <button onclick="APP.generateFullTermRoster()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-                <i data-lucide="sparkles" class="w-4 h-4"></i> สร้างตารางเวรทั้งเทอม
-              </button>
-            </section>
-
-            <section class="bg-indigo-50/70 border border-indigo-200 rounded-3xl p-4 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <p class="font-display font-bold text-sm text-indigo-950">ทดสอบวันอาทิตย์เปลี่ยนเวร</p>
-                <span class="px-2 py-0.5 rounded-lg bg-white text-indigo-800 font-bold">ตัด ${cut} น.</span>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <button onclick="APP.simSundayClock='15:30';APP.render();" class="h-9 rounded-xl font-semibold border ${!isAfterCut ? 'bg-amber-600 text-white border-transparent' : 'bg-white text-ink border-indigo-200'}">เวลา 15:30 น.</button>
-                <button onclick="APP.simSundayClock='17:30';APP.render();" class="h-9 rounded-xl font-semibold border ${isAfterCut ? 'bg-indigo-700 text-white border-transparent' : 'bg-white text-ink border-indigo-200'}">เวลา 17:30 น.</button>
-              </div>
-              <p class="bg-white rounded-xl p-2.5 border border-indigo-100 text-ink">
-                เวลา ${this.simSundayClock} น. งานรับเข้า–ส่งออกเป็นสิทธิ์ของ <b class="${isAfterCut ? 'text-indigo-700' : 'text-amber-700'}">${isAfterCut ? 'ชุดขึ้นเวรใหม่' : 'ชุดลงเวรเดิม'}</b>
-              </p>
+              `).join('')}
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div class="flex items-center justify-between">
-                <h3 class="font-display font-bold text-sm text-ink">รอบเวรประจำเทอม (${(rd.schedule || []).length} รอบ)</h3>
-                <button onclick="APP.addOneRosterRow()" class="px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold text-ink">+ เพิ่มรอบ</button>
+              <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งเทอม (อาทิตย์เย็น → อาทิตย์เช้า)</h2>
+              <div class="grid grid-cols-2 gap-2">
+                <div><label class="text-muted block mb-1">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
+                <div><label class="text-muted block mb-1">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
+                <div><label class="text-muted block mb-1">ชุดเริ่มต้น</label><select id="genFirstTeam" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none"><option value="ชุด 1">ชุด 1</option><option value="ชุด 2">ชุด 2</option><option value="ชุด 3">ชุด 3</option></select></div>
+                <div><label class="text-muted block mb-1">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" value="2" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 outline-none" /></div>
               </div>
-              <div class="space-y-2">
-                ${(rd.schedule || []).map((sc, idx) => `
-                  <div class="p-3 rounded-2xl bg-canvas border border-line space-y-2">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="font-display font-bold text-ink">รอบที่ ${idx + 1}</span>
-                      <div class="flex items-center gap-1.5">
-                        <select onchange="APP.rosterDraft.schedule[${idx}].teamNo=this.value;APP.markRosterDirty();" class="bg-white border border-line rounded-lg px-2 py-1 font-bold text-ink outline-none">
-                          ${['ชุด 1','ชุด 2','ชุด 3'].map(t => `<option value="${t}" ${sc.teamNo === t ? 'selected' : ''}>${t}</option>`).join('')}
-                        </select>
-                        <button onclick="APP.rosterDraft.schedule.splice(${idx},1);APP.rosterDirty=true;APP.render();" class="w-7 h-7 rounded-lg bg-white border border-rose-200 text-rose-500 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-                      </div>
-                    </div>
-                    <div class="flex items-center gap-1.5">
-                      <input type="date" value="${sc.start}" onchange="APP.rosterDraft.schedule[${idx}].start=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white border border-line rounded-xl px-2 outline-none" />
-                      <span class="text-muted shrink-0">เย็น →</span>
-                      <input type="date" value="${sc.end}" onchange="APP.rosterDraft.schedule[${idx}].end=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white border border-line rounded-xl px-2 outline-none" />
-                      <span class="text-muted shrink-0">เช้า</span>
-                    </div>
-                  </div>
-                `).join('')}
+              <button onclick="APP.generateFullTermRoster()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">สร้างตารางเวรทั้งเทอม</button>
+              <div class="space-y-1.5 pt-1">
+                ${(rd.schedule || []).map((sc, i) => `<div class="p-2.5 rounded-xl bg-canvas border border-line flex items-center justify-between gap-2"><span>รอบ ${i+1}: ${formatThaiDate(sc.start)} → ${formatThaiDate(sc.end)}</span><b class="text-ink">${esc(sc.teamNo)}</b></div>`).join('')}
               </div>
             </section>
           </div>
@@ -943,504 +825,184 @@
       async testGasBridge() {
         const url = document.getElementById('inpBridgeUrl')?.value.trim();
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
-        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
+        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
         FB.setBridgeConfig(url, sec);
         this.syncBusy = true; this.render();
         try {
           const res = await FB.callBridgeGet('ping');
           this.toast(res.message || 'เชื่อมต่อสำเร็จค่ะ', 'success');
-        } catch (err) {
-          this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error');
-        } finally {
-          this.syncBusy = false; this.render();
-        }
+        } catch (err) { this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error'); }
+        finally { this.syncBusy = false; this.render(); }
       },
 
       async saveBridgeSettingsAndSyncStudents() {
         const url = document.getElementById('inpBridgeUrl')?.value.trim();
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
-        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
-
+        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
           await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
-          this.toast('กำลังดึงรายชื่อ รูปถ่าย และยาจาก StudentData...', 'info');
           const res = await FB.callBridgeGet('pullMaster');
           await FB.writeSyncedStudents(res.publicBuckets, res.medicalBuckets, res.summary);
-          await FB.logAudit(`ซิงก์ข้อมูลนักเรียนจาก StudentData สำเร็จ (${res.total} คน, มียาประจำตัว ${res.summary?.activeMedStudents || 0} คน)`);
-          this.toast(`ซิงก์นักเรียนสำเร็จ ${res.total} คน เรียบร้อยแล้วค่ะ`, 'success');
-        } catch (err) {
-          console.error(err);
-          this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
-        } finally {
-          this.syncBusy = false; this.render();
-        }
+          await FB.logAudit(`ซิงก์นักเรียนจาก StudentData สำเร็จ (${res.total} คน)`);
+          this.toast(`ซิงก์นักเรียนสำเร็จ ${res.total} คน แล้วค่ะ`, 'success');
+        } catch (err) { this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error'); }
+        finally { this.syncBusy = false; this.render(); }
       },
 
       async importOldInfirmaryHistory() {
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
-        if (!url) return this.toast('กรุณาวางลิงก์ GAS Web App URL ก่อนค่ะ', 'error');
-
+        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
           await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
-          this.toast('กำลังดึงประวัติเจ็บป่วยจากแท็บ "บันทึกเจ็บป่วย"...', 'info');
           const res = await FB.callBridgeGet('pullInfirmary');
-          if (!res.cases || !res.cases.length) {
-            this.toast('ไม่พบข้อมูลในแท็บ "บันทึกเจ็บป่วย"', 'info');
-            return;
-          }
+          if (!res.cases?.length) return this.toast('ไม่พบข้อมูลในแท็บ "บันทึกเจ็บป่วย"', 'info');
           await FB.importInfirmaryHistoryBatch(res.cases);
-          await FB.logAudit(`นำเข้าประวัติเจ็บป่วยเก่าจากชีตเรือนพยาบาล (${res.count} เคส)`);
-          this.toast(`นำเข้าประวัติเจ็บป่วยเก่า ${res.count} เคส เรียบร้อยแล้วค่ะ`, 'success');
-        } catch (err) {
-          console.error(err);
-          this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error');
-        } finally {
-          this.syncBusy = false; this.render();
-        }
+          await FB.logAudit(`นำเข้าประวัติเจ็บป่วยเก่า (${res.count} เคส)`);
+          this.toast(`นำเข้าประวัติเจ็บป่วย ${res.count} เคส เรียบร้อยแล้วค่ะ`, 'success');
+        } catch (err) { this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error'); }
+        finally { this.syncBusy = false; this.render(); }
       },
 
       renderAdminUsers(root) {
-        const sub = this.usersSubTab || 'staff';
-        if (sub === 'sync') {
-          const cfg = this.config || DEFAULT_CONFIG;
-          const sm = this.syncMeta;
-          const sum = sm?.summary || {};
+        if (this.usersSubTab === 'sync') {
+          const cfg = this.getCfg();
+          const sum = this.syncMeta?.summary || {};
           root.innerHTML = `
             <div class="space-y-4 text-xs">
-              <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
-                <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted">บุคลากร (${this.staffList.length})</button>
-                <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & นำเข้า</button>
-              </div>
-
+              <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1"><button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted">บุคลากร (${this.staffList.length})</button><button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & นำเข้า</button></div>
               <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <div>
-                  <h2 class="font-display font-bold text-sm text-ink flex items-center gap-1.5">
-                    <i data-lucide="link" class="w-4 h-4 text-brand"></i> เชื่อมต่อ Google Apps Script (2 ชีต)
-                  </h2>
-                  <p class="text-muted mt-0.5 leading-relaxed">นำ Web App URL ที่ Deploy จากไฟล์ <b>Code.gs</b> มาวางที่นี่เพื่อซิงก์รายชื่อ รูป ยา และส่งเคสเรือนพยาบาลลงชีตเดิม</p>
-                </div>
-
-                <div class="space-y-2.5">
-                  <div>
-                    <label class="font-semibold text-muted block mb-1">GAS Web App URL</label>
-                    <input id="inpBridgeUrl" type="url" value="${this.esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-11 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                  </div>
-                  <div>
-                    <label class="font-semibold text-muted block mb-1">รหัสเชื่อมต่อ (Bridge Secret)</label>
-                    <input id="inpBridgeSecret" type="text" value="${this.esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
-                  </div>
-                </div>
-
-                <button onclick="APP.testGasBridge()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink flex items-center justify-center gap-1.5 active:scale-95 transition">
-                  <i data-lucide="wifi" class="w-4 h-4 text-brand"></i> ทดสอบการเชื่อมต่อ GAS
-                </button>
+                <h2 class="font-display font-bold text-sm text-ink">เชื่อมต่อ GAS Bridge (2 ชีต)</h2>
+                <div><label class="text-muted block mb-1">GAS Web App URL</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-11 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <div><label class="text-muted block mb-1">Bridge Secret</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
+                <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink">ทดสอบการเชื่อมต่อ GAS</button>
               </section>
-
               <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <div class="flex items-start justify-between gap-2">
-                  <div>
-                    <h3 class="font-display font-bold text-sm text-ink">1. ซิงก์รายชื่อ รูปถ่าย และยา (StudentData)</h3>
-                    <p class="text-muted mt-0.5">ดึงคอลัมน์ A–BA แยกชั้นข้อมูล PDPA และคัดเฉพาะยา Active</p>
-                  </div>
-                </div>
-
-                ${sm && sm.summary ? `
-                  <div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 space-y-2">
-                    <div class="flex justify-between text-emerald-900 font-semibold">
-                      <span>ซิงก์ล่าสุด: ${this.formatTimestamp(sm.lastStudentSyncAt)}</span>
-                      <span>รวม ${sum.total || 0} คน (มียา ${sum.activeMedStudents || 0} คน)</span>
-                    </div>
-                    <div class="flex flex-wrap gap-1.5 text-[11px]">
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช1: ${sum.chai1 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช2: ${sum.chai2 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช3: ${sum.chai3 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ช4: ${sum.chai4 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ญ1: ${sum.ying1 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ญ2: ${sum.ying2 || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">ไป-กลับ: ${sum.day || 0}</span>
-                      <span class="px-2 py-0.5 rounded bg-white text-ink">เรียนบ้าน: ${sum.homeschool || 0}</span>
-                    </div>
-                  </div>
-                ` : ''}
-
-                <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition">
-                  <i data-lucide="refresh-cw" class="w-4 h-4 ${this.syncBusy ? 'animate-spin' : ''}"></i>
-                  <span>${this.syncBusy ? 'กำลังซิงก์ข้อมูล...' : 'บันทึกและซิงก์ข้อมูลนักเรียนขึ้น Firestore'}</span>
-                </button>
+                <h3 class="font-display font-bold text-sm text-ink">1. ซิงก์รายชื่อ รูปถ่าย และยา (StudentData)</h3>
+                ${this.syncMeta ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 text-emerald-900 font-semibold">ล่าสุด: ${formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน (มียา ${sum.activeMedStudents||0})</div>` : ''}
+                <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm">${this.syncBusy?'กำลังซิงก์...':'บันทึกและซิงก์ข้อมูลนักเรียนขึ้น Firestore'}</button>
               </section>
-
               <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <div>
-                  <h3 class="font-display font-bold text-sm text-ink">2. นำเข้าประวัติเจ็บป่วยเก่า (บันทึกเจ็บป่วย)</h3>
-                  <p class="text-muted mt-0.5">ดึงสถิติเคสเดิมจากชีตเรือนพยาบาลเข้า Firestore ครั้งเดียว เพื่อใช้แสดงกราฟรายเดือนต่อเนื่องทันที</p>
-                </div>
-                <button onclick="APP.importOldInfirmaryHistory()" ${this.syncBusy ? 'disabled' : ''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-                  <i data-lucide="database-zap" class="w-4 h-4"></i>
-                  <span>นำเข้าประวัติจากแท็บ "บันทึกเจ็บป่วย"</span>
-                </button>
+                <h3 class="font-display font-bold text-sm text-ink">2. นำเข้าประวัติเจ็บป่วยเก่า (บันทึกเจ็บป่วย)</h3>
+                <button onclick="APP.importOldInfirmaryHistory()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs">นำเข้าประวัติจากแท็บ "บันทึกเจ็บป่วย"</button>
               </section>
             </div>
           `;
           return;
         }
 
-        this._renderAdminStaffListOnly(root);
-      },
-
-      _renderAdminStaffListOnly(root) {
-        const rf = this.staffFilterRole;
         const q = this.staffSearch.trim().toLowerCase();
-        const filtered = this.staffList.filter(u => {
-          if (rf !== 'all' && u.role !== rf) return false;
-          if (q && !`${u.name || ''} ${u.id || ''} ${u.className || ''}`.toLowerCase().includes(q)) return false;
-          return true;
-        });
-
+        const list = this.staffList.filter(u => !q || `${u.name||''} ${u.id||''} ${u.className||''}`.toLowerCase().includes(q));
         root.innerHTML = `
           <div class="space-y-3.5 text-xs">
-            <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
-              <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">บุคลากร (${this.staffList.length})</button>
-              <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted">ซิงก์ชีต & นำเข้า</button>
-            </div>
-            <button onclick="APP.openStaffSheet(null)" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition">
-              <i data-lucide="user-plus" class="w-4 h-4"></i> เพิ่มบุคลากรและกำหนดสิทธิ์
-            </button>
-
-            <div class="relative">
-              <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="text" value="${this.esc(this.staffSearch)}" oninput="APP.staffSearch=this.value;APP.render();" placeholder="ค้นหาชื่อครู อีเมล หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
-            </div>
-
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-              <button onclick="APP.staffFilterRole='all';APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border ${rf === 'all' ? 'bg-ink text-white border-transparent' : 'bg-white text-ink border-line'}">ทั้งหมด (${this.staffList.length})</button>
-              ${ROLES.map(r => {
-                const cnt = this.staffList.filter(u => u.role === r.id).length;
-                if (cnt === 0 && rf !== r.id) return '';
-                return `<button onclick="APP.staffFilterRole='${r.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border ${rf === r.id ? 'bg-brand text-white border-transparent' : 'bg-white text-ink border-line'}">${r.label} (${cnt})</button>`;
-              }).join('')}
-            </div>
-
+            <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1"><button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">บุคลากร (${this.staffList.length})</button><button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted">ซิงก์ชีต & นำเข้า</button></div>
+            <button onclick="APP.openStaffSheet(null)" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">+ เพิ่มบุคลากรและกำหนดสิทธิ์</button>
+            <input type="text" value="${esc(this.staffSearch)}" oninput="APP.staffSearch=this.value;APP.render();" placeholder="ค้นหาชื่อครูหรืออีเมล..." class="w-full h-11 bg-white border border-line rounded-2xl px-4 text-sm outline-none" />
             <div class="bg-white rounded-3xl border border-line divide-y divide-line overflow-hidden shadow-card">
-              ${filtered.map(u => {
-                const rm = this.getRoleMeta(u.role);
-                const dm = u.role === 'dorm' && u.dormId ? this.getDorm(u.dormId) : null;
-                const scope = dm ? `หอ${dm.full}` : (u.role === 'homeroom' && u.className ? `ห้อง ${u.className}` : rm.label);
-                const isSelf = u.id === this.profile.email;
-
-                return `
-                  <div class="p-3.5 flex items-center justify-between gap-2 ${u.active ? '' : 'opacity-55 bg-canvas/50'}">
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5">
-                        <p class="font-semibold text-sm text-ink truncate">${this.esc(u.name || '(ยังไม่ระบุชื่อ)')}</p>
-                        ${isSelf ? '<span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold shrink-0">คุณ</span>' : ''}
-                        ${!u.active ? '<span class="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 text-[10px] font-bold shrink-0">ปิดสิทธิ์</span>' : ''}
-                      </div>
-                      <p class="text-muted truncate">${this.esc(u.id)}</p>
-                      <div class="flex items-center gap-1.5 mt-1">
-                        <span class="px-2 py-0.5 rounded-lg font-semibold text-[11px]" style="${dm ? `background:${dm.soft};color:${dm.main};` : 'background:#EEF2F6;color:#2C3E50;'}">${this.esc(scope)}</span>
-                        <span class="text-muted">· ลงท้าย "${this.esc(u.particle || 'ค่ะ')}"</span>
-                      </div>
-                    </div>
-                    <button onclick="APP.openStaffSheet('${this.esc(u.id)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold text-ink active:scale-95 transition">แก้ไข</button>
-                  </div>
-                `;
-              }).join('') || '<p class="text-center text-muted py-8">ไม่พบรายชื่อบุคลากร</p>'}
+              ${list.map(u => {
+                const rm = getRoleMeta(u.role);
+                const dm = u.role === 'dorm' && u.dormId ? getDorm(u.dormId) : null;
+                return `<div class="p-3.5 flex items-center justify-between gap-2 ${u.active?'':'opacity-50'}"><div class="min-w-0"><p class="font-semibold text-sm text-ink truncate">${esc(u.name||u.id)}</p><p class="text-muted truncate">${esc(u.id)} · ${dm?`หอ${dm.short}`:rm.label}</p></div><button onclick="APP.openStaffSheet('${esc(u.id)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold">แก้ไข</button></div>`;
+              }).join('')}
             </div>
           </div>
         `;
       },
 
       openStaffSheet(emailId = null) {
-        const existing = emailId ? this.staffList.find(u => u.id === emailId) : null;
-        this.staffFormDraft = existing
-          ? {
-              isEdit: true, email: existing.id, name: existing.name || '', role: existing.role || 'dorm',
-              dormId: existing.dormId || 'chai1', className: existing.className || '',
-              particle: existing.particle || 'ค่ะ', active: existing.active !== false
-            }
-          : {
-              isEdit: false, email: '', name: '', role: 'dorm',
-              dormId: 'chai1', className: 'ป.6/1', particle: 'ค่ะ', active: true
-            };
-        this.sheetDirty = false;
+        const ex = emailId ? this.staffList.find(u => u.id === emailId) : null;
+        this.staffFormDraft = ex
+          ? { isEdit: true, email: ex.id, name: ex.name||'', role: ex.role||'dorm', dormId: ex.dormId||'chai1', className: ex.className||'', particle: ex.particle||'ค่ะ', active: ex.active!==false }
+          : { isEdit: false, email: '', name: '', role: 'dorm', dormId: 'chai1', className: 'ป.6/1', particle: 'ค่ะ', active: true };
         this.renderStaffSheet();
       },
 
       renderStaffSheet() {
         const d = this.staffFormDraft;
-        const isSelf = d.isEdit && d.email === this.profile.email;
-
         this.openSheet(`
-          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-            <div>
-              <h3 class="font-display font-bold text-base text-ink">${d.isEdit ? 'แก้ไขสิทธิ์บุคลากร' : 'เพิ่มบุคลากรและกำหนดสิทธิ์'}</h3>
-              <p class="text-xs text-muted">บันทึกลง Firestore ทันที บุคลากรล็อกอินด้วยอีเมลนี้ได้เลย</p>
-            </div>
-            <button onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
-
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between"><h3 class="font-display font-bold text-base">${d.isEdit?'แก้ไขสิทธิ์บุคลากร':'เพิ่มบุคลากร'}</h3><button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
           <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-            <div>
-              <label class="font-semibold text-muted block mb-1">อีเมล Google (ใช้สำหรับล็อกอิน)</label>
-              <input type="email" value="${this.esc(d.email)}" ${d.isEdit ? 'disabled' : ''} oninput="APP.staffFormDraft.email=this.value.trim().toLowerCase();APP.sheetDirty=true;" placeholder="name@gmail.com" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none ${d.isEdit ? 'opacity-60' : ''}" />
+            <div><label class="text-muted block mb-1">อีเมล Google</label><input type="email" value="${esc(d.email)}" ${d.isEdit?'disabled':''} oninput="APP.staffFormDraft.email=this.value.trim().toLowerCase();" placeholder="name@gmail.com" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>
+            <div><label class="text-muted block mb-1">ชื่อ–สกุล</label><input type="text" value="${esc(d.name)}" oninput="APP.staffFormDraft.name=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-muted block mb-1">บทบาท</label><select onchange="APP.staffFormDraft.role=this.value;APP.renderStaffSheet();" class="w-full h-11 bg-canvas border border-line rounded-2xl px-2 text-sm outline-none">${ROLES.map(r=>`<option value="${r.id}" ${d.role===r.id?'selected':''}>${r.label}</option>`).join('')}</select></div>
+              <div><label class="text-muted block mb-1">คำลงท้าย</label><select onchange="APP.staffFormDraft.particle=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-2 text-sm outline-none"><option value="ค่ะ" ${d.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${d.particle==='ครับ'?'selected':''}>ครับ</option></select></div>
             </div>
-
-            <div>
-              <label class="font-semibold text-muted block mb-1">ชื่อ–สกุล</label>
-              <input type="text" value="${this.esc(d.name)}" oninput="APP.staffFormDraft.name=this.value;APP.sheetDirty=true;" placeholder="เช่น ครูสมชาย ใจกว้าง" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-            </div>
-
-            <div class="grid grid-cols-2 gap-2.5">
-              <div>
-                <label class="font-semibold text-muted block mb-1">บทบาทหน้าที่</label>
-                <select onchange="APP.staffFormDraft.role=this.value;APP.sheetDirty=true;APP.renderStaffSheet();" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
-                  ${ROLES.map(r => `<option value="${r.id}" ${d.role === r.id ? 'selected' : ''}>${r.label}</option>`).join('')}
-                </select>
-              </div>
-              <div>
-                <label class="font-semibold text-muted block mb-1">คำลงท้าย LINE</label>
-                <select onchange="APP.staffFormDraft.particle=this.value;APP.sheetDirty=true;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
-                  <option value="ค่ะ" ${d.particle === 'ค่ะ' ? 'selected' : ''}>ค่ะ</option>
-                  <option value="ครับ" ${d.particle === 'ครับ' ? 'selected' : ''}>ครับ</option>
-                </select>
-              </div>
-            </div>
-
-            ${d.role === 'dorm' ? `
-              <div>
-                <label class="font-semibold text-muted block mb-1">หอนอนที่รับผิดชอบ</label>
-                <select onchange="APP.staffFormDraft.dormId=this.value;APP.sheetDirty=true;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
-                  ${DORMS.map(dm => `<option value="${dm.id}" ${d.dormId === dm.id ? 'selected' : ''}>หอ${dm.full}</option>`).join('')}
-                </select>
-              </div>
-            ` : ''}
-
-            ${d.role === 'homeroom' ? `
-              <div>
-                <label class="font-semibold text-muted block mb-1">ห้องเรียนที่ประจำชั้น</label>
-                <input type="text" value="${this.esc(d.className)}" oninput="APP.staffFormDraft.className=this.value;APP.sheetDirty=true;" placeholder="เช่น ป.6/1" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-              </div>
-            ` : ''}
-
-            ${!isSelf ? `
-              <label class="flex items-center justify-between p-3.5 rounded-2xl bg-canvas border border-line">
-                <span class="font-semibold text-sm text-ink">เปิดใช้งานสิทธิ์เข้าสู่ระบบ</span>
-                <input type="checkbox" ${d.active ? 'checked' : ''} onchange="APP.staffFormDraft.active=this.checked;APP.sheetDirty=true;" class="w-5 h-5 accent-emerald-600" />
-              </label>
-            ` : ''}
+            ${d.role==='dorm'?`<div><label class="text-muted block mb-1">หอนอน</label><select onchange="APP.staffFormDraft.dormId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-2 text-sm outline-none">${DORMS.map(dm=>`<option value="${dm.id}" ${d.dormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}</select></div>`:''}
+            ${d.role==='homeroom'?`<div><label class="text-muted block mb-1">ห้องเรียน</label><input type="text" value="${esc(d.className)}" oninput="APP.staffFormDraft.className=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>`:''}
+            <label class="flex items-center justify-between p-3 rounded-2xl bg-canvas border border-line font-semibold"><span>เปิดใช้งานสิทธิ์</span><input type="checkbox" ${d.active?'checked':''} onchange="APP.staffFormDraft.active=this.checked;" class="w-5 h-5 accent-emerald-600" /></label>
           </div>
-
-          <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-            <button onclick="APP.saveStaffForm()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-              <i data-lucide="save" class="w-4 h-4"></i> บันทึกสิทธิ์ลง Firestore
-            </button>
-          </div>
-        `);
+          <div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="APP.saveStaffForm()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกสิทธิ์ลง Firestore</button></div>
+        `, false);
       },
 
       async saveStaffForm() {
         const d = this.staffFormDraft;
         const email = (d.email || '').trim().toLowerCase();
-        if (!email || !email.includes('@')) return this.toast('กรุณากรอกอีเมล Google ให้ถูกต้องค่ะ', 'error');
-        if (!d.name.trim()) return this.toast('กรุณากรอกชื่อ–สกุลให้ครบค่ะ', 'error');
-
-        try {
-          await FB.saveDocMerge(['users', email], {
-            name: d.name.trim(),
-            role: d.role,
-            dormId: d.role === 'dorm' ? d.dormId : '',
-            className: d.role === 'homeroom' ? d.className.trim() : '',
-            particle: d.particle || 'ค่ะ',
-            active: Boolean(d.active)
-          });
-          await FB.logAudit(`${d.isEdit ? 'แก้ไขสิทธิ์' : 'เพิ่มบุคลากร'} ${d.name.trim()} (${email}) → ${this.getRoleMeta(d.role).label}`);
-          this.sheetDirty = false;
-          this.closeSheet(true);
-          this.toast('บันทึกสิทธิ์บุคลากรเรียบร้อยแล้วค่ะ', 'success');
-        } catch (err) {
-          console.error(err);
-          this.toast(`บันทึกไม่สำเร็จ: ${err.code || err.message}`, 'error');
-        }
+        if (!email.includes('@') || !d.name.trim()) return this.toast('กรุณากรอกอีเมลและชื่อให้ครบค่ะ', 'error');
+        await FB.saveDocMerge(['users', email], { name: d.name.trim(), role: d.role, dormId: d.role==='dorm'?d.dormId:'', className: d.role==='homeroom'?d.className.trim():'', particle: d.particle||'ค่ะ', active: Boolean(d.active) });
+        await FB.logAudit(`บันทึกสิทธิ์ ${d.name.trim()} (${email}) → ${getRoleMeta(d.role).label}`);
+        this.closeSheet(true);
+        this.toast('บันทึกสิทธิ์เรียบร้อยแล้วค่ะ', 'success');
       },
 
       renderAdminAudit(root) {
         const unlockEntries = Object.entries(this.unlocks || {});
-
         root.innerHTML = `
           <div class="space-y-4 text-xs">
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <h2 class="font-display font-bold text-sm text-ink">ปลดล็อกแก้ไขย้อนหลังเกิน 1 วัน</h2>
-                  <p class="text-muted">ปกติครูแก้เองได้เฉพาะเมื่อวาน หากเกิน 1 วันให้ปลดล็อกที่นี่</p>
-                </div>
-                <button onclick="APP.openUnlockSheet()" class="shrink-0 px-3 py-2 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button>
-              </div>
-
-              <div class="space-y-1.5">
-                ${unlockEntries.map(([key, u]) => `
-                  <div class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200 flex items-center justify-between gap-2">
-                    <div>
-                      <p class="font-bold text-ink">${this.esc(u.targetLabel)} · วันที่ ${this.formatThaiDate(u.date)}</p>
-                      <p class="text-amber-800">ปลดล็อกโดย ${this.esc(u.by || '-')} · ${this.esc(u.note || 'ชั่วคราววันนี้')}</p>
-                    </div>
-                    <button onclick="APP.revokeUnlock('${this.esc(key)}')" class="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-rose-600 font-semibold shrink-0">ปิดสิทธิ์</button>
-                  </div>
-                `).join('') || '<p class="text-muted text-center py-3">ไม่มีรายการปลดล็อกที่เปิดค้างอยู่ค่ะ</p>'}
-              </div>
+              <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลังเกิน 1 วัน</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
+              ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
             </section>
-
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div class="flex items-center justify-between">
-                <h2 class="font-display font-bold text-sm text-ink">ประวัติการทำงานล่าสุด (Firestore สด)</h2>
-                <span class="text-muted">${this.auditLogs.length} รายการ</span>
-              </div>
-              <div class="space-y-2">
-                ${this.auditLogs.map(a => `
-                  <div class="p-3 rounded-2xl ${a.flag ? 'bg-amber-50/60 border border-amber-200' : 'bg-canvas border border-line'} space-y-0.5">
-                    <div class="flex justify-between gap-2">
-                      <b class="text-ink">${this.esc(a.actor || '-')}</b>
-                      <span class="text-muted shrink-0">${this.formatTimestamp(a.createdAt)}</span>
-                    </div>
-                    <p class="text-ink/85">${this.esc(a.action)}</p>
-                  </div>
-                `).join('') || '<p class="text-muted text-center py-4">ยังไม่มีประวัติการบันทึก</p>'}
-              </div>
-            </section>
-
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-              <h2 class="font-display font-bold text-sm text-ink">สำรองข้อมูลการตั้งค่าและรายชื่อบุคลากร</h2>
-              <button onclick="APP.exportAdminBackup()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-                <i data-lucide="download" class="w-4 h-4"></i> ดาวน์โหลดไฟล์สำรองข้อมูล (JSON)
-              </button>
+            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2">
+              <h2 class="font-display font-bold text-sm">ประวัติการทำงานล่าสุด (${this.auditLogs.length})</h2>
+              ${this.auditLogs.map(a => `<div class="p-3 rounded-2xl ${a.flag?'bg-amber-50 border border-amber-200':'bg-canvas border border-line'}"><div class="flex justify-between"><b>${esc(a.actor||'-')}</b><span class="text-muted">${formatTimestamp(a.createdAt)}</span></div><p class="mt-0.5">${esc(a.action)}</p></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีประวัติ</p>'}
             </section>
           </div>
         `;
       },
 
       openUnlockSheet() {
-        const yesterday = this.addDaysISO(new Date().toISOString().slice(0, 10), -2);
-        this.unlockFormDraft = { date: yesterday, targetId: 'chai1', note: 'ปลดล็อกชั่วคราววันนี้' };
-        this.sheetDirty = false;
+        const d2 = addDaysISO(new Date().toISOString().slice(0, 10), -2);
+        this.unlockFormDraft = { date: d2, targetId: 'chai1', note: 'ปลดล็อกชั่วคราววันนี้' };
         this.openSheet(`
-          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-            <h3 class="font-display font-bold text-base text-ink">ปลดล็อกแก้ไขข้อมูลย้อนหลัง</h3>
-            <button onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between"><h3 class="font-display font-bold text-base">ปลดล็อกแก้ย้อนหลัง</h3><button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
           <div class="p-4 space-y-3 text-xs">
-            <div>
-              <label class="font-semibold text-muted block mb-1">วันที่ต้องการปลดล็อก</label>
-              <input type="date" value="${yesterday}" onchange="APP.unlockFormDraft.date=this.value;APP.sheetDirty=true;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" />
-            </div>
-            <div>
-              <label class="font-semibold text-muted block mb-1">หอนอนหรือกลุ่มงาน</label>
-              <select onchange="APP.unlockFormDraft.targetId=this.value;APP.sheetDirty=true;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
-                ${DORMS.map(d => `<option value="${d.id}">หอ${d.full}</option>`).join('')}
-                <option value="gate">ครูเวรประจำวัน (ป้อมยาม)</option>
-              </select>
-            </div>
-            <div>
-              <label class="font-semibold text-muted block mb-1">หมายเหตุ</label>
-              <input type="text" value="ปลดล็อกชั่วคราววันนี้" oninput="APP.unlockFormDraft.note=this.value;APP.sheetDirty=true;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" />
-            </div>
+            <div><label class="text-muted block mb-1">วันที่</label><input type="date" value="${d2}" onchange="APP.unlockFormDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none" /></div>
+            <div><label class="text-muted block mb-1">หอนอน</label><select onchange="APP.unlockFormDraft.targetId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none">${DORMS.map(d=>`<option value="${d.id}">หอ${d.full}</option>`).join('')}</select></div>
           </div>
-          <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-            <button onclick="APP.confirmUnlock()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันปลดล็อก</button>
-          </div>
-        `);
+          <div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="APP.confirmUnlock()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันปลดล็อก</button></div>
+        `, false);
       },
 
       async confirmUnlock() {
         const d = this.unlockFormDraft;
-        const targetLabel = d.targetId === 'gate' ? 'ครูเวรประจำวัน (ป้อมยาม)' : `หอ${this.getDorm(d.targetId).full}`;
         const key = `${d.date}_${d.targetId}`;
-        const nextItems = {
-          ...(this.unlocks || {}),
-          [key]: { date: d.date, targetId: d.targetId, targetLabel, note: d.note.trim(), by: this.profile.name || this.profile.email }
-        };
-        try {
-          await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
-          await FB.logAudit(`ปลดล็อกแก้ไขย้อนหลัง ${targetLabel} วันที่ ${this.formatThaiDate(d.date)}`);
-          this.sheetDirty = false;
-          this.closeSheet(true);
-          this.toast('บันทึกการปลดล็อกเรียบร้อยแล้วค่ะ', 'success');
-        } catch (err) {
-          this.toast(`บันทึกไม่สำเร็จ: ${err.code || err.message}`, 'error');
-        }
+        const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel: `หอ${getDorm(d.targetId).full}`, note: d.note, by: this.profile.name || this.profile.email } };
+        await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
+        this.closeSheet(true);
+        this.toast('ปลดล็อกแก้ไขย้อนหลังแล้วค่ะ', 'success');
       },
 
       async revokeUnlock(key) {
         const nextItems = { ...(this.unlocks || {}) };
-        const old = nextItems[key];
         delete nextItems[key];
-        try {
-          await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
-          if (old) await FB.logAudit(`ปิดสิทธิ์แก้ไขย้อนหลัง ${old.targetLabel} วันที่ ${this.formatThaiDate(old.date)}`);
-          this.toast('ปิดสิทธิ์แก้ไขย้อนหลังแล้วค่ะ', 'info');
-        } catch (err) {
-          this.toast(`ดำเนินการไม่สำเร็จ: ${err.code || err.message}`, 'error');
-        }
+        await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
+        this.toast('ปิดสิทธิ์ปลดล็อกแล้วค่ะ', 'info');
       },
 
-      exportAdminBackup() {
-        const payload = {
-          exportedAt: new Date().toISOString(),
-          config: this.config,
-          roster: this.roster,
-          unlocks: this.unlocks,
-          users: this.staffList
-        };
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }));
-        a.download = `สำรองระบบหอนอน_${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        this.toast('ดาวน์โหลดไฟล์สำรองข้อมูลเรียบร้อยแล้วค่ะ', 'success');
-      },
-
-      openAccountSheet() {
-        const p = this.profile;
-        const rm = this.getRoleMeta(p.role);
-        this.openSheet(`
-          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-            <h3 class="font-display font-bold text-base text-ink">ข้อมูลบัญชีผู้ใช้งาน</h3>
-            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
-          <div class="p-4 space-y-3 text-xs sheet-safe-pb">
-            <div class="bg-canvas rounded-2xl p-3.5 border border-line space-y-1.5">
-              <p class="font-display font-bold text-sm text-ink">${this.esc(p.name || '-')}</p>
-              <p class="text-muted">${this.esc(p.email)}</p>
-              <p class="text-emerald-700 font-semibold flex items-center gap-1.5 pt-1">
-                <i data-lucide="wifi" class="w-3.5 h-3.5"></i> เชื่อมต่อ Firebase สำเร็จ · บทบาท: ${rm.label}
-              </p>
-            </div>
-            <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-display font-bold text-sm active:scale-[0.98] transition">
-              ออกจากระบบ
-            </button>
-          </div>
-        `, false);
-      },
-
+      /* --- Guard / Sheet / Toast / Copy --- */
       guardUnsaved(onProceed) {
         if (!this.hasUnsaved()) { onProceed(); return; }
         this._pendingProceed = onProceed;
         this.openSheet(`
           <div class="p-5 space-y-4 sheet-safe-pb">
-            <div class="flex items-start gap-3">
-              <span class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0"><i data-lucide="alert-triangle" class="w-5 h-5"></i></span>
-              <div>
-                <h3 class="font-display font-bold text-base text-ink">ยังไม่ได้บันทึกข้อมูล</h3>
-                <p class="text-sm text-muted mt-0.5">หากเปลี่ยนหน้าตอนนี้ ค่าที่คุณแก้ไขไว้จะยังไม่ถูกบันทึกนะคะ</p>
-              </div>
-            </div>
-            <div class="flex gap-2.5">
-              <button onclick="APP.closeSheet(true)" class="flex-[1.3] h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">กลับไปบันทึกก่อน</button>
-              <button onclick="APP.confirmDiscard()" class="flex-1 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-sm">ออกโดยไม่บันทึก</button>
-            </div>
+            <div class="flex items-start gap-3"><span class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0"><i data-lucide="alert-triangle" class="w-5 h-5"></i></span><div><h3 class="font-display font-bold text-base text-ink">ยังไม่ได้บันทึกข้อมูล</h3><p class="text-sm text-muted mt-0.5">หากเปลี่ยนหน้าตอนนี้ ข้อมูลที่แก้ไขไว้จะหายไปนะคะ</p></div></div>
+            <div class="flex gap-2.5"><button onclick="APP.closeSheet(true)" class="flex-[1.3] h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">กลับไปบันทึกก่อน</button><button onclick="APP.confirmDiscard()" class="flex-1 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-sm">ออกโดยไม่บันทึก</button></div>
           </div>
         `, false);
       },
@@ -1449,8 +1011,7 @@
         this.sheetDirty = false;
         this.settingsDirty = false;
         this.rosterDirty = false;
-        this.settingsDraft = this.config ? JSON.parse(JSON.stringify({ ...DEFAULT_CONFIG, ...this.config })) : JSON.parse(JSON.stringify(DEFAULT_CONFIG));
-        this.rosterDraft = this.roster ? JSON.parse(JSON.stringify(this.roster)) : createDefaultRoster();
+        DormRole.dirty = false;
         this.closeSheet(true);
         if (typeof this._pendingProceed === 'function') {
           const fn = this._pendingProceed;
@@ -1493,7 +1054,7 @@
           ta.value = txt; document.body.appendChild(ta); ta.select();
           document.execCommand('copy'); document.body.removeChild(ta);
         }
-        this.toast('คัดลอกแล้วค่ะ', 'success');
+        this.toast('คัดลอกแล้ว นำไปวางใน LINE ได้เลยค่ะ', 'success');
       }
     };
 
