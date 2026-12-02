@@ -1,7 +1,7 @@
 /**
- * js/shared-utils.js
- * ค่าคงที่ 6 หอนอน, 8 บทบาท, ตัวช่วยวันที่/เวรอาทิตย์เปลี่ยนเวร, บันทึกภาพ PNG,
- * และฟังก์ชันอัปเดต dailySummary (PDPA-Safe) + monthlyRollup (A4)
+ * js/shared-utils.js (v3)
+ * ค่าคงที่กลาง, Multi-Role Helpers, แปลงรูป Google Drive, ตัวจับคู่กลุ่มอาการแบบไม่ตัดลูกน้ำ,
+ * ตัวตรวจจับข้ามวันอัตโนมัติ, บันทึกภาพ PNG, และอัปเดต Summary/Rollup
  */
 import { FB } from './firebase-core.js';
 
@@ -112,6 +112,60 @@ export function getRoleMeta(id) {
   return ROLES.find(r => r.id === id) || ROLES[ROLES.length - 1];
 }
 
+export function getUserRoles(profile) {
+  if (!profile) return [];
+  if (Array.isArray(profile.roles) && profile.roles.length) return [...new Set(profile.roles)];
+  return profile.role ? [profile.role] : [];
+}
+
+export function userHasRole(profile, roleId) {
+  return getUserRoles(profile).includes(roleId);
+}
+
+/**
+ * แปลงลิงก์ Google Drive ทุกรูปแบบให้เป็น Direct Image URL (ทั้งข้อมูลเก่าและใหม่)
+ * รองรับ: https://drive.google.com/file/d/(FILE_ID)/view?usp=drive_link
+ */
+export function normalizeDrivePhotoUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s === '-') return '';
+  if (s.includes('drive.google.com') || s.includes('docs.google.com')) {
+    const fileMatch = s.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+    const idMatch = s.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+    const fileId = (fileMatch && fileMatch[1]) || (idMatch && idMatch[1]) || '';
+    if (fileId) {
+      return `https://drive.google.com/thumbnail?id=${fileId}&sz=w240`;
+    }
+  }
+  return s.startsWith('http') ? s : '';
+}
+
+/**
+ * จับคู่รายการจากพจนานุกรมคำยาวก่อน เพื่อไม่ให้รายการที่มีลูกน้ำข้างใน (เช่น "แผล,แผลต่อเนื่อง,ตัดไหม") แยกออกจากกัน
+ */
+export function parseKnownMultiSelect(rawInput, dictionary) {
+  if (Array.isArray(rawInput)) return rawInput.filter(Boolean);
+  let remaining = String(rawInput || '').trim();
+  if (!remaining) return [];
+
+  const found = [];
+  const sortedDict = [...(dictionary || [])].sort((a, b) => b.length - a.length);
+
+  for (const term of sortedDict) {
+    if (remaining.includes(term)) {
+      found.push(term);
+      remaining = remaining.split(term).join(' ');
+    }
+  }
+
+  const leftovers = remaining
+    .split(',')
+    .map(s => s.replace(/^[\s,]+|[\s,]+$/g, '').trim())
+    .filter(Boolean);
+
+  return [...found, ...leftovers];
+}
+
 export function todayISO() {
   const now = new Date();
   const y = now.getFullYear();
@@ -134,6 +188,19 @@ export function addDaysISO(iso, days) {
   return `${y}-${m}-${day}`;
 }
 
+export function daysBetweenISO(startISO, endISO) {
+  if (!startISO || !endISO) return 0;
+  const a = new Date(startISO + 'T00:00:00');
+  const b = new Date(endISO + 'T00:00:00');
+  return Math.round((b - a) / 86400000);
+}
+
+export function isWeekendISO(iso) {
+  const d = new Date(iso + 'T00:00:00');
+  const day = d.getDay();
+  return day === 0 || day === 6;
+}
+
 export function formatThaiDate(iso, withWeekday = false) {
   if (!iso || !iso.includes('-')) return '-';
   const [y, m, d] = iso.split('-').map(Number);
@@ -151,8 +218,8 @@ export function formatTimestamp(ts) {
 
 export function getWeekId(iso = todayISO()) {
   const d = new Date(iso + 'T00:00:00');
-  const day = d.getDay() || 7; // Mon=1 .. Sun=7
-  d.setDate(d.getDate() - day + 1); // Monday of this week
+  const day = d.getDay() || 7;
+  d.setDate(d.getDate() - day + 1);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
 
@@ -177,17 +244,38 @@ export function minSleepByAge(age) {
   return 8;
 }
 
+/**
+ * ตรวจจับเมื่อครูเปิดเว็บค้างข้ามคืนบนมือถือ แล้วตื่นมาเปิดจอในวันใหม่
+ */
+export function setupDayRolloverWatcher(onNewDay) {
+  let trackedDay = todayISO();
+  const check = () => {
+    const nowDay = todayISO();
+    if (nowDay !== trackedDay) {
+      const prev = trackedDay;
+      trackedDay = nowDay;
+      onNewDay(nowDay, prev);
+    }
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') check();
+  });
+  setInterval(check, 60000);
+}
+
 export function avatarHTML(st, size = 'sm', alertDot = false) {
   const dm = st?.dormId ? getDorm(st.dormId) : null;
   const sz = size === 'sm' ? 'w-9 h-9 text-xs' : 'w-11 h-11 text-sm';
   const initial = (st?.nickname || st?.firstName || st?.fullName || '?').substring(0, 2);
   const dot = alertDot ? `<span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white"></span>` : '';
   const bgStyle = dm ? `background:${dm.soft};color:${dm.main};border-color:${dm.border};` : '';
+  const photoUrl = normalizeDrivePhotoUrl(st?.photo);
 
-  if (st?.photo && st.photo.startsWith('http')) {
+  if (photoUrl) {
     return `
       <div class="relative ${sz} shrink-0">
-        <img src="${esc(st.photo)}" alt="${esc(st.nickname)}"
+        <img src="${esc(photoUrl)}" alt="${esc(st.nickname)}"
+             referrerpolicy="no-referrer" loading="lazy"
              onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"
              class="w-full h-full rounded-2xl object-cover border border-black/5 bg-canvas" />
         <div style="display:none;${bgStyle}" class="w-full h-full rounded-2xl ${dm ? 'border' : 'bg-canvas text-ink border border-line'} font-display font-bold items-center justify-center">${esc(initial)}</div>
@@ -216,9 +304,6 @@ export function dormTagHTML(st) {
   return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>`;
 }
 
-/**
- * หาชุดเวรหอนอนที่รับผิดชอบในวันที่และเวลาที่กำหนด (รองรับวันอาทิตย์เปลี่ยนเวร 17:00)
- */
 export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sundayShiftTime = '17:00') {
   const schedule = roster?.schedule || [];
   const teams = roster?.teams?.[dormId] || {};
@@ -252,9 +337,6 @@ export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sunday
   };
 }
 
-/**
- * บันทึก HTML เป็นภาพ PNG (พร้อมเตือนหากเปิดผ่าน LINE Browser)
- */
 export async function exportCardAsPng(htmlContent, filename, toastFn, width = 460) {
   if (isLineBrowser()) {
     toastFn('กรุณาเปิดเว็บใน Chrome หรือ Safari เพื่อบันทึกภาพลงเครื่องค่ะ', 'error');
@@ -283,9 +365,6 @@ export async function exportCardAsPng(htmlContent, filename, toastFn, width = 46
   }
 }
 
-/**
- * อัปเดตยอดเฉพาะตัวเลขใน dailySummary/{dateISO} (PDPA-Safe สำหรับครูทั่วไปและธุรการ)
- */
 export async function updateDailySummaryDorm(dateISO, dormId, countsObj) {
   await FB.saveDocMerge(['dailySummary', dateISO], {
     date: dateISO,
@@ -300,10 +379,6 @@ export async function updateDailySummaryDay(dateISO, dayCounts) {
   });
 }
 
-/**
- * อัปเดตตารางสรุปเดือน A4 (monthlyRollup/{YYYY-MM}_{dormId})
- * สัญลักษณ์ 10 แบบ: ● อยู่หอ | ข มีไข้ | พ เรือนพยบ. | ร ส่งต่อ รพ. | ม มาเรียน | ส มาสาย | ก กลับบ้าน | ล ลา/ขาด | ต เรียนบ้าน | อ อื่นๆ
- */
 export async function updateMonthlyRollupDay(dateISO, dormId, studentsList, statusMap, tempMap, feverThreshold = 37.5) {
   const ym = dateISO.slice(0, 7);
   const dayNum = String(Number(dateISO.slice(8, 10)));
@@ -335,9 +410,6 @@ export async function updateMonthlyRollupDay(dateISO, dormId, studentsList, stat
   });
 }
 
-/**
- * จัดกลุ่มรายการนักเรียนจาก Map เป็น Array เรียงตามชั้นและชื่อเล่น
- */
 export function sortStudentsMap(itemsMap) {
   return Object.values(itemsMap || {})
     .filter(st => st && st.active !== false)
