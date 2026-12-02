@@ -20,7 +20,6 @@ const firebaseConfig = {
   messagingSenderId: "440101214551",
   appId: "1:440101214551:web:ce02ccf139150b82004612"
 };
-
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const provider = new GoogleAuthProvider();
@@ -37,11 +36,25 @@ export const FB = {
   userProfile: null,
   bridgeConfig: { url: '', secret: 'PLP-BRIDGE-2569' },
   unsubscribers: [],
+  queryCache: {},
 
   setBridgeConfig(url, secret) {
     this.bridgeConfig = {
       url: String(url || '').trim(),
       secret: String(secret || 'PLP-BRIDGE-2569').trim()
+    };
+  },
+
+  normalizeProfile(email, data) {
+    const rawRoles = Array.isArray(data.roles) && data.roles.length
+      ? data.roles
+      : (data.role ? [data.role] : ['general']);
+    const roles = [...new Set(rawRoles.filter(Boolean))];
+    return {
+      email,
+      ...data,
+      roles,
+      role: roles[0] || 'general'
     };
   },
 
@@ -51,6 +64,7 @@ export const FB = {
 
   async logout() {
     this.clearListeners();
+    this.queryCache = {};
     this.currentUser = null;
     this.userProfile = null;
     return signOut(auth);
@@ -75,7 +89,7 @@ export const FB = {
           return;
         }
         this.currentUser = user;
-        this.userProfile = { email, ...snap.data() };
+        this.userProfile = this.normalizeProfile(email, snap.data());
         onReady(this.userProfile);
       } catch (err) {
         console.error('Auth profile error:', err);
@@ -107,6 +121,25 @@ export const FB = {
     return unsub;
   },
 
+  /* --- อ่านครั้งเดียว + แคชในหน่วยความจำ (ประหยัดโควตา Read สำหรับกราฟสถิติ) --- */
+  async getCollectionOnce(cacheKey, colName, constraints = [], forceRefresh = false) {
+    if (!forceRefresh && this.queryCache[cacheKey]) {
+      return this.queryCache[cacheKey];
+    }
+    const q = query(collection(db, colName), ...constraints);
+    const snap = await getDocs(q);
+    const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    this.queryCache[cacheKey] = rows;
+    return rows;
+  },
+
+  invalidateCache(prefix = '') {
+    if (!prefix) { this.queryCache = {}; return; }
+    Object.keys(this.queryCache).forEach(k => {
+      if (k.startsWith(prefix)) delete this.queryCache[k];
+    });
+  },
+
   async saveDocMerge(pathSegments, payload) {
     const ref = doc(db, ...pathSegments);
     return setDoc(ref, {
@@ -126,7 +159,6 @@ export const FB = {
     });
   },
 
-  /* --- เรียกคำสั่ง GET ไปยัง GAS Bridge --- */
   async callBridgeGet(action) {
     const { url, secret } = this.bridgeConfig;
     if (!url) throw new Error('ยังไม่ได้ใส่ลิงก์ GAS Web App URL');
@@ -138,7 +170,19 @@ export const FB = {
     return json;
   },
 
-  /* --- เขียนข้อมูลนักเรียนและยาที่ดึงจาก StudentData ลง Firestore --- */
+  async callBridgePost(bodyObj) {
+    const { url, secret } = this.bridgeConfig;
+    if (!url) throw new Error('ยังไม่ได้ตั้งค่า GAS Web App URL');
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ secret, ...bodyObj })
+    });
+    const json = await res.json();
+    if (json.status !== 'success') throw new Error(json.message || 'GAS ตอบกลับผิดพลาด');
+    return json;
+  },
+
   async writeSyncedStudents(publicBuckets, medicalBuckets, summary) {
     const batch = writeBatch(db);
     const buckets = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day', 'homeschool'];
@@ -166,7 +210,6 @@ export const FB = {
     await batch.commit();
   },
 
-  /* --- นำเข้าประวัติเจ็บป่วยเก่าจากชีต "บันทึกเจ็บป่วย" ลง Firestore --- */
   async importInfirmaryHistoryBatch(casesList) {
     const chunkSize = 400;
     for (let i = 0; i < casesList.length; i += chunkSize) {
@@ -175,35 +218,93 @@ export const FB = {
       chunk.forEach(c => {
         batch.set(doc(db, 'infirmaryCases', c.id), {
           ...c,
+          sheetSyncStatus: 'SYNCED',
           importedFromSheet: true,
           updatedAt: serverTimestamp()
         }, { merge: true });
       });
       await batch.commit();
     }
+    this.invalidateCache('infirmary');
   },
 
-  /* --- บันทึกเคสเรือนพยาบาลลง Firestore + ส่งไปเขียนลงชีต "บันทึกเจ็บป่วย" A–Q --- */
+  /* --- บันทึกเคสเรือนพยาบาลลง Firestore + ตรวจผลเขียนลงแท็บ "บันทึกเจ็บป่วย_App" --- */
   async saveInfirmaryCase(caseId, data) {
     const id = caseId || ('C' + Date.now());
     const actor = this.userProfile?.name || this.userProfile?.email || 'พยาบาล';
-    const payload = { id, ...data, updatedBy: actor };
+    const basePayload = {
+      id,
+      ...data,
+      isLegacySheet: Boolean(data.isLegacySheet),
+      sheetSyncStatus: 'PENDING',
+      sheetSyncError: '',
+      updatedBy: actor
+    };
 
-    await this.saveDocMerge(['infirmaryCases', id], payload);
+    await this.saveDocMerge(['infirmaryCases', id], basePayload);
+    this.invalidateCache('infirmary');
 
-    const { url, secret } = this.bridgeConfig;
-    if (url) {
-      fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({
-          secret,
-          action: 'upsertInfirmaryCase',
-          caseId: id,
-          data: payload
-        })
-      }).catch(err => console.warn('Sheet write-back warning:', err));
+    // หากเป็นเคสเก่าจากแท็บเดิม "บันทึกเจ็บป่วย" จะไม่เขียนทับชีตเดิม (ป้องกันกระทบ ARRAYFORMULA)
+    if (basePayload.isLegacySheet) {
+      await this.saveDocMerge(['infirmaryCases', id], { sheetSyncStatus: 'LEGACY_ONLY' });
+      return { id, sheetOk: true, legacyOnly: true };
     }
-    return id;
+
+    if (!this.bridgeConfig.url) {
+      await this.saveDocMerge(['infirmaryCases', id], {
+        sheetSyncStatus: 'FAILED',
+        sheetSyncError: 'ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL'
+      });
+      return { id, sheetOk: false, error: 'ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL' };
+    }
+
+    try {
+      const res = await this.callBridgePost({
+        action: 'upsertInfirmaryCase',
+        caseId: id,
+        data: basePayload
+      });
+      await this.saveDocMerge(['infirmaryCases', id], {
+        sheetSyncStatus: 'SYNCED',
+        sheetRow: res.row || null,
+        sheetSyncError: ''
+      });
+      return { id, sheetOk: true, row: res.row };
+    } catch (err) {
+      console.warn('Sheet sync failed:', err);
+      await this.saveDocMerge(['infirmaryCases', id], {
+        sheetSyncStatus: 'FAILED',
+        sheetSyncError: err.message || 'ส่งข้อมูลลงชีตไม่สำเร็จ'
+      });
+      return { id, sheetOk: false, error: err.message };
+    }
+  },
+
+  /* --- ลบเคสเรือนพยาบาล (ลบใน Firestore + ลบแถวในแท็บ "บันทึกเจ็บป่วย_App" หากไม่ใช่เคสเก่า) --- */
+  async deleteInfirmaryCase(caseDoc) {
+    if (!caseDoc || !caseDoc.id) throw new Error('ไม่พบรหัสเคส');
+    await deleteDoc(doc(db, 'infirmaryCases', caseDoc.id));
+    this.invalidateCache('infirmary');
+
+    let sheetDeleted = false;
+    let sheetNote = 'ไม่ได้ลบในชีตเดิม (เป็นประวัติเก่าจากแท็บ "บันทึกเจ็บป่วย")';
+
+    if (!caseDoc.isLegacySheet && this.bridgeConfig.url) {
+      try {
+        const res = await this.callBridgePost({
+          action: 'deleteInfirmaryCase',
+          caseId: caseDoc.id
+        });
+        sheetDeleted = Boolean(res.deleted);
+        sheetNote = sheetDeleted
+          ? `ลบแถวที่ ${res.row} ในแท็บ "บันทึกเจ็บป่วย_App" เรียบร้อย`
+          : 'ไม่พบแถวในแท็บ "บันทึกเจ็บป่วย_App" (ลบออกจากระบบเรียบร้อย)';
+      } catch (err) {
+        sheetNote = `ลบออกจากแอปแล้ว แต่ลบในชีตไม่สำเร็จ (${err.message})`;
+      }
+    }
+
+    await this.logAudit(`ลบเคสเรือนพยาบาล: ${caseDoc.studentNameNoTitle || caseDoc.id} (${caseDoc.date || '-'}) · ${sheetNote}`, true);
+    return { sheetDeleted, sheetNote };
   }
 };
