@@ -1,7 +1,6 @@
 /**
- * js/firebase-core.js
- * แกนกลางเชื่อมต่อ Firebase Auth + Firestore (รองรับ Offline + Real-Time Sync)
- * ใช้งานผ่าน ES Module CDN โดยไม่ต้องติดตั้ง Node.js
+ * js/firebase-core.js (Round 2)
+ * แกนกลางเชื่อมต่อ Firebase Auth + Cloud Firestore + GAS Bridge (2 ชีต)
  */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
@@ -9,11 +8,10 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, getDoc, setDoc, updateDoc, addDoc, collection, query, where, orderBy,
-  onSnapshot, serverTimestamp
+  doc, getDoc, setDoc, addDoc, writeBatch, collection, query, onSnapshot, serverTimestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
-// 1. นำค่า firebaseConfig จากขั้นที่ 1 มาวางแทนตรงนี้
+// 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
   apiKey: "AIzaSyBbR2t5pDSX0GydbWN64gE-lxu-FQXZHaU",
   authDomain: "plp-studentslog.firebaseapp.com",
@@ -23,15 +21,11 @@ const firebaseConfig = {
   appId: "1:440101214551:web:ce02ccf139150b82004612"
 };
 
-// (ทางเลือก) URL ของ GAS Webhook สำหรับเขียนเคสเรือนพยาบาลลงชีตเดิมอัตโนมัติ
-const GAS_BRIDGE_URL = "";
-
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const provider = new GoogleAuthProvider();
 provider.setCustomParameters({ prompt: 'select_account' });
 
-// เปิด Offline Persistence ให้ครูหอนอนจิ้มต่อได้แม้ Wi-Fi หอหลุดชั่วคราว
 const db = initializeFirestore(app, {
   localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
 });
@@ -41,9 +35,16 @@ export const FB = {
   db,
   currentUser: null,
   userProfile: null,
+  bridgeConfig: { url: '', secret: 'PLP-BRIDGE-2569' },
   unsubscribers: [],
 
-  /* --- ล็อกอิน / ล็อกเอาต์ --- */
+  setBridgeConfig(url, secret) {
+    this.bridgeConfig = {
+      url: String(url || '').trim(),
+      secret: String(secret || 'PLP-BRIDGE-2569').trim()
+    };
+  },
+
   async loginWithGoogle() {
     return signInWithPopup(auth, provider);
   },
@@ -55,7 +56,6 @@ export const FB = {
     return signOut(auth);
   },
 
-  /* --- ตรวจสถานะล็อกอิน + เช็กสิทธิ์ใน users/{email} --- */
   watchAuth(onReady, onSignedOut, onUnauthorized) {
     return onAuthStateChanged(auth, async (user) => {
       this.clearListeners();
@@ -89,7 +89,6 @@ export const FB = {
     this.unsubscribers = [];
   },
 
-  /* --- ตัวช่วยฟังข้อมูลสด (Real-Time Listener) --- */
   watchDoc(pathSegments, callback) {
     const ref = doc(db, ...pathSegments);
     const unsub = onSnapshot(ref, (snap) => {
@@ -108,7 +107,6 @@ export const FB = {
     return unsub;
   },
 
-  /* --- บันทึกแบบ Merge (ปลอดภัย ไม่ทับข้อมูลของอีกฝ่ายที่แก้พร้อมกัน) --- */
   async saveDocMerge(pathSegments, payload) {
     const ref = doc(db, ...pathSegments);
     return setDoc(ref, {
@@ -118,7 +116,6 @@ export const FB = {
     }, { merge: true });
   },
 
-  /* --- บันทึกประวัติการแก้ไข (Audit Log) --- */
   async logAudit(action, flag = false) {
     return addDoc(collection(db, 'auditLogs'), {
       actor: this.userProfile?.name || this.userProfile?.email || 'unknown',
@@ -129,18 +126,82 @@ export const FB = {
     });
   },
 
-  /* --- บันทึกเคสเรือนพยาบาลลง Firestore + ส่งต่อไปเขียนลงชีตเดิมเบื้องหลัง --- */
+  /* --- เรียกคำสั่ง GET ไปยัง GAS Bridge --- */
+  async callBridgeGet(action) {
+    const { url, secret } = this.bridgeConfig;
+    if (!url) throw new Error('ยังไม่ได้ใส่ลิงก์ GAS Web App URL');
+    const sep = url.includes('?') ? '&' : '?';
+    const fullUrl = `${url}${sep}action=${encodeURIComponent(action)}&secret=${encodeURIComponent(secret)}`;
+    const res = await fetch(fullUrl, { method: 'GET' });
+    const json = await res.json();
+    if (json.status !== 'success') throw new Error(json.message || 'GAS Bridge ตอบกลับผิดพลาด');
+    return json;
+  },
+
+  /* --- เขียนข้อมูลนักเรียนและยาที่ดึงจาก StudentData ลง Firestore --- */
+  async writeSyncedStudents(publicBuckets, medicalBuckets, summary) {
+    const batch = writeBatch(db);
+    const buckets = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day', 'homeschool'];
+    const syncedBy = this.userProfile?.name || this.userProfile?.email || 'admin';
+
+    buckets.forEach(bKey => {
+      batch.set(doc(db, 'students', bKey), {
+        items: publicBuckets[bKey] || {},
+        updatedAt: serverTimestamp(),
+        updatedBy: syncedBy
+      });
+      batch.set(doc(db, 'studentMedical', bKey), {
+        items: medicalBuckets[bKey] || {},
+        updatedAt: serverTimestamp(),
+        updatedBy: syncedBy
+      });
+    });
+
+    batch.set(doc(db, 'config', 'syncMeta'), {
+      lastStudentSyncAt: serverTimestamp(),
+      lastStudentSyncBy: syncedBy,
+      summary: summary || {}
+    }, { merge: true });
+
+    await batch.commit();
+  },
+
+  /* --- นำเข้าประวัติเจ็บป่วยเก่าจากชีต "บันทึกเจ็บป่วย" ลง Firestore --- */
+  async importInfirmaryHistoryBatch(casesList) {
+    const chunkSize = 400;
+    for (let i = 0; i < casesList.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      const chunk = casesList.slice(i, i + chunkSize);
+      chunk.forEach(c => {
+        batch.set(doc(db, 'infirmaryCases', c.id), {
+          ...c,
+          importedFromSheet: true,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      });
+      await batch.commit();
+    }
+  },
+
+  /* --- บันทึกเคสเรือนพยาบาลลง Firestore + ส่งไปเขียนลงชีต "บันทึกเจ็บป่วย" A–Q --- */
   async saveInfirmaryCase(caseId, data) {
     const id = caseId || ('C' + Date.now());
-    await this.saveDocMerge(['infirmaryCases', id], { id, ...data });
+    const actor = this.userProfile?.name || this.userProfile?.email || 'พยาบาล';
+    const payload = { id, ...data, updatedBy: actor };
 
-    // ส่งไปเขียนลง Google Sheet เดิมของเรือนพยาบาลแบบไม่บล็อกหน้าจอ
-    if (GAS_BRIDGE_URL) {
-      fetch(GAS_BRIDGE_URL, {
+    await this.saveDocMerge(['infirmaryCases', id], payload);
+
+    const { url, secret } = this.bridgeConfig;
+    if (url) {
+      fetch(url, {
         method: 'POST',
-        mode: 'no-cors',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'upsertInfirmaryCase', caseId: id, data })
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          secret,
+          action: 'upsertInfirmaryCase',
+          caseId: id,
+          data: payload
+        })
       }).catch(err => console.warn('Sheet write-back warning:', err));
     }
     return id;
