@@ -1,5 +1,5 @@
 /**
- * js/role-homeroom.js
+ * js/role-homeroom.js (v3)
  * หน้างานจริงของ ครูประจำชั้น (3 แท็บ: เช็คชื่อห้อง · เด็กประจำในห้อง · ยาและพยาบาล)
  * PDPA: เห็นเฉพาะนักเรียนในห้องของตัวเอง + อุณหภูมิ/อารมณ์เช้าของเด็กประจำ (ไม่เห็นยา/ไข้เย็นหอนอน)
  */
@@ -14,7 +14,8 @@ export const HomeroomRole = {
   app: null,
   className: 'ป.6/1',
   dateISO: todayISO(),
-  tab: 'check', // 'check' | 'boarders' | 'meds_clinic'
+  tab: 'check',
+  search: '',
   allBuckets: {},
   dormPubMap: {},
   gateDoc: null,
@@ -25,6 +26,7 @@ export const HomeroomRole = {
     this.className = className || 'ป.6/1';
     this.dateISO = todayISO();
     this.tab = 'check';
+    this.search = '';
     this.subscribeAll();
   },
 
@@ -76,6 +78,15 @@ export const HomeroomRole = {
 
   getFixedBarConfig() { return null; },
 
+  filterDomList(qVal) {
+    this.search = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-hr-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
   render(root) {
     const myStudents = this.getMyStudents();
     const dayList = myStudents.filter(s => s.studentType === 'ไป-กลับ');
@@ -91,6 +102,7 @@ export const HomeroomRole = {
     const recs = this.gateDoc?.records || {};
     const dayPresent = dayList.filter(st => ['PRESENT','LATE'].includes(recs[st.id]?.status)).length;
     const boarderPresent = boarderList.filter(st => (this.dormPubMap[st.dormId]?.statuses?.[st.id] || 'IN_SCHOOL') === 'IN_SCHOOL').length;
+    const q = this.search.trim().toLowerCase();
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
@@ -106,7 +118,13 @@ export const HomeroomRole = {
           </div>
         </section>
 
-        <!-- เด็กไป-กลับในห้อง (รับมาสาย / ลาขาด / ส่งกลับก่อน 16:00 ตัดคิวป้อมยามอัตโนมัติ) -->
+        ${dayList.length > 5 ? `
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input type="text" value="${esc(this.search)}" oninput="window.ROLE_HOMEROOM.filterDomList(this.value)" placeholder="ค้นหาชื่อนักเรียนในห้อง..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+          </div>
+        ` : ''}
+
         <section class="space-y-2.5">
           <h3 class="font-display font-bold text-sm text-ink px-1">นักเรียนไป-กลับในห้อง (${dayList.length} คน)</h3>
           ${dayList.map(st => {
@@ -117,9 +135,11 @@ export const HomeroomRole = {
               : r.status === 'LEAVE_SICK' ? ['ลาป่วย','bg-purple-50 text-purple-800']
               : r.status === 'LEAVE_PERSONAL' ? ['ลากิจ','bg-canvas text-muted']
               : ['ยังไม่มา','bg-canvas text-muted'];
+            const hay = `${st.nickname} ${st.fullNameNoTitle}`.toLowerCase();
+            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
 
             return `
-              <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2.5">
+              <div data-hr-row data-hay="${esc(hay)}" ${hide} class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5 min-w-0">
                     ${avatarHTML(st, 'sm')}
@@ -185,6 +205,7 @@ export const HomeroomRole = {
           const s = pub.statuses?.[st.id] || 'IN_SCHOOL';
           const temp = pub.morningTemps?.[st.id] || '';
           const mood = pub.morningMoods?.[st.id] || 'ปกติ';
+          const lowSleep = pub.lowSleepMap?.[st.id];
           const isFever = !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
           return `
             <div class="bg-white rounded-3xl border ${isFever ? 'border-rose-300 bg-rose-50/15' : 'border-line'} p-3.5 shadow-card flex items-center justify-between gap-2">
@@ -195,6 +216,7 @@ export const HomeroomRole = {
                   <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                     ${dormTagHTML(st)}
                     <span class="px-2 py-0.5 rounded-lg bg-canvas text-ink font-semibold">อารมณ์: ${esc(mood)}</span>
+                    ${lowSleep ? `<span class="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-800 font-semibold">นอน ${lowSleep} ชม.</span>` : ''}
                   </div>
                 </div>
               </div>
