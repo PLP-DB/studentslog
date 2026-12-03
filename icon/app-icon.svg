@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#354C63"/>
+      <stop offset="100%" stop-color="#1E2F40"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34A878"/>
+      <stop offset="100%" stop-color="#256F8A"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- หลังคาหอนอน -->
+  <path d="M96 248 L256 112 L416 248" fill="none" stroke="#F7F6F2" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- ตัวอาคาร -->
+  <path d="M142 232 V384 C142 400 154 412 170 412 H342 C358 412 370 400 370 384 V232" fill="#F7F6F2"/>
+  <!-- เครื่องหมายสุขภาพ / เรือนพยาบาล -->
+  <circle cx="256" cy="306" r="68" fill="url(#accent)"/>
+  <rect x="242" y="268" width="28" height="76" rx="10" fill="#FFFFFF"/>
+  <rect x="218" y="292" width="76" height="28" rx="10" fill="#FFFFFF"/>
+</svg>
