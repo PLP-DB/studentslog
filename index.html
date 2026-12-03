@@ -1488,7 +1488,65 @@
         finally { this.syncBusy = false; this.render(); }
       },
 
-      /* --- นำเข้าบุคลากรจำนวนมากจากแท็บ StaffData (Smart Merge + Preview ก่อนเขียนจริง) --- */
+      diffStaffRecords(sheetRec, sysRec) {
+        const normRoles = (arr) => [...new Set((arr || ['general']).filter(Boolean))].sort().join(',');
+        const sRoles = normRoles(sheetRec.roles);
+        const uRoles = normRoles(getUserRoles(sysRec));
+        const diffs = [];
+        if ((sheetRec.name || '').trim() !== (sysRec.name || '').trim()) diffs.push('ชื่อ');
+        if (sRoles !== uRoles) diffs.push('ตำแหน่ง');
+        const sDorm = (sheetRec.roles || []).includes('dorm') ? (sheetRec.dormId || '') : '';
+        const uDorm = getUserRoles(sysRec).includes('dorm') ? (sysRec.dormId || '') : '';
+        if (sDorm !== uDorm) diffs.push('หอนอน');
+        const sClass = (sheetRec.roles || []).includes('homeroom') ? (sheetRec.className || '').trim() : '';
+        const uClass = getUserRoles(sysRec).includes('homeroom') ? (sysRec.className || '').trim() : '';
+        if (sClass !== uClass) diffs.push('ห้องเรียน');
+        if ((sheetRec.particle || 'ค่ะ') !== (sysRec.particle || 'ค่ะ')) diffs.push('คำลงท้าย');
+        const sActive = sheetRec.active !== false;
+        const uActive = sysRec.active !== false;
+        if (sActive !== uActive) diffs.push('สถานะ');
+        return diffs;
+      },
+
+      formatStaffBrief(rec) {
+        const roles = getUserRoles(rec);
+        const roleTxt = roles.map(id => getRoleMeta(id).label).join(', ');
+        const extras = [];
+        if (roles.includes('dorm') && rec.dormId) extras.push(`หอ${getDorm(rec.dormId).short}`);
+        if (roles.includes('homeroom') && rec.className) extras.push(`ห้อง ${rec.className}`);
+        const statusTxt = rec.active === false ? 'ปิดสิทธิ์' : 'ใช้งาน';
+        return { name: rec.name || '-', roleTxt, extras: extras.join(' · '), particle: rec.particle || 'ค่ะ', statusTxt };
+      },
+
+      setStaffConflictChoice(idx, choice) {
+        const pv = this.staffImportPreview;
+        if (!pv || !pv.conflicts[idx]) return;
+        pv.conflicts[idx].choice = choice;
+
+        const btnSheet = document.getElementById(`cfBtnSheet_${idx}`);
+        const btnSys = document.getElementById(`cfBtnSys_${idx}`);
+        if (btnSheet && btnSys) {
+          btnSheet.className = `h-9 rounded-xl font-bold border transition ${choice === 'sheet' ? 'bg-indigo-600 text-white border-transparent' : 'bg-white text-ink border-line'}`;
+          btnSys.className = `h-9 rounded-xl font-bold border transition ${choice === 'system' ? 'bg-emerald-600 text-white border-transparent' : 'bg-white text-ink border-line'}`;
+        }
+        this.updateStaffImportSummaryLabel();
+      },
+
+      setAllStaffConflictChoice(choice) {
+        const pv = this.staffImportPreview;
+        if (!pv) return;
+        pv.conflicts.forEach((_, idx) => this.setStaffConflictChoice(idx, choice));
+      },
+
+      updateStaffImportSummaryLabel() {
+        const pv = this.staffImportPreview;
+        const btn = document.getElementById('btnCommitStaffImport');
+        if (!pv || !btn) return;
+        const useSheet = pv.conflicts.filter(c => c.choice === 'sheet').length;
+        const useSys = pv.conflicts.filter(c => c.choice === 'system').length;
+        btn.textContent = `ยืนยันซิงก์ (ใหม่ ${pv.newEmail.length + pv.newNoEmail.length} · ใช้ชีต ${useSheet} · ใช้ระบบ ${useSys})`;
+      },
+
       async previewStaffImport() {
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
@@ -1502,90 +1560,223 @@
           if (!rows.length) return this.toast('ไม่พบรายชื่อในแท็บ StaffData', 'info');
 
           const existingByEmail = {};
-          this.staffList.forEach(u => { existingByEmail[u.id] = u; });
-
-          let newUsers = 0, updateUsers = 0, noEmailCount = 0;
-          rows.forEach(r => {
-            if (!r.email) noEmailCount++;
-            else if (existingByEmail[r.email]) updateUsers++;
-            else newUsers++;
+          const existingEmailNames = new Set();
+          this.staffList.forEach(u => {
+            existingByEmail[u.id] = u;
+            if (u.name) existingEmailNames.add(u.name.trim().toLowerCase());
+          });
+          const existingNoEmailByName = {};
+          (this.staffDirectory?.noEmailStaff || []).forEach(x => {
+            if (x && x.name) existingNoEmailByName[x.name.trim().toLowerCase()] = x;
           });
 
-          this.staffImportPreview = { rows, newUsers, updateUsers, noEmailCount };
+          const newEmail = [], conflicts = [], sameEmail = [], newNoEmail = [], updateNoEmail = [];
+
+          rows.forEach(r => {
+            if (r.email) {
+              const ex = existingByEmail[r.email];
+              if (!ex) {
+                newEmail.push(r);
+              } else {
+                const diffs = this.diffStaffRecords(r, ex);
+                if (diffs.length === 0) {
+                  sameEmail.push(r);
+                } else {
+                  const dropsAdmin = getUserRoles(ex).includes('admin') && !(r.roles || []).includes('admin');
+                  conflicts.push({
+                    email: r.email,
+                    sheetRec: r,
+                    sysRec: ex,
+                    diffs,
+                    dropsAdmin,
+                    choice: dropsAdmin ? 'system' : 'sheet'
+                  });
+                }
+              }
+            } else {
+              const key = r.name.trim().toLowerCase();
+              if (existingEmailNames.has(key)) return;
+              if (existingNoEmailByName[key]) updateNoEmail.push(r);
+              else newNoEmail.push(r);
+            }
+          });
+
+          this.staffImportPreview = { rows, newEmail, conflicts, sameEmail, newNoEmail, updateNoEmail };
+
           this.openSheet(`
             <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-              <div>
-                <h3 class="font-display font-bold text-base text-ink">ตรวจสอบก่อนนำเข้า StaffData</h3>
-                <p class="text-xs text-muted">ผสานข้อมูลอัจฉริยะ (ไม่ลบรายชื่อเดิมที่อยู่ในระบบ)</p>
+              <div class="min-w-0">
+                <h3 class="font-display font-bold text-base text-ink truncate">ตรวจสอบก่อนนำเข้า StaffData</h3>
+                <p class="text-xs text-muted">ไม่ลบคนเดิม · อีเมลที่ข้อมูลต่างกันเลือกเวอร์ชันได้รายคน</p>
               </div>
-              <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+              <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
             <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-              <div class="grid grid-cols-3 gap-2 text-center">
-                <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200"><b class="text-lg text-emerald-800">${newUsers}</b><p class="text-emerald-900">เพิ่มบัญชีใหม่</p></div>
-                <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200"><b class="text-lg text-sky-800">${updateUsers}</b><p class="text-sky-900">อัปเดตเดิม</p></div>
-                <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200"><b class="text-lg text-amber-800">${noEmailCount}</b><p class="text-amber-900">ยังไม่มีอีเมล</p></div>
+              <div class="grid grid-cols-4 gap-1.5 text-center">
+                <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200"><b class="text-base text-emerald-800">${newEmail.length}</b><p class="text-[10.5px] text-emerald-900">อีเมลใหม่</p></div>
+                <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200"><b class="text-base text-amber-800">${conflicts.length}</b><p class="text-[10.5px] text-amber-900">ข้อมูลต่างกัน</p></div>
+                <div class="p-2.5 rounded-2xl bg-canvas border border-line"><b class="text-base text-ink">${sameEmail.length}</b><p class="text-[10.5px] text-muted">ตรงกันแล้ว</p></div>
+                <div class="p-2.5 rounded-2xl bg-sky-50 border border-sky-200"><b class="text-base text-sky-800">${newNoEmail.length + updateNoEmail.length}</b><p class="text-[10.5px] text-sky-900">ไม่มีอีเมล</p></div>
               </div>
-              <div class="bg-canvas rounded-2xl p-3 border border-line max-h-56 overflow-y-auto space-y-1.5">
-                ${rows.slice(0, 40).map(r => `<div class="flex justify-between gap-2"><span><b>${esc(r.name)}</b> ${r.email ? `<span class="text-muted">(${esc(r.email)})</span>` : '<span class="text-amber-700 font-semibold">[ยังไม่ผูกอีเมล]</span>'}</span><span class="text-muted shrink-0">${r.roles.map(id=>getRoleMeta(id).label).join(', ')}</span></div>`).join('')}
-                ${rows.length > 40 ? `<p class="text-center text-muted pt-1">...และอีก ${rows.length - 40} รายชื่อ</p>` : ''}
-              </div>
+
+              ${conflicts.length ? `
+                <div class="space-y-2.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <p class="font-display font-bold text-sm text-amber-950">อีเมลที่ข้อมูลต่างกัน (${conflicts.length} คน)</p>
+                    <div class="flex gap-1">
+                      <button type="button" onclick="APP.setAllStaffConflictChoice('sheet')" class="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-800 border border-indigo-200 font-semibold">ใช้ชีตทั้งหมด</button>
+                      <button type="button" onclick="APP.setAllStaffConflictChoice('system')" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">ใช้ระบบทั้งหมด</button>
+                    </div>
+                  </div>
+                  ${conflicts.map((cf, idx) => {
+                    const sysB = this.formatStaffBrief(cf.sysRec);
+                    const shB = this.formatStaffBrief(cf.sheetRec);
+                    return `
+                      <div class="p-3 rounded-2xl bg-white border border-amber-200 shadow-2xs space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                          <b class="text-ink truncate">${esc(cf.email)}</b>
+                          <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10.5px] font-bold shrink-0">ต่างที่: ${esc(cf.diffs.join(', '))}</span>
+                        </div>
+                        ${cf.dropsAdmin ? '<p class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 font-semibold">ระวัง: เวอร์ชันในชีตไม่มีตำแหน่งผู้ดูแลระบบ (ตั้งค่าเริ่มต้นให้ใช้เวอร์ชันในระบบไว้แล้ว)</p>' : ''}
+                        <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+                          <div class="p-2 rounded-xl bg-emerald-50/60 border border-emerald-200/80 space-y-0.5">
+                            <p class="font-bold text-emerald-900">ในระบบปัจจุบัน</p>
+                            <p class="font-semibold text-ink">${esc(sysB.name)} (${esc(sysB.particle)})</p>
+                            <p class="text-muted">${esc(sysB.roleTxt)}</p>
+                            ${sysB.extras ? `<p class="text-muted">${esc(sysB.extras)}</p>` : ''}
+                            <p class="${cf.sysRec.active===false?'text-rose-700 font-semibold':'text-emerald-700'}">${sysB.statusTxt}</p>
+                          </div>
+                          <div class="p-2 rounded-xl bg-indigo-50/60 border border-indigo-200/80 space-y-0.5">
+                            <p class="font-bold text-indigo-900">ในชีต StaffData</p>
+                            <p class="font-semibold text-ink">${esc(shB.name)} (${esc(shB.particle)})</p>
+                            <p class="text-muted">${esc(shB.roleTxt)}</p>
+                            ${shB.extras ? `<p class="text-muted">${esc(shB.extras)}</p>` : ''}
+                            <p class="${cf.sheetRec.active===false?'text-rose-700 font-semibold':'text-indigo-700'}">${shB.statusTxt}</p>
+                          </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-1.5">
+                          <button id="cfBtnSheet_${idx}" type="button" onclick="APP.setStaffConflictChoice(${idx},'sheet')" class="h-9 rounded-xl font-bold border transition ${cf.choice==='sheet'?'bg-indigo-600 text-white border-transparent':'bg-white text-ink border-line'}">ใช้เวอร์ชันชีต</button>
+                          <button id="cfBtnSys_${idx}" type="button" onclick="APP.setStaffConflictChoice(${idx},'system')" class="h-9 rounded-xl font-bold border transition ${cf.choice==='system'?'bg-emerald-600 text-white border-transparent':'bg-white text-ink border-line'}">ใช้ระบบ (อัปเดตชีต)</button>
+                        </div>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              ` : '<div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">ไม่มีอีเมลที่ข้อมูลขัดแย้งกันค่ะ</div>'}
+
+              ${newEmail.length ? `
+                <div class="bg-canvas rounded-2xl p-3 border border-line space-y-1">
+                  <p class="font-bold text-ink">บัญชีอีเมลใหม่ที่จะเพิ่ม (${newEmail.length} คน)</p>
+                  ${newEmail.slice(0, 20).map(r => `<p>• <b>${esc(r.name)}</b> (${esc(r.email)}) — ${r.roles.map(id=>getRoleMeta(id).label).join(', ')}</p>`).join('')}
+                  ${newEmail.length > 20 ? `<p class="text-muted">...และอีก ${newEmail.length - 20} คน</p>` : ''}
+                </div>
+              ` : ''}
             </div>
             <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
-              <button onclick="APP.closeSheet(true)" class="flex-1 h-11 rounded-2xl bg-canvas border border-line font-semibold">ยกเลิก</button>
-              <button onclick="APP.commitStaffImport()" class="flex-[1.5] h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm">ยืนยันนำเข้า ${rows.length} รายชื่อ</button>
+              <button onclick="APP.closeSheet(true)" class="px-4 h-12 rounded-2xl bg-canvas border border-line font-semibold">ยกเลิก</button>
+              <button id="btnCommitStaffImport" onclick="APP.commitStaffImport()" class="flex-1 h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-xs">ยืนยันซิงก์</button>
             </div>
-          `, false);
+          `, false, true);
+          this.updateStaffImportSummaryLabel();
         } catch (err) { this.toast(`ดึงข้อมูล StaffData ไม่สำเร็จ: ${err.message}`, 'error'); }
         finally { this.syncBusy = false; this.render(); }
       },
 
       async commitStaffImport() {
         const pv = this.staffImportPreview;
-        if (!pv?.rows?.length) return;
+        if (!pv) return;
         this.closeSheet(true);
         this.syncBusy = true; this.render();
         try {
-          const existingByEmail = {};
-          this.staffList.forEach(u => { existingByEmail[u.id] = u; });
           const noEmailMap = {};
           (this.staffDirectory?.noEmailStaff || []).forEach(x => {
             if (x && x.name) noEmailMap[x.name.trim().toLowerCase()] = x;
           });
 
-          for (const r of pv.rows) {
-            if (r.email) {
-              const ex = existingByEmail[r.email];
-              const mergedRoles = ex
-                ? [...new Set([...(userHasRole(ex, 'admin') ? ['admin'] : []), ...r.roles])]
-                : r.roles;
+          // 1. เพิ่มบัญชีอีเมลใหม่จากชีต
+          for (const r of pv.newEmail) {
+            await FB.saveDocMerge(['users', r.email], {
+              name: r.name, role: r.roles[0] || 'general', roles: r.roles,
+              dormId: r.roles.includes('dorm') ? (r.dormId || '') : '',
+              className: r.roles.includes('homeroom') ? (r.className || '') : '',
+              particle: r.particle || 'ค่ะ', active: r.active !== false
+            });
+            delete noEmailMap[r.name.trim().toLowerCase()];
+          }
+
+          // 2. จัดการรายการที่อีเมลตรงกันตามเวอร์ชันที่แอดมินเลือก
+          let usedSheet = 0, usedSystem = 0;
+          for (const cf of pv.conflicts) {
+            if (cf.choice === 'sheet') {
+              const r = cf.sheetRec;
               await FB.saveDocMerge(['users', r.email], {
-                name: r.name,
-                role: mergedRoles[0] || 'general',
-                roles: mergedRoles,
-                dormId: r.dormId || ex?.dormId || '',
-                className: r.className || ex?.className || '',
-                particle: r.particle || ex?.particle || 'ค่ะ',
-                active: ex ? (ex.active !== false) : true
+                name: r.name, role: r.roles[0] || 'general', roles: r.roles,
+                dormId: r.roles.includes('dorm') ? (r.dormId || '') : '',
+                className: r.roles.includes('homeroom') ? (r.className || '') : '',
+                particle: r.particle || 'ค่ะ', active: r.active !== false
               });
-              delete noEmailMap[r.name.trim().toLowerCase()];
+              usedSheet++;
             } else {
-              noEmailMap[r.name.trim().toLowerCase()] = {
-                id: 'noemail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-                name: r.name,
-                roles: r.roles,
-                dormId: r.dormId || '',
-                className: r.className || '',
-                particle: r.particle || 'ค่ะ'
-              };
+              // เลือกใช้เวอร์ชันในระบบ -> ดันกลับลงชีต StaffData ให้ตรงกัน
+              const ex = cf.sysRec;
+              await FB.syncStaffRowToSheet({
+                name: ex.name, email: cf.email, roles: getUserRoles(ex),
+                dormId: ex.dormId || '', className: ex.className || '',
+                particle: ex.particle || 'ค่ะ', active: ex.active !== false
+              }, { prevEmail: cf.email });
+              usedSystem++;
             }
           }
 
+          // 3. รายชื่อที่ยังไม่มีอีเมล
+          [...pv.newNoEmail, ...pv.updateNoEmail].forEach(r => {
+            noEmailMap[r.name.trim().toLowerCase()] = {
+              id: 'noemail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+              name: r.name, roles: r.roles,
+              dormId: r.roles.includes('dorm') ? (r.dormId || '') : '',
+              className: r.roles.includes('homeroom') ? (r.className || '') : '',
+              particle: r.particle || 'ค่ะ'
+            };
+          });
+
           await this.syncStaffDirectoryDoc(null, Object.values(noEmailMap));
-          await FB.logAudit(`นำเข้าบุคลากรจากแท็บ StaffData (${pv.rows.length} รายชื่อ: ใหม่ ${pv.newUsers}, อัปเดต ${pv.updateUsers}, ไม่มีอีเมล ${pv.noEmailCount})`);
-          this.toast(`นำเข้าบุคลากร ${pv.rows.length} รายชื่อ เรียบร้อยแล้วค่ะ`, 'success');
+          await FB.logAudit(`ซิงก์ StaffData สำเร็จ (ใหม่ ${pv.newEmail.length + pv.newNoEmail.length}, ใช้ชีต ${usedSheet}, ใช้ระบบ ${usedSystem})`);
+          this.toast(`ซิงก์ StaffData เรียบร้อย (ใหม่ ${pv.newEmail.length + pv.newNoEmail.length} · ชีต ${usedSheet} · ระบบ ${usedSystem})`, 'success');
         } catch (err) {
-          this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error');
+          this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false; this.render();
+        }
+      },
+
+      async pushAllStaffToSheetAction() {
+        const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
+        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
+        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
+
+        const allRecords = [
+          ...this.staffList.map(u => ({
+            name: u.name || u.id, email: u.id, roles: getUserRoles(u),
+            dormId: u.dormId || '', className: u.className || '',
+            particle: u.particle || 'ค่ะ', active: u.active !== false
+          })),
+          ...(this.staffDirectory?.noEmailStaff || []).map(x => ({
+            name: x.name, email: '', roles: x.roles || ['general'],
+            dormId: x.dormId || '', className: x.className || '',
+            particle: x.particle || 'ค่ะ', active: true
+          }))
+        ];
+        if (!allRecords.length) return this.toast('ยังไม่มีรายชื่อบุคลากรในระบบค่ะ', 'info');
+
+        this.syncBusy = true; this.render();
+        try {
+          FB.setBridgeConfig(url, sec);
+          await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
+          const res = await FB.pushAllStaffToSheet(allRecords);
+          await FB.logAudit(`ส่งรายชื่อบุคลากรทั้งหมดลงแท็บ StaffData (${allRecords.length} รายชื่อ)`);
+          this.toast(`ส่งรายชื่อลง StaffData เรียบร้อยแล้ว (${res.total || allRecords.length} รายชื่อ)`, 'success');
+        } catch (err) {
+          this.toast(`ส่งลง StaffData ไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.syncBusy = false; this.render();
         }
@@ -1663,8 +1854,16 @@
         try {
           const updated = await FB.approveProfileRequest(req, ex);
           await this.syncStaffDirectoryDoc(updated);
+          await FB.syncStaffRowToSheet(
+            {
+              name: updated.name, email: updated.email, roles: updated.roles,
+              dormId: updated.dormId || '', className: updated.className || '',
+              particle: updated.particle || 'ค่ะ', active: true
+            },
+            { prevEmail: req.requesterEmail, prevName: req.currentName || '' }
+          );
           this.closeSheet(true);
-          this.toast('อนุมัติคำขอและอัปเดตสิทธิ์เรียบร้อยแล้วค่ะ', 'success');
+          this.toast('อนุมัติคำขอ อัปเดตสิทธิ์ และซิงก์ลง StaffData เรียบร้อยแล้วค่ะ', 'success');
         } catch (err) {
           this.toast(`ดำเนินการไม่สำเร็จ: ${err.message}`, 'error');
         }
@@ -1776,13 +1975,14 @@
                 <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm">${this.syncBusy?'กำลังซิงก์...':'ซิงก์ข้อมูลนักเรียนเดี๋ยวนี้'}</button>
               </section>
 
-              <!-- 2. StaffData -->
-              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+              <!-- 2. StaffData (ซิงก์สองทาง) -->
+              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
                 <div>
-                  <h3 class="font-display font-bold text-sm text-ink">2. นำเข้าบุคลากรจำนวนมาก (แท็บ StaffData)</h3>
-                  <p class="text-muted mt-0.5">รองรับครูที่ยังไม่มีอีเมล และแสดงหน้าสรุปให้ตรวจก่อนบันทึก (ไม่ลบคนเก่า)</p>
+                  <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์บุคลากรสองทาง (แท็บ StaffData)</h3>
+                  <p class="text-muted mt-0.5">แก้ในแอปจะเขียนลงชีตให้อัตโนมัติ · กดดึงจากชีตเพื่อตรวจเทียบและเลือกเวอร์ชันรายอีเมล</p>
                 </div>
-                <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs">ดึงข้อมูลจากแท็บ StaffData (ตรวจสอบก่อนนำเข้า)</button>
+                <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs">ดึงจาก StaffData (ตรวจและเลือกเวอร์ชันก่อนนำเข้า)</button>
+                <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink">ส่งรายชื่อทั้งหมดจากระบบลง StaffData</button>
               </section>
 
               <!-- 3. เรือนพยาบาล 3 โหมด (เฉพาะวันนี้ / ช่วงวันที่ / ทั้งหมด) -->
@@ -2016,8 +2216,9 @@
       async deleteNoEmailStaff(origName) {
         const nextNoEmail = (this.staffDirectory?.noEmailStaff || []).filter(x => x.name !== origName);
         await this.syncStaffDirectoryDoc(null, nextNoEmail);
+        await FB.deleteStaffRowFromSheet(origName, '');
         this.closeSheet(true);
-        this.toast('ลบรายชื่อออกจากทำเนียบแล้วค่ะ', 'info');
+        this.toast('ลบรายชื่อออกจากระบบและ StaffData แล้วค่ะ', 'info');
       },
 
       async saveStaffForm() {
@@ -2029,38 +2230,42 @@
 
         const roles = d.roles.length ? d.roles : ['general'];
         let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+        let sheetRes = { sheetOk: false, skipped: true };
 
         if (email) {
           const payload = {
-            name,
-            role: roles[0],
-            roles,
+            name, role: roles[0], roles,
             dormId: roles.includes('dorm') ? d.dormId : '',
             className: roles.includes('homeroom') ? d.className.trim() : '',
-            particle: d.particle || 'ค่ะ',
-            active: Boolean(d.active)
+            particle: d.particle || 'ค่ะ', active: Boolean(d.active)
           };
           await FB.saveDocMerge(['users', email], payload);
-          // ถ้าย้ายจากคนไม่มีอีเมลมาผูกอีเมล ลบตัวซ้ำออกจาก noEmailStaff
           nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
           await this.syncStaffDirectoryDoc({ email, ...payload }, nextNoEmail);
+          sheetRes = await FB.syncStaffRowToSheet(
+            { email, ...payload },
+            { prevEmail: d.isEdit && !d.isNoEmailOrigin ? email : '', prevName: d.origName || '' }
+          );
           await FB.logAudit(`บันทึกสิทธิ์ ${name} (${email}) → ${roles.map(r => getRoleMeta(r).label).join(' + ')}`);
         } else {
           nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
-          nextNoEmail.push({
-            id: 'noemail_' + Date.now(),
-            name,
-            roles,
+          const item = {
+            id: 'noemail_' + Date.now(), name, roles,
             dormId: roles.includes('dorm') ? d.dormId : '',
             className: roles.includes('homeroom') ? d.className.trim() : '',
             particle: d.particle || 'ค่ะ'
-          });
+          };
+          nextNoEmail.push(item);
           await this.syncStaffDirectoryDoc(null, nextNoEmail);
+          sheetRes = await FB.syncStaffRowToSheet({ email: '', ...item, active: true }, { prevName: d.origName || '' });
           await FB.logAudit(`เพิ่มรายชื่อบุคลากร (ยังไม่ผูกอีเมล): ${name}`);
         }
 
         this.closeSheet(true);
-        this.toast('บันทึกข้อมูลบุคลากรเรียบร้อยแล้วค่ะ', 'success');
+        this.toast(
+          sheetRes.sheetOk ? 'บันทึกและอัปเดตลง StaffData เรียบร้อยแล้วค่ะ' : 'บันทึกในระบบเรียบร้อยแล้วค่ะ',
+          'success'
+        );
       },
 
       renderAdminAudit(root) {
