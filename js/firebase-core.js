@@ -18,12 +18,12 @@ import {
 
 // 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
-  apiKey: "วาง_API_KEY_ที่นี่",
-  authDomain: "วาง_PROJECT_ID.firebaseapp.com",
-  projectId: "วาง_PROJECT_ID",
-  storageBucket: "วาง_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "วาง_SENDER_ID",
-  appId: "วาง_APP_ID"
+  apiKey: "AIzaSyBbR2t5pDSX0GydbWN64gE-lxu-FQXZHaU",
+  authDomain: "plp-studentslog.firebaseapp.com",
+  projectId: "plp-studentslog",
+  storageBucket: "plp-studentslog.firebasestorage.app",
+  messagingSenderId: "440101214551",
+  appId: "1:440101214551:web:ce02ccf139150b82004612"
 };
 
 const app = initializeApp(firebaseConfig);
