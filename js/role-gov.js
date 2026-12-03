@@ -22,8 +22,7 @@ export const GovRole = {
   summaryDoc: null,
   rollupDoc: null,
   studentBuckets: {},
-  allCases: [],
-  casesLoaded: false,
+  monthStatsDoc: null,
   dormPrivMap: {},
   charts: {},
 
@@ -48,11 +47,12 @@ export const GovRole = {
     }
 
     if (this.mode === 'exec') {
+      const syncVer = this.app.syncMeta?.lastStudentSyncIso || '';
       ['chai1','chai2','chai3','chai4','ying1','ying2','day','homeschool'].forEach(bKey => {
-        this.app.addRoleUnsub(FB.watchDoc(['students', bKey], (data) => {
+        FB.getStudentsBucketCached(bKey, syncVer).then((data) => {
           this.studentBuckets[bKey] = sortStudentsMap(data?.items);
           this.app.render();
-        }));
+        }).catch(() => {});
       });
       DORMS.forEach(dm => {
         this.app.addRoleUnsub(FB.watchDoc(['dailyDormPrivate', `${this.dateISO}_${dm.id}`], (data) => {
@@ -60,6 +60,11 @@ export const GovRole = {
           this.app.render();
         }));
       });
+      // ฟังสดเอกสารสรุปสุขภาพเดือนปัจจุบันแค่ 1 เอกสาร (1 Read)
+      this.app.addRoleUnsub(FB.watchDoc(['infirmaryMonthlyStats', this.dateISO.slice(0, 7)], (data) => {
+        this.monthStatsDoc = data || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
+        if (this.tab === 'health') this.app.render();
+      }));
     }
   },
 
@@ -73,15 +78,12 @@ export const GovRole = {
     this.subscribeAll();
   },
 
-  async ensureExecCasesLoaded(forceRefresh = false) {
-    try {
-      const rows = await FB.getCollectionOnce('infirmary_exec', 'infirmaryCases', [], forceRefresh);
-      this.allCases = rows;
-      this.casesLoaded = true;
-      if (this.tab === 'health') this.app.render();
-    } catch (err) {
-      console.error('Exec health load error:', err);
-    }
+  async refreshExecMonthStats() {
+    const ym = this.dateISO.slice(0, 7);
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+    const data = await FB.recomputeMonthlyStatsForMonth(ym, symMaster);
+    if (data) this.monthStatsDoc = data;
+    if (this.tab === 'health') this.app.render();
   },
 
   subscribeRollup() {
@@ -252,40 +254,24 @@ export const GovRole = {
   },
 
   renderExecHealth(root) {
-    if (!this.casesLoaded) {
-      root.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-xs text-muted">กำลังโหลดข้อมูลสถิติสุขภาพ...</div>';
-      this.ensureExecCasesLoaded(false);
-      return;
-    }
-
-    const ym = this.dateISO.slice(0, 7);
-    const monthCases = this.allCases.filter(c => (c.date || '').startsWith(ym));
+    const stDoc = this.monthStatsDoc || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
     const cats = [...DORMS.map(d => ({ key: d.short, id: d.id, color: d.main })), { key: 'ไป-กลับ', id: 'day', color: '#94A3B8' }];
-    const cnt = {};
-    cats.forEach(c => cnt[c.id] = 0);
-    const symCnt = {};
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-
-    monthCases.forEach(c => {
-      const dk = c.dormId && cnt[c.dormId] !== undefined ? c.dormId : 'day';
-      cnt[dk]++;
-      parseKnownMultiSelect(c.symptoms, symMaster).forEach(s => symCnt[s] = (symCnt[s] || 0) + 1);
-    });
-    const topSym = Object.entries(symCnt).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const cnt = stDoc.dormCnt || {};
+    const topSym = Object.entries(stDoc.symCnt || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#3B5B8C,#274066);"><p class="text-white/85">เจ็บป่วยเดือนนี้ (รายคน)</p><p class="font-display font-bold text-3xl mt-1">${new Set(monthCases.map(c=>c.studentId||c.studentNameNoTitle)).size}</p></div>
-          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#2D7E9B,#1C556B);"><p class="text-white/85">รับบริการ (รายครั้ง)</p><p class="font-display font-bold text-3xl mt-1">${monthCases.length}</p></div>
+          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#3B5B8C,#274066);"><p class="text-white/85">เจ็บป่วยเดือนนี้ (รายคน)</p><p class="font-display font-bold text-3xl mt-1">${stDoc.uniqueCount || 0}</p></div>
+          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#2D7E9B,#1C556B);"><p class="text-white/85">รับบริการ (รายครั้ง)</p><p class="font-display font-bold text-3xl mt-1">${stDoc.totalVisits || 0}</p></div>
         </div>
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2">
-          <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">เจ็บป่วยรายหอนอนเดือนนี้</h3><button onclick="window.ROLE_GOV.ensureExecCasesLoaded(true)" class="text-muted"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button></div>
+          <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">เจ็บป่วยรายหอนอนเดือนนี้</h3><button onclick="window.ROLE_GOV.refreshExecMonthStats();window.APP.toast('อัปเดตสถิติเดือนนี้แล้วค่ะ','info');" class="text-muted"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button></div>
           <div class="h-48"><canvas id="execChDorm"></canvas></div>
         </section>
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
           <h3 class="font-display font-bold text-sm">5 อันดับกลุ่มอาการป่วยเดือนนี้</h3>
-          ${topSym.map(([n, v], i) => `<div class="space-y-1"><div class="flex justify-between gap-2"><span class="truncate">${i+1}. ${esc(n)}</span><b>${v}</b></div><div class="h-2 bg-canvas rounded-full overflow-hidden"><div class="h-full bg-rose-500 rounded-full" style="width:${(v/(topSym[0]?.[1]||1))*100}%"></div></div></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีข้อมูลเดือนนี้</p>'}
+          ${topSym.map(([n, v], i) => `<div class="space-y-1"><div class="flex justify-between gap-2"><span class="truncate">${i+1}. ${esc(n)}</span><b>${v}</b></div><div class="h-2 bg-canvas rounded-full overflow-hidden"><div class="h-full bg-rose-500 rounded-full" style="width:${(v/(topSym[0]?.[1]||1))*100}%"></div></div></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีข้อมูลสรุปเดือนนี้</p>'}
         </section>
       </div>
     `;
@@ -293,7 +279,7 @@ export const GovRole = {
     if (window.Chart) {
       this.charts.dorm = new Chart(document.getElementById('execChDorm'), {
         type: 'bar',
-        data: { labels: cats.map(c => c.key), datasets: [{ data: cats.map(c => cnt[c.id]), backgroundColor: cats.map(c => c.color), borderRadius: 7 }] },
+        data: { labels: cats.map(c => c.key), datasets: [{ data: cats.map(c => cnt[c.id] || 0), backgroundColor: cats.map(c => c.color), borderRadius: 7 }] },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } }, x: { grid: { display: false } } } }
       });
     }

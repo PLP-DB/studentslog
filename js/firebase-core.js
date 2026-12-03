@@ -13,7 +13,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   doc, getDoc, getDocs, setDoc, deleteDoc, addDoc, writeBatch,
-  collection, query, onSnapshot, serverTimestamp, Timestamp
+  collection, query, where, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 // 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
@@ -181,6 +181,191 @@ export const FB = {
     }, (err) => console.error('watchCollection error:', colName, err));
     this.unsubscribers.push(unsub);
     return unsub;
+  },
+
+  /* ========================================================================
+   * Optimize 1: แคชรายชื่อนักเรียน (students/*) ลง localStorage ตาม syncVersion (0 Reads)
+   * ======================================================================== */
+  async getStudentsBucketCached(bucketId, syncVersion = '') {
+    const key = `plp_stu_v4_${bucketId}`;
+    const ver = String(syncVersion || '').trim();
+    if (ver) {
+      try {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.v === ver && parsed.data) {
+            return parsed.data;
+          }
+        }
+      } catch (_) {}
+    }
+    const snap = await getDoc(doc(db, 'students', bucketId));
+    const data = snap.exists() ? snap.data() : { items: {} };
+    if (ver) {
+      try {
+        localStorage.setItem(key, JSON.stringify({ v: ver, data }));
+      } catch (_) {}
+    }
+    return data;
+  },
+
+  clearStudentLocalCache() {
+    ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day', 'homeschool'].forEach(b => {
+      try { localStorage.removeItem(`plp_stu_v4_${b}`); } catch (_) {}
+    });
+  },
+
+  /* ========================================================================
+   * Optimize 2: สรุปสถิติเรือนพยาบาลรายเดือน (infirmaryMonthlyStats/{YYYY-MM})
+   * ลดการอ่านจาก 3,000+ Reads เหลือ 1–2 Reads (และ 0 Reads สำหรับเดือนเก่า)
+   * ======================================================================== */
+  buildMonthlyStatsDoc(ym, casesList, symMaster = []) {
+    const [y, m] = ym.split('-').map(Number);
+    const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 31;
+    const dormIds = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day'];
+    const dormCnt = {};
+    const dailyStack = {};
+    dormIds.forEach(id => { dormCnt[id] = 0; dailyStack[id] = Array(daysInMonth).fill(0); });
+
+    const uniq = new Set();
+    const symCnt = {};
+    const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [] };
+    let totalVisits = 0, symTotal = 0;
+
+    const parseSyms = (raw) => {
+      if (Array.isArray(raw)) return raw.filter(Boolean);
+      let rem = String(raw || '').trim();
+      if (!rem) return [];
+      const found = [];
+      const sorted = [...(symMaster || [])].sort((a, b) => b.length - a.length);
+      for (const term of sorted) {
+        if (rem.includes(term)) { found.push(term); rem = rem.split(term).join(' '); }
+      }
+      rem.split(',').map(s => s.replace(/^[\s,]+|[\s,]+$/g, '').trim()).filter(Boolean).forEach(x => found.push(x));
+      return found;
+    };
+
+    (casesList || []).forEach(c => {
+      if (!c || !c.date || !c.date.startsWith(ym)) return;
+      totalVisits++;
+      uniq.add(c.studentId || c.studentNameNoTitle || c.id);
+      const dk = (c.dormId && dormCnt[c.dormId] !== undefined) ? c.dormId : 'day';
+      dormCnt[dk]++;
+      const dayIdx = Number(c.date.slice(8, 10)) - 1;
+      if (dayIdx >= 0 && dayIdx < daysInMonth) dailyStack[dk][dayIdx]++;
+
+      const refStr = Array.isArray(c.referral) ? c.referral.join(', ') : String(c.referral || '');
+      if (refStr.includes('ไป-กลับเรือนพยาบาล')) refStats.opd++;
+      if (refStr.includes('ดูอาการที่เรือนนอน')) refStats.dormCare++;
+      if (refStr.includes('นอนเรือนพยาบาล') || refStr.includes('พักสังเกตอาการ')) refStats.admit++;
+      if (refStr.includes('ส่งกลับบ้าน')) refStats.home++;
+      if (refStr.includes('ส่งต่อโรงพยาบาล')) {
+        refStats.refer++;
+        if (refStats.referCases.length < 60) {
+          refStats.referCases.push({
+            date: c.date,
+            studentNameNoTitle: c.studentNameNoTitle || '',
+            hospital: c.hospital || 'โรงพยาบาล',
+            dormitory: c.dormitory || '-',
+            symptoms: parseSyms(c.symptoms)
+          });
+        }
+      }
+
+      parseSyms(c.symptoms).forEach(s => { symCnt[s] = (symCnt[s] || 0) + 1; symTotal++; });
+    });
+
+    return {
+      ym,
+      daysInMonth,
+      totalVisits,
+      uniqueCount: uniq.size,
+      dormCnt,
+      dailyStack,
+      symCnt,
+      symTotal,
+      refStats
+    };
+  },
+
+  async recomputeMonthlyStatsForMonth(ym, symMaster = []) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return null;
+    try {
+      const q = query(
+        collection(db, 'infirmaryCases'),
+        where('date', '>=', `${ym}-01`),
+        where('date', '<=', `${ym}-31`)
+      );
+      const snap = await getDocs(q);
+      const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      const statsDoc = this.buildMonthlyStatsDoc(ym, rows, symMaster);
+      await this.saveDocMerge(['infirmaryMonthlyStats', ym], statsDoc);
+      await this.saveDocMerge(['infirmaryStats', 'trend'], {
+        counts: { [ym]: statsDoc.totalVisits }
+      });
+      try { localStorage.setItem(`plp_mstats_${ym}`, JSON.stringify(statsDoc)); } catch (_) {}
+      return statsDoc;
+    } catch (err) {
+      console.warn('recomputeMonthlyStatsForMonth warning:', err);
+      return null;
+    }
+  },
+
+  async rebuildAllInfirmaryMonthlyStats(symMaster = []) {
+    const snap = await getDocs(collection(db, 'infirmaryCases'));
+    const allRows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const byYm = {};
+    allRows.forEach(c => {
+      if (!c.date || !/^\d{4}-\d{2}/.test(c.date)) return;
+      const ym = c.date.slice(0, 7);
+      if (!byYm[ym]) byYm[ym] = [];
+      byYm[ym].push(c);
+    });
+
+    const ymKeys = Object.keys(byYm).sort();
+    const trendCounts = {};
+    const batch = writeBatch(db);
+    const actor = this.userProfile?.name || this.userProfile?.email || 'admin';
+
+    ymKeys.forEach(ym => {
+      const docData = this.buildMonthlyStatsDoc(ym, byYm[ym], symMaster);
+      trendCounts[ym] = docData.totalVisits;
+      batch.set(doc(db, 'infirmaryMonthlyStats', ym), {
+        ...docData,
+        updatedAt: serverTimestamp(),
+        updatedBy: actor
+      });
+      try { localStorage.setItem(`plp_mstats_${ym}`, JSON.stringify(docData)); } catch (_) {}
+    });
+
+    batch.set(doc(db, 'infirmaryStats', 'trend'), {
+      counts: trendCounts,
+      totalCases: allRows.length,
+      monthsCount: ymKeys.length,
+      updatedAt: serverTimestamp(),
+      updatedBy: actor
+    });
+
+    await batch.commit();
+    return { monthsCount: ymKeys.length, totalCases: allRows.length };
+  },
+
+  async getMonthlyStatsCached(ym, forceRefresh = false) {
+    const curYm = localTodayISO().slice(0, 7);
+    const cacheKey = `plp_mstats_${ym}`;
+    if (!forceRefresh && ym < curYm) {
+      try {
+        const raw = localStorage.getItem(cacheKey);
+        if (raw) return JSON.parse(raw);
+      } catch (_) {}
+    }
+    const snap = await getDoc(doc(db, 'infirmaryMonthlyStats', ym));
+    const data = snap.exists() ? snap.data() : null;
+    if (data && ym < curYm) {
+      try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch (_) {}
+    }
+    return data;
   },
 
   /* --- อ่านครั้งเดียว + แคชในหน่วยความจำ (ประหยัดโควตาสำหรับกราฟสถิติ) --- */
@@ -370,6 +555,7 @@ export const FB = {
     }, { merge: true });
 
     await batch.commit();
+    this.clearStudentLocalCache();
   },
 
   async importInfirmaryHistoryBatch(casesList) {
@@ -405,6 +591,9 @@ export const FB = {
 
     await this.saveDocMerge(['infirmaryCases', id], basePayload);
     this.invalidateCache('infirmary');
+    if (basePayload.date && /^\d{4}-\d{2}/.test(basePayload.date)) {
+      this.recomputeMonthlyStatsForMonth(basePayload.date.slice(0, 7)).catch(() => {});
+    }
 
     if (basePayload.isLegacySheet) {
       await this.saveDocMerge(['infirmaryCases', id], { sheetSyncStatus: 'LEGACY_ONLY' });
@@ -452,6 +641,9 @@ export const FB = {
     this.dequeueSheetRetry(caseDoc.id);
     await deleteDoc(doc(db, 'infirmaryCases', caseDoc.id));
     this.invalidateCache('infirmary');
+    if (caseDoc.date && /^\d{4}-\d{2}/.test(caseDoc.date)) {
+      this.recomputeMonthlyStatsForMonth(caseDoc.date.slice(0, 7)).catch(() => {});
+    }
 
     let sheetDeleted = false;
     let sheetNote = 'ไม่ได้ลบในตารางเดิม (เป็นข้อมูลประวัติเก่า)';
@@ -503,7 +695,6 @@ export const FB = {
       });
       return { sheetOk: true, mode: res.mode, row: res.row };
     } catch (postErr) {
-      if (postErr.isBridgeAppError) return { sheetOk: false, error: postErr.message };
       await new Promise(r => setTimeout(r, 750));
       try {
         const chk = await this.callBridgeGet('checkStaff', {
@@ -554,7 +745,7 @@ export const FB = {
       if (allMatched) {
         return { sheetOk: true, total: list.length, verifiedBy: 'pull_verify' };
       }
-      throw new Error('ข้อมูลยังส่งลงแท็บ StaffData ไม่ครบ (ตรวจสอบว่า Deploy Code.gs v4.1 เป็น New version และตั้งชื่อแท็บ StaffData ตรงแล้ว)');
+      throw new Error('ข้อมูลยังส่งลงแท็บ StaffData ไม่ครบ (ตรวจสอบว่า Deploy Code.gs v4.1 เป็น New version แล้ว)');
     }
   },
 
