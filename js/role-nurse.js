@@ -719,6 +719,7 @@ export const NurseRole = {
             </div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
+            ${c.studentId ? `<button onclick="window.ROLE_NURSE.openStudentHistorySheet('${esc(c.studentId)}','${esc(c.studentNameNoTitle)}')" class="w-8 h-8 rounded-xl bg-sky-50 border border-sky-200 text-sky-700 flex items-center justify-center" title="ประวัติเจ็บป่วยย้อนหลัง"><i data-lucide="history" class="w-3.5 h-3.5"></i></button>` : ''}
             ${c.studentId ? `<button onclick="window.ROLE_NURSE.openEmergencyCardForStudent('${esc(c.studentId)}')" class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center" title="ข้อมูลฉุกเฉินส่งต่อ รพ."><i data-lucide="ambulance" class="w-3.5 h-3.5"></i></button>` : ''}
             <button onclick="window.ROLE_NURSE.openCaseForm('${esc(c.id)}')" class="px-2.5 py-1 rounded-xl bg-canvas border border-line font-semibold text-ink">แก้ไข</button>
             <button onclick="window.ROLE_NURSE.confirmDeleteCase('${esc(c.id)}')" class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
@@ -736,6 +737,7 @@ export const NurseRole = {
         <div class="bg-canvas rounded-xl p-2.5 space-y-1">
           ${c.service ? `<p><b>บริการ:</b> ${esc(c.service)}</p>` : ''}
           ${c.hospital ? `<p class="text-purple-800 font-semibold">รพ.: ${esc(c.hospital)}</p>` : ''}
+          ${c.atkResult === 'POSITIVE' && (c.atkDiseases || []).length ? `<p class="text-rose-700 font-bold">ATK พบเชื้อ: ${esc((c.atkDiseases || []).join(' + '))}</p>` : ''}
           ${c.continuousCare ? `<p class="text-rose-700 font-semibold">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
         </div>
         ${!isClosed ? `
@@ -848,7 +850,9 @@ export const NurseRole = {
         continuousCare: c.continuousCare || '',
         referral: parseKnownMultiSelect(c.referral, INFIRMARY_REFERRALS),
         hospital: c.hospital || '',
-        note: c.note || ''
+        note: c.note || '',
+        atkResult: c.atkResult || 'NONE',
+        atkDiseases: Array.isArray(c.atkDiseases) ? [...c.atkDiseases] : []
       };
     } else {
       const st = prefillSid ? this.getStu(prefillSid) : null;
@@ -861,7 +865,8 @@ export const NurseRole = {
         stuSearch: '', symSearch: '', senderSearch: '',
         sender: 'นักเรียน',
         symptoms: [], service: prefillService, status: 'รอตรวจ',
-        continuousCare: '', referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: ''
+        continuousCare: '', referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: '',
+        atkResult: 'NONE', atkDiseases: []
       };
     }
     this.renderCaseForm();
@@ -968,6 +973,31 @@ export const NurseRole = {
     });
   },
 
+  setCaseAtkResultDom(mode) {
+    this.caseDraft.atkResult = mode;
+    if (mode !== 'POSITIVE') this.caseDraft.atkDiseases = [];
+    document.querySelectorAll('[data-atk-mode]').forEach(b => {
+      const m = b.getAttribute('data-atk-mode');
+      const on = m === mode;
+      const onCls = m === 'POSITIVE' ? 'bg-rose-600 text-white border-transparent' : 'bg-sky-700 text-white border-transparent';
+      b.className = `flex-1 h-9 rounded-xl font-semibold border transition ${on ? onCls : 'bg-white text-ink border-line'}`;
+    });
+    const disBox = document.getElementById('nurseCaseAtkDiseasesBox');
+    if (disBox) disBox.classList.toggle('hidden', mode !== 'POSITIVE');
+  },
+
+  toggleCaseAtkDiseaseDom(dis, btnEl) {
+    const arr = this.caseDraft.atkDiseases;
+    const i = arr.indexOf(dis);
+    const nowOn = i === -1;
+    if (nowOn) arr.push(dis);
+    else arr.splice(i, 1);
+    if (btnEl) {
+      btnEl.className = `h-9 rounded-xl font-bold border transition ${nowOn ? 'bg-rose-600 text-white border-transparent' : 'bg-white text-rose-700 border-rose-200'}`;
+      btnEl.textContent = `${nowOn ? 'พบ ' : ''}${dis}`;
+    }
+  },
+
   renderCaseForm() {
     const d = this.caseDraft;
     const cfg = this.app.getCfg();
@@ -998,6 +1028,7 @@ export const NurseRole = {
               <p class="text-muted">รหัส ${esc(d.studentId)} · ${esc(d.className)} · ${esc(d.dormitory)}</p>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="window.ROLE_NURSE.openStudentHistorySheet('${esc(d.studentId)}','${esc(d.studentNameNoTitle)}')" class="px-2.5 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-800 font-semibold flex items-center gap-1"><i data-lucide="history" class="w-3.5 h-3.5"></i> ประวัติ</button>
               <button type="button" onclick="window.ROLE_NURSE.openEmergencyCardForStudent('${esc(d.studentId)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white font-semibold flex items-center gap-1"><i data-lucide="ambulance" class="w-3.5 h-3.5"></i> ฉุกเฉิน</button>
               ${!d.isEdit ? `<button type="button" onclick="window.ROLE_NURSE.caseDraft.studentId='';window.ROLE_NURSE.renderCaseForm();" class="px-2 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-800 font-semibold">เปลี่ยนคน</button>` : ''}
             </div>
@@ -1072,6 +1103,25 @@ export const NurseRole = {
             <input type="text" value="${esc(d.continuousCare)}" oninput="window.ROLE_NURSE.caseDraft.continuousCare=this.value;" placeholder="จะแจ้งเตือนขึ้นหน้าครูหอนอนและครูประจำชั้น..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
           </div>
 
+          <!-- ผลตรวจ ATK / โรคติดต่อเฝ้าระวัง (4 โรค) เชื่อมแจ้งเตือนระบาด + ชีตแบบ 1 อัตโนมัติ -->
+          <div class="p-3 rounded-2xl bg-rose-50/40 border border-rose-200/80 space-y-2">
+            <div class="flex items-center justify-between">
+              <label class="font-bold text-rose-950">ผลตรวจ ATK / โรคติดต่อเฝ้าระวัง (4 โรค)</label>
+              <span class="text-[10.5px] text-rose-700">เชื่อมแจ้งเตือนระบาดอัตโนมัติ</span>
+            </div>
+            <div class="flex gap-1.5">
+              <button type="button" data-atk-mode="NONE" onclick="window.ROLE_NURSE.setCaseAtkResultDom('NONE')" class="flex-1 h-9 rounded-xl font-semibold border transition ${d.atkResult==='NONE'?'bg-sky-700 text-white border-transparent':'bg-white text-ink border-line'}">ไม่ได้ตรวจ</button>
+              <button type="button" data-atk-mode="NEGATIVE" onclick="window.ROLE_NURSE.setCaseAtkResultDom('NEGATIVE')" class="flex-1 h-9 rounded-xl font-semibold border transition ${d.atkResult==='NEGATIVE'?'bg-sky-700 text-white border-transparent':'bg-white text-ink border-line'}">ไม่พบเชื้อ</button>
+              <button type="button" data-atk-mode="POSITIVE" onclick="window.ROLE_NURSE.setCaseAtkResultDom('POSITIVE')" class="flex-1 h-9 rounded-xl font-semibold border transition ${d.atkResult==='POSITIVE'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">พบเชื้อ</button>
+            </div>
+            <div id="nurseCaseAtkDiseasesBox" class="${d.atkResult==='POSITIVE'?'':'hidden'} grid grid-cols-2 gap-1.5 pt-1">
+              ${ATK_DISEASES.map(dis => {
+                const on = (d.atkDiseases || []).includes(dis);
+                return `<button type="button" onclick="window.ROLE_NURSE.toggleCaseAtkDiseaseDom('${dis}', this)" class="h-9 rounded-xl font-bold border transition ${on?'bg-rose-600 text-white border-transparent':'bg-white text-rose-700 border-rose-200'}">${on?'พบ ':''}${dis}</button>`;
+              }).join('')}
+            </div>
+          </div>
+
           <div>
             <label class="font-bold text-ink block mb-1">หมายเหตุ</label>
             <input type="text" value="${esc(d.note)}" oninput="window.ROLE_NURSE.caseDraft.note=this.value;" placeholder="โน้ตเพิ่มเติม (ถ้ามี)..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
@@ -1106,13 +1156,23 @@ export const NurseRole = {
     if (!d.symptoms.length) return this.app.toast('กรุณาแตะเลือกกลุ่มอาการอย่างน้อย 1 ข้อค่ะ', 'error');
     this.recordRecentSender(d.sender);
 
+    if (d.atkResult === 'POSITIVE' && !(d.atkDiseases || []).length) {
+      return this.app.toast('กรุณาแตะเลือกชื่อเชื้อที่ตรวจพบอย่างน้อย 1 โรคค่ะ', 'error');
+    }
+    const atkText = d.atkResult === 'POSITIVE'
+      ? `พบเชื้อ: ${(d.atkDiseases || []).join(' + ')}`
+      : d.atkResult === 'NEGATIVE' ? 'ไม่พบเชื้อ' : '';
+
     const payload = {
       date: d.date, time: d.time, studentId: d.studentId, studentNameNoTitle: d.studentNameNoTitle,
       className: d.className, dormitory: d.dormitory, dormId: d.dormId,
       isLegacySheet: Boolean(d.isLegacySheet),
       sender: d.sender, symptoms: d.symptoms, service: d.service.trim(),
       status: d.status, continuousCare: d.continuousCare.trim(),
-      referral: d.referral, hospital: d.hospital, note: d.note.trim()
+      referral: d.referral, hospital: d.hospital, note: d.note.trim(),
+      atkResult: d.atkResult || 'NONE',
+      atkDiseases: d.atkResult === 'POSITIVE' ? [...(d.atkDiseases || [])] : [],
+      atkText
     };
     this.app.closeSheet(true);
     this.app.toast('กำลังบันทึกข้อมูล...', 'info');
@@ -1404,6 +1464,7 @@ export const NurseRole = {
           <div class="flex items-center gap-1.5">
             <h3 class="font-display font-bold text-sm text-ink">สถิติประจำเดือน</h3>
             <button onclick="window.ROLE_NURSE.loadMonthlyStatsForSelected(true);window.APP.toast('อัปเดตสรุปสถิติเดือนนี้แล้วค่ะ','info');" class="w-7 h-7 rounded-lg bg-canvas text-muted flex items-center justify-center" title="คำนวณสรุปสถิติเดือนนี้ใหม่"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button>
+            <button onclick="window.ROLE_NURSE.exportMonthlyStatsExcel()" class="h-7 px-2 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold flex items-center gap-1" title="ส่งออกรายงานสถิติ Excel"><i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel</button>
           </div>
           <div class="flex gap-1.5">
             <select onchange="window.ROLE_NURSE.statsMonth=Number(this.value);window.APP.render();" class="bg-canvas border border-line rounded-xl px-2 py-1 font-semibold outline-none">
@@ -1465,6 +1526,115 @@ export const NurseRole = {
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
       });
     }
+  },
+
+  async openStudentHistorySheet(studentId, studentLabel = '') {
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-display font-bold text-base text-ink truncate">ประวัติเจ็บป่วยย้อนหลัง</h3>
+          <p class="text-xs text-muted truncate">${esc(studentLabel || studentId)}</p>
+        </div>
+        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div id="stuHistBody" class="p-4 text-xs text-center text-muted py-10">กำลังโหลดประวัติย้อนหลัง...</div>
+    `, false);
+
+    try {
+      const rows = await FB.getStudentIllnessHistoryCached(studentId, false);
+      const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+      const symFreq = {};
+      rows.forEach(r => {
+        parseKnownMultiSelect(r.symptoms, symMaster).forEach(s => { symFreq[s] = (symFreq[s] || 0) + 1; });
+      });
+      const topSyms = Object.entries(symFreq).sort((a, b) => b[1] - a[1]).slice(0, 3);
+      const box = document.getElementById('stuHistBody');
+      if (!box) return;
+      box.className = 'p-4 space-y-3 overflow-y-auto flex-1 text-xs sheet-safe-pb';
+      box.innerHTML = `
+        <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 space-y-1 text-left">
+          <p class="font-display font-bold text-sm text-sky-950">พบประวัติทั้งหมด ${rows.length} ครั้ง</p>
+          ${topSyms.length ? `<p class="text-sky-900">อาการที่พบบ่อย: ${topSyms.map(([k, v]) => `<b>${esc(k)}</b> (${v})`).join(' · ')}</p>` : ''}
+        </div>
+        <div class="space-y-2 text-left">
+          ${rows.slice(0, 15).map(r => {
+            const syms = parseKnownMultiSelect(r.symptoms, symMaster);
+            return `
+              <div class="p-3 rounded-2xl bg-white border border-line space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <b class="text-ink">${formatThaiDate(r.date)} ${r.time ? `· ${esc(r.time)} น.` : ''}</b>
+                  <span class="px-2 py-0.5 rounded-lg bg-canvas text-muted text-[10.5px]">${esc(r.status || '-')}</span>
+                </div>
+                ${syms.length ? `<p class="text-sky-900 font-semibold">อาการ: ${esc(syms.join(', '))}</p>` : ''}
+                ${r.atkText ? `<p class="text-rose-700 font-bold">ATK: ${esc(r.atkText)}</p>` : ''}
+                ${r.service ? `<p class="text-ink">การดูแล: ${esc(r.service)}</p>` : ''}
+                ${r.hospital ? `<p class="text-purple-800 font-semibold">ส่งต่อ รพ.: ${esc(r.hospital)}</p>` : ''}
+                ${r.note ? `<p class="text-muted">หมายเหตุ: ${esc(r.note)}</p>` : ''}
+              </div>
+            `;
+          }).join('') || '<p class="text-center text-muted py-6">ยังไม่พบประวัติการรับบริการในระบบค่ะ</p>'}
+        </div>
+      `;
+    } catch (err) {
+      const box = document.getElementById('stuHistBody');
+      if (box) box.innerHTML = `<p class="text-rose-600">โหลดประวัติไม่สำเร็จ: ${esc(err.message)}</p>`;
+    }
+  },
+
+  exportMonthlyStatsExcel() {
+    if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel กรุณาลองอีกครั้งค่ะ', 'error');
+    const sY = this.statsYear, sM = this.statsMonth;
+    const ymPrefix = `${sY}-${String(sM + 1).padStart(2, '0')}`;
+    const stDoc = this.monthlyStatsMap[ymPrefix];
+    if (!stDoc) return this.app.toast('ยังไม่มีข้อมูลสถิติในเดือนที่เลือกค่ะ', 'info');
+
+    const wb = XLSX.utils.book_new();
+    const dormCnt = stDoc.dormCnt || {};
+    const ref = stDoc.refStats || {};
+
+    // แท็บ 1: สรุปยอดรายหอและการดูแล
+    const sheet1Rows = [
+      ['รายงานสถิติสุขภาพนักเรียนประจำเดือน', `${THAI_MONTHS_FULL[sM]} ${sY + 543}`],
+      ['โรงเรียน', this.app.getCfg().schoolName || ''],
+      [],
+      ['ภาพรวม', 'จำนวน'],
+      ['เจ็บป่วย (รายคน)', stDoc.uniqueCount || 0],
+      ['รับบริการ (รายครั้ง)', stDoc.totalVisits || 0],
+      [],
+      ['จำแนกรายหอนอน', 'จำนวน (ครั้ง)'],
+      ...DORMS.map(d => [`หอ${d.full}`, dormCnt[d.id] || 0]),
+      ['นักเรียนไป-กลับ', dormCnt.day || 0],
+      [],
+      ['การดูแลและส่งต่อ', 'จำนวน (ครั้ง)'],
+      ['ไป-กลับเรือนพยาบาล', ref.opd || 0],
+      ['ดูแลที่เรือนนอน', ref.dormCare || 0],
+      ['นอน/พักสังเกตอาการ', ref.admit || 0],
+      ['ส่งกลับบ้าน', ref.home || 0],
+      ['ส่งต่อโรงพยาบาล', ref.refer || 0]
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet1Rows), 'สรุปยอดประจำเดือน');
+
+    // แท็บ 2: อันดับกลุ่มอาการ
+    const ranking = Object.entries(stDoc.symCnt || {}).sort((a, b) => b[1] - a[1]);
+    const sheet2Rows = [
+      ['อันดับ', 'กลุ่มอาการป่วย', 'จำนวน (ครั้ง)'],
+      ...ranking.map(([name, cnt], i) => [i + 1, name, cnt])
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet2Rows), 'อันดับกลุ่มอาการ');
+
+    // แท็บ 3: รายชื่อส่งต่อโรงพยาบาล
+    const refCases = ref.referCases || [];
+    const sheet3Rows = [
+      ['ที่', 'วันที่', 'ชื่อ–สกุล', 'หอนอน', 'โรงพยาบาล', 'กลุ่มอาการ'],
+      ...refCases.map((c, i) => [
+        i + 1, formatThaiDate(c.date), c.studentNameNoTitle || '', c.dormitory || '-',
+        c.hospital || '', (c.symptoms || []).join(', ')
+      ])
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheet3Rows), 'รายชื่อส่งต่อ รพ.');
+
+    XLSX.writeFile(wb, `สถิติสุขภาพ_${ymPrefix}.xlsx`);
+    this.app.toast('ส่งออกไฟล์ Excel เรียบร้อยแล้วค่ะ', 'success');
   },
 
   openReferListSheet() {

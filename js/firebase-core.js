@@ -368,6 +368,24 @@ export const FB = {
     return data;
   },
 
+  /* --- ประวัติเจ็บป่วยย้อนหลังรายบุคคล (แคช 5 นาที ไม่ต้องสร้าง Composite Index) --- */
+  async getStudentIllnessHistoryCached(studentId, forceRefresh = false) {
+    const sid = String(studentId || '').trim();
+    if (!sid) return [];
+    const cacheKey = `stu_hist_${sid}`;
+    const cached = this.queryCache[cacheKey];
+    if (!forceRefresh && cached && (Date.now() - cached.ts < 5 * 60 * 1000)) {
+      return cached.rows;
+    }
+    const q = query(collection(db, 'infirmaryCases'), where('studentId', '==', sid));
+    const snap = await getDocs(q);
+    const rows = snap.docs
+      .map(d => ({ id: d.id, ...d.data() }))
+      .sort((a, b) => `${b.date || ''} ${b.time || ''}`.localeCompare(`${a.date || ''} ${a.time || ''}`));
+    this.queryCache[cacheKey] = { ts: Date.now(), rows };
+    return rows;
+  },
+
   /* --- อ่านครั้งเดียว + แคชในหน่วยความจำ (ประหยัดโควตาสำหรับกราฟสถิติ) --- */
   async getCollectionOnce(cacheKey, colName, constraints = [], forceRefresh = false) {
     if (!forceRefresh && this.queryCache[cacheKey]) {
@@ -493,7 +511,7 @@ export const FB = {
     return { synced: syncedCount, remaining: this.getRetryQueue().length };
   },
 
-  /* --- ส่งเคสขึ้น GAS POST + ตรวจยืนยันผ่าน GET checkCase หาก POST ติด Redirect/CORS --- */
+  /* --- ส่งเคสขึ้น GAS POST + ตรวจยืนยันผ่าน GET checkCase แบบวนรอสูงสุด 3 รอบ (0 Firestore Reads) --- */
   async _pushCaseToSheetWithVerify(caseId, payload) {
     const expectedFp = buildCaseFingerprintLocal(payload);
 
@@ -514,17 +532,29 @@ export const FB = {
       });
       return { sheetOk: true, row: res.row, mode: res.mode, verifiedBy: 'post' };
     } catch (postErr) {
-      // 3. หาก POST ติดปัญหา Redirect/CORS บนคอมหรือมือถือ -> รอ 800ms แล้วตรวจยืนยันด้วย GET checkCase
-      await new Promise(r => setTimeout(r, 800));
-      try {
-        const verify = await this.callBridgeGet('checkCase', { caseId });
-        if (verify.found && verify.fingerprint === expectedFp) {
-          return { sheetOk: true, row: verify.row, verifiedBy: 'get_verify' };
-        }
-        return { sheetOk: false, error: 'ข้อมูลยังส่งไปไม่ถึงตาราง (ระบบจะส่งซ้ำให้อัตโนมัติเมื่อเน็ตพร้อม)' };
-      } catch (verifyErr) {
-        return { sheetOk: false, error: verifyErr.message || postErr.message || 'ไม่สามารถเชื่อมต่อตารางได้' };
+      if (postErr.isBridgeAppError) {
+        return { sheetOk: false, error: postErr.message };
       }
+
+      // 3. หาก POST ติดปัญหา Redirect/CORS -> วนตรวจยืนยันด้วย GET checkCase สูงสุด 3 รอบ (1.5s -> 2.0s -> 2.5s)
+      const waitMsList = [1500, 2000, 2500];
+      let lastErr = '';
+      for (const waitMs of waitMsList) {
+        await new Promise(r => setTimeout(r, waitMs));
+        try {
+          const verify = await this.callBridgeGet('checkCase', { caseId });
+          if (verify.found && verify.fingerprint === expectedFp) {
+            return { sheetOk: true, row: verify.row, verifiedBy: 'get_verify' };
+          }
+        } catch (verifyErr) {
+          lastErr = verifyErr.message || '';
+        }
+      }
+
+      return {
+        sheetOk: false,
+        error: lastErr || 'ข้อมูลยังส่งไปไม่ถึงตาราง (ระบบจะส่งซ้ำให้อัตโนมัติเมื่อเน็ตพร้อม)'
+      };
     }
   },
 
@@ -591,8 +621,28 @@ export const FB = {
 
     await this.saveDocMerge(['infirmaryCases', id], basePayload);
     this.invalidateCache('infirmary');
+    if (basePayload.studentId) this.invalidateCache(`stu_hist_${basePayload.studentId}`);
     if (basePayload.date && /^\d{4}-\d{2}/.test(basePayload.date)) {
       this.recomputeMonthlyStatsForMonth(basePayload.date.slice(0, 7)).catch(() => {});
+    }
+
+    // เชื่อมผลตรวจ ATK 4 โรคเข้า pathogenLogs อัตโนมัติ (ใช้ ID ผูกกับเคสเพื่อไม่ให้ซ้ำเมื่อแก้ไข)
+    const pathogenDocId = `case_${id}`;
+    if (basePayload.atkResult === 'POSITIVE' && Array.isArray(basePayload.atkDiseases) && basePayload.atkDiseases.length > 0) {
+      await setDoc(doc(db, 'pathogenLogs', pathogenDocId), {
+        date: basePayload.date || localTodayISO(),
+        caseId: id,
+        studentId: basePayload.studentId || '',
+        studentName: `${basePayload.studentNameNoTitle || ''} (${basePayload.className || '-'})`,
+        dormId: basePayload.dormId || '',
+        className: basePayload.className || '',
+        diseases: basePayload.atkDiseases,
+        source: 'ตรวจที่เรือนพยาบาล (จากเคส)',
+        createdAt: serverTimestamp(),
+        updatedBy: actor
+      }, { merge: true }).catch(() => {});
+    } else if (basePayload.atkResult !== undefined) {
+      await deleteDoc(doc(db, 'pathogenLogs', pathogenDocId)).catch(() => {});
     }
 
     if (basePayload.isLegacySheet) {
@@ -640,7 +690,9 @@ export const FB = {
     if (!caseDoc || !caseDoc.id) throw new Error('ไม่พบรหัสเคส');
     this.dequeueSheetRetry(caseDoc.id);
     await deleteDoc(doc(db, 'infirmaryCases', caseDoc.id));
+    await deleteDoc(doc(db, 'pathogenLogs', `case_${caseDoc.id}`)).catch(() => {});
     this.invalidateCache('infirmary');
+    if (caseDoc.studentId) this.invalidateCache(`stu_hist_${caseDoc.studentId}`);
     if (caseDoc.date && /^\d{4}-\d{2}/.test(caseDoc.date)) {
       this.recomputeMonthlyStatsForMonth(caseDoc.date.slice(0, 7)).catch(() => {});
     }

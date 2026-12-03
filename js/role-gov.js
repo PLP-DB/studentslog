@@ -226,6 +226,7 @@ export const GovRole = {
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-white/85 mt-1">ไป-กลับ</p></div>
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.hsTot}</p><p class="text-[10.5px] text-white/85 mt-1">เรียนบ้าน</p></div>
           </div>
+          ${t.confCnt < 6 ? `<button onclick="window.ROLE_GOV.copyFollowUpDormMsg()" class="w-full h-10 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-3.5 h-3.5"></i> คัดลอกข้อความตามยอดหอนอน (ค้าง ${6 - t.confCnt} หอ)</button>` : ''}
         </section>
 
         ${DORMS.map(dm => {
@@ -303,7 +304,10 @@ export const GovRole = {
               ${THAI_MONTHS_FULL.map((m, i) => `<option value="${i}" ${this.monthIdx===i?'selected':''}>${m} ${this.monthYear+543}</option>`).join('')}
             </select>
           </div>
-          <button onclick="window.print()" class="w-full h-11 rounded-2xl bg-slate-800 text-white font-display font-bold text-sm flex items-center justify-center gap-2"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์เอกสาร A4 แนวนอน</button>
+          <div class="grid grid-cols-2 gap-2">
+            <button onclick="window.print()" class="h-11 rounded-2xl bg-slate-800 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ A4 แนวนอน</button>
+            <button onclick="window.ROLE_GOV.exportMonthlyA4Excel()" class="h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> ส่งออก Excel (.xlsx)</button>
+          </div>
         </section>
 
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
@@ -336,6 +340,43 @@ export const GovRole = {
         </section>
       </div>
     `;
+  },
+
+  copyFollowUpDormMsg() {
+    const dorms = this.summaryDoc?.dorms || {};
+    const pending = DORMS.filter(dm => !dorms[dm.id]?.confirmed).map(dm => `หอ${dm.full}`);
+    if (!pending.length) return this.app.toast('ทุกหอนอนยืนยันยอดเช้าครบแล้วค่ะ', 'success');
+    const msg = `ขออนุญาตติดตามยอดนักเรียนช่วงเช้า (${formatThaiDate(this.dateISO)})\nหอนอนที่ยังไม่ได้กดยืนยันยอด: ${pending.join(', ')}\nขอบคุณค่ะ`;
+    this.app.copyText(msg);
+  },
+
+  exportMonthlyA4Excel() {
+    if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel กรุณาลองอีกครั้งค่ะ', 'error');
+    const dm = getDorm(this.monthDormId);
+    const daysInMonth = new Date(this.monthYear, this.monthIdx + 1, 0).getDate();
+    const days = Array.from({ length: daysInMonth }, (_, i) => i + 1);
+    const rows = Object.values(this.rollupDoc?.students || {}).sort((a, b) =>
+      (a.className || '').localeCompare(b.className || '', 'th') ||
+      (a.nickname || '').localeCompare(b.nickname || '', 'th')
+    );
+
+    const header = ['ที่', 'ชื่อเล่น', 'ชื่อ–สกุล', 'ห้องเรียน', ...days.map(String)];
+    const aoa = [
+      [`แบบสรุปการเช็คชื่อนักเรียนประจำเดือน ${THAI_MONTHS_FULL[this.monthIdx]} ${this.monthYear + 543}`],
+      [`หอ${dm.full} · ${this.app.getCfg().schoolName || ''}`],
+      [],
+      header,
+      ...rows.map((r, i) => [
+        i + 1, r.nickname || '', r.fullName || '', r.className || '',
+        ...days.map(d => r.days?.[String(d)] || '')
+      ])
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), `หอ${dm.short}`);
+    const ym = `${this.monthYear}-${String(this.monthIdx + 1).padStart(2, '0')}`;
+    XLSX.writeFile(wb, `สรุปเช็คชื่อ_${dm.short}_${ym}.xlsx`);
+    this.app.toast('ส่งออกไฟล์ Excel เรียบร้อยแล้วค่ะ', 'success');
   },
 
   filterDirDomList(qVal) {
