@@ -118,6 +118,8 @@
       z-index: -1;
     }
 
+    #manualPrintArea { display: none; }
+
     @media print {
       @page { size: A4 landscape; margin: 10mm; }
       body { background: #ffffff !important; color: #000000 !important; }
@@ -126,6 +128,18 @@
       .print-table { width: 100%; border-collapse: collapse; font-size: 9.5px; }
       .print-table th, .print-table td { border: 1px solid #334155; padding: 2px 3px; text-align: center; }
       .print-table td.name-col { text-align: left; white-space: nowrap; }
+
+      body.printing-manual #appShell,
+      body.printing-manual #authGate,
+      body.printing-manual #sheetBackdrop,
+      body.printing-manual #toastArea { display: none !important; }
+      body.printing-manual #manualPrintArea {
+        display: block !important;
+        padding: 4mm 6mm;
+        font-size: 12px;
+        line-height: 1.55;
+      }
+      body.printing-manual .manual-break { break-inside: avoid; page-break-inside: avoid; }
     }
   </style>
 </head>
@@ -149,6 +163,11 @@
   <div id="appShell" class="hidden">
     <!-- ส่วนหัวแอป -->
     <header class="no-print sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-line/80 safe-pt">
+      <!-- แถบแจ้งเตือนเมื่อไม่มีสัญญาณอินเทอร์เน็ต (Offline Banner) -->
+      <div id="offlineBanner" class="hidden bg-amber-500 text-white text-[11.5px] font-semibold px-3 py-1.5 text-center flex items-center justify-center gap-1.5">
+        <i data-lucide="wifi-off" class="w-3.5 h-3.5 shrink-0"></i>
+        <span>ไม่มีสัญญาณอินเทอร์เน็ต — บันทึกต่อได้ ระบบจะส่งให้อัตโนมัติเมื่อเน็ตกลับมา</span>
+      </div>
       <div class="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2.5 min-w-0">
           <span id="headerBadge" class="w-9 h-9 rounded-2xl bg-brand text-white flex items-center justify-center shrink-0 shadow-xs">
@@ -199,6 +218,7 @@
 
   <div id="toastArea" class="no-print fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-sm pointer-events-none space-y-2"></div>
   <div id="captureArea"></div>
+  <div id="manualPrintArea"></div>
   <datalist id="staffNameDatalist"></datalist>
 
   <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules) -->
@@ -270,6 +290,9 @@
       collapsedGroups: {},
       guideOpen: false,
       showFullImportBox: false,
+      settingsHelp: {},
+      syncZonesOpen: { advanced: false, repair: false, danger: false },
+      archiveDraft: null,
       infirmarySyncStart: todayISO(),
       infirmarySyncEnd: todayISO(),
       settingsDraft: null,
@@ -307,6 +330,21 @@
           this.deferredInstallPrompt = null;
           this.toast('ติดตั้งแอปลงหน้าจอมือถือเรียบร้อยแล้วค่ะ', 'success');
           if (this.profile) this.render();
+        });
+
+        // แถบแจ้งเตือนสถานะออฟไลน์ (Offline Banner)
+        const updateNetBanner = () => {
+          const el = document.getElementById('offlineBanner');
+          if (el) el.classList.toggle('hidden', navigator.onLine);
+        };
+        updateNetBanner();
+        window.addEventListener('online', () => {
+          updateNetBanner();
+          this.toast('เชื่อมต่ออินเทอร์เน็ตกลับมาแล้วค่ะ', 'success');
+        });
+        window.addEventListener('offline', () => {
+          updateNetBanner();
+          this.toast('สัญญาณอินเทอร์เน็ตขาดหาย — บันทึกต่อได้ตามปกติค่ะ', 'info');
         });
 
         // แจ้งเตือนเมื่อคิวส่งซ้ำอัตโนมัติทำงานสำเร็จหลังเน็ตกลับมา
@@ -1074,9 +1112,20 @@
         }
       },
 
+      toggleSettingsHelp(key) {
+        this.settingsHelp[key] = !this.settingsHelp[key];
+        this.render();
+      },
+
+      renderHelpBtn(key, label = '? วิธีใช้') {
+        const on = Boolean(this.settingsHelp[key]);
+        return `<button type="button" onclick="APP.toggleSettingsHelp('${key}')" class="shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition ${on ? 'bg-sky-600 text-white border-transparent' : 'bg-sky-50 text-sky-800 border-sky-200'}">${on ? 'ซ่อนคำอธิบาย' : label}</button>`;
+      },
+
       renderAdminSettings(root) {
         const d = this.settingsDraft || DEFAULT_CONFIG;
         const needSeed = this.configLoaded && !this.config;
+        const h = this.settingsHelp || {};
 
         root.innerHTML = `
           <div class="space-y-4 text-xs">
@@ -1088,8 +1137,23 @@
               </section>
             ` : ''}
 
+            <!-- ปุ่มเปิดคู่มือดูแลระบบ & ส่งมอบงาน (สำหรับแอดมินมือใหม่) -->
+            <section class="bg-sky-50/90 border border-sky-200 rounded-3xl p-3.5 shadow-card flex items-center justify-between gap-2.5">
+              <div class="min-w-0">
+                <p class="font-display font-bold text-sm text-sky-950">คู่มือดูแลระบบ & ส่งมอบงานแอดมิน</p>
+                <p class="text-sky-900/80 truncate">แผนผังระบบ ปฏิทินงาน วิธีแก้ปัญหา และเช็กลิสต์เปลี่ยนมือ (พิมพ์ PDF ได้)</p>
+              </div>
+              <button onclick="APP.openAdminManualSheet()" class="shrink-0 px-3.5 h-10 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-2xs active:scale-95 transition">
+                <i data-lucide="book-open-check" class="w-4 h-4"></i> เปิดคู่มือ
+              </button>
+            </section>
+
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink">ข้อมูลโรงเรียนและภาคเรียน</h2>
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">ข้อมูลโรงเรียนและภาคเรียน</h2>
+                ${this.renderHelpBtn('school')}
+              </div>
+              ${h.school ? `<div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950 leading-relaxed">ข้อความนี้จะไปแสดงบนหัวแอปและหัวเอกสารรายงานทุกใบ (ทั้งภาพส่ง LINE, การ์ดฉุกเฉิน และตาราง A4) ควรอัปเดตทุกครั้งเมื่อขึ้นภาคเรียนหรือปีการศึกษาใหม่ค่ะ</div>` : ''}
               <input type="text" value="${esc(d.schoolName)}" oninput="APP.updateSettingField('schoolName',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
               <div class="grid grid-cols-2 gap-2.5">
                 <div><label class="font-semibold text-muted block mb-1">ปีการศึกษา</label><input type="text" value="${esc(d.academicYear)}" oninput="APP.updateSettingField('academicYear',this.value)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
@@ -1098,7 +1162,17 @@
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink">เวลาปฏิบัติงานประจำวัน</h2>
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">เวลาปฏิบัติงานประจำวัน</h2>
+                ${this.renderHelpBtn('times')}
+              </div>
+              ${h.times ? `
+                <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950 space-y-1 leading-relaxed">
+                  <p>• <b>ตัดมาสาย:</b> เด็กไป-กลับที่สแกนเข้าป้อมยามหลังเวลานี้จะถูกนับเป็น "มาสาย" อัตโนมัติ</p>
+                  <p>• <b>ปิดเรือนพยาบาล:</b> หากใกล้เวลานี้แล้วยังมีเคสค้าง หน้าพยาบาลจะขึ้นแถบสีแดงเตือนให้ปิดเคส</p>
+                  <p>• <b>เปลี่ยนเวรอาทิตย์:</b> ก่อนเวลานี้ระบบยังแสดงชื่อครูเวรชุดเก่า หลังเวลานี้จะสลับเป็นครูชุดใหม่ให้อัตโนมัติในภาพส่ง LINE</p>
+                </div>
+              ` : ''}
               <div class="grid grid-cols-2 gap-2.5">
                 <div class="bg-canvas rounded-2xl p-3 border border-line"><label class="text-muted block">ตัดมาสาย</label><input type="time" value="${d.lateTime}" onchange="APP.updateSettingField('lateTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" /></div>
                 <div class="bg-canvas rounded-2xl p-3 border border-line"><label class="text-muted block">เลิกเรียนปกติ</label><input type="time" value="${d.dismissalTime}" onchange="APP.updateSettingField('dismissalTime',this.value)" class="w-full font-display font-bold text-base bg-transparent outline-none mt-1" /></div>
@@ -1108,7 +1182,18 @@
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <h2 class="font-display font-bold text-sm text-ink">เกณฑ์สุขภาพและเวลานอนมาตรฐาน</h2>
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">เกณฑ์สุขภาพและเวลานอนมาตรฐาน</h2>
+                ${this.renderHelpBtn('health')}
+              </div>
+              ${h.health ? `
+                <div class="p-3 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950 space-y-1 leading-relaxed">
+                  <p>• <b>เกณฑ์มีไข้ (°C):</b> เมื่อครูหอกรอกอุณหภูมิตั้งแต่ค่านี้ขึ้นไป กล่องคำนวณยาพาราฯ และเวลานัดจะกางอัตโนมัติ และส่งชื่อไปหน้าคัดกรองของพยาบาล</p>
+                  <p>• <b>หยุดกี่วันตรวจ ATK:</b> ถ้านักเรียนอยู่บ้านติดต่อกันครบจำนวนวันนี้ ตอนกดรับเข้าหอระบบจะเตือนให้ตรวจ ATK แรกรับ</p>
+                  <p>• <b>ระบาดเมื่อพบ X คน ภายใน Y วัน:</b> หากหอหรือห้องเดียวกันพบเชื้อชนิดเดียวกันครบเกณฑ์ หน้าพยาบาลจะขึ้นแถบแจ้งเตือนสีแดง</p>
+                  <p>• <b>นอน–ตื่นมาตรฐาน:</b> ระบบจะกรอกเวลานี้ให้เด็กทุกคนไว้ล่วงหน้าในหน้าหอนอน เพื่อให้ครูแก้เฉพาะคนที่นอนดึกหรือตื่นสาย</p>
+                </div>
+              ` : ''}
               <div class="grid grid-cols-2 gap-2.5">
                 <div><label class="text-muted block mb-1">เกณฑ์มีไข้ (°C)</label><input type="number" step="0.1" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
                 <div><label class="text-muted block mb-1">หยุดกี่วันตรวจ ATK</label><input type="number" min="1" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
@@ -1132,13 +1217,21 @@
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-              <h2 class="font-display font-bold text-sm text-ink">รายชื่อโรงพยาบาลปลายทาง</h2>
-              ${(d.hospitals || []).map((h, i) => `<div class="flex justify-between items-center bg-canvas rounded-xl px-3 py-2 border border-line"><span>${esc(h)}</span><button onclick="APP.removeListItem('hospitals',${i})" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`).join('')}
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">รายชื่อโรงพยาบาลปลายทาง</h2>
+                ${this.renderHelpBtn('hosp')}
+              </div>
+              ${h.hosp ? `<p class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950">รายชื่อนี้จะไปขึ้นเป็นตัวเลือกในช่อง "สถานพยาบาล" ตอนครูพยาบาลส่งต่อนักเรียนไปโรงพยาบาลค่ะ</p>` : ''}
+              ${(d.hospitals || []).map((hItem, i) => `<div class="flex justify-between items-center bg-canvas rounded-xl px-3 py-2 border border-line"><span>${esc(hItem)}</span><button onclick="APP.removeListItem('hospitals',${i})" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`).join('')}
               <div class="flex gap-2"><input id="newHospInp" type="text" placeholder="เพิ่มโรงพยาบาล..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /><button onclick="APP.addListItem('hospitals','newHospInp')" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button></div>
             </section>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-              <h2 class="font-display font-bold text-sm text-ink">รายการกลุ่มอาการเรือนพยาบาล (${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม)</h2>
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">รายการกลุ่มอาการเรือนพยาบาล (${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม)</h2>
+                ${this.renderHelpBtn('sym')}
+              </div>
+              ${h.sym ? `<p class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950">เป็นรายการปุ่มให้ครูพยาบาลแตะเลือกตอนเปิดเคส และใช้นับอันดับกลุ่มอาการในกราฟสถิติประจำเดือน (แนะนำให้ใช้ชื่อเดิมเพื่อให้กราฟนับรวมกันได้ตรงค่ะ)</p>` : ''}
               <div class="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
                 ${(d.symptomsList || DEFAULT_SYMPTOMS).map((sym, i) => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-canvas border border-line">${esc(sym)}<button onclick="APP.removeListItem('symptomsList',${i})" class="text-muted hover:text-rose-600">×</button></span>`).join('')}
               </div>
@@ -1524,10 +1617,29 @@
       /* ======================================================================
        * แท็บ 3: บุคลากร (จัดกลุ่มตามตำแหน่ง + รออนุมัติคำขอ + คนไม่มีอีเมล) & ซิงก์ชีต
        * ====================================================================== */
+      getBridgeInputs() {
+        const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl || '';
+        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
+        return { url, sec };
+      },
+
+      async saveBridgeConnectionOnly() {
+        const { url, sec } = this.getBridgeInputs();
+        if (!url) return this.toast('กรุณาวางลิงก์เชื่อมต่อ (GAS Web App URL) ก่อนค่ะ', 'error');
+        this.syncBusy = true; this.render();
+        try {
+          FB.setBridgeConfig(url, sec);
+          await FB.saveDocMerge(['config', 'main'], { gasBridgeUrl: url, gasBridgeSecret: sec });
+          const res = await FB.callBridgeGet('ping');
+          await FB.logAudit('อัปเดตลิงก์เชื่อมต่อ Google Sheets Bridge');
+          this.toast(res.message || 'บันทึกและทดสอบการเชื่อมต่อสำเร็จค่ะ', 'success');
+        } catch (err) { this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error'); }
+        finally { this.syncBusy = false; this.render(); }
+      },
+
       async testGasBridge() {
-        const url = document.getElementById('inpBridgeUrl')?.value.trim();
-        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
-        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
+        const { url, sec } = this.getBridgeInputs();
+        if (!url) return this.toast('กรุณากางกล่องตั้งค่าการเชื่อมต่อแล้ววางลิงก์ก่อนค่ะ', 'error');
         FB.setBridgeConfig(url, sec);
         this.syncBusy = true; this.render();
         try {
@@ -1538,9 +1650,8 @@
       },
 
       async saveBridgeSettingsAndSyncStudents() {
-        const url = document.getElementById('inpBridgeUrl')?.value.trim();
-        const sec = document.getElementById('inpBridgeSecret')?.value.trim() || 'PLP-BRIDGE-2569';
-        if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
+        const { url, sec } = this.getBridgeInputs();
+        if (!url) return this.toast('ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต กรุณากางกล่อง "ตั้งค่าการเชื่อมต่อขั้นสูง" ด้านบนค่ะ', 'error');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
@@ -2014,92 +2125,150 @@
           const cfg = this.getCfg();
           const sum = this.syncMeta?.summary || {};
           const syncModeLbl = this.syncMeta?.lastStudentSyncMode === 'auto' ? 'ซิงก์อัตโนมัติ' : 'ซิงก์ด้วยมือ';
+          const isConnected = Boolean((cfg.gasBridgeUrl || '').trim());
+          const z = this.syncZonesOpen || {};
+
           root.innerHTML = `
             <div class="space-y-4 text-xs">
               <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1">
                 <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted">บุคลากร (${this.staffList.length})</button>
-                <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & นำเข้า</button>
+                <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & ดูแลระบบ</button>
               </div>
 
-              <!-- คู่มือการเชื่อมชีต (พับ/ขยายได้) -->
-              <section class="bg-sky-50/80 border border-sky-200 rounded-3xl p-4 space-y-2.5">
-                <div onclick="APP.guideOpen=!APP.guideOpen;APP.render();" class="flex items-center justify-between cursor-pointer">
-                  <h2 class="font-display font-bold text-sm text-sky-950 flex items-center gap-1.5">
-                    <i data-lucide="book-open-check" class="w-4 h-4 text-sky-700"></i> คู่มือการเชื่อมชีตและตั้งซิงก์อัตโนมัติ
-                  </h2>
-                  <span class="text-sky-700 font-semibold">${this.guideOpen ? 'ซ่อน ▲' : 'อ่านคู่มือ ▼'}</span>
-                </div>
-                ${this.guideOpen ? `
-                  <div class="space-y-2 text-sky-950/90 leading-relaxed pt-1 border-t border-sky-200/70">
-                    <p><b>1. ชีตหลักนักเรียน (StudentData) + บุคลากร (StaffData):</b> อ่านอย่างเดียวเพื่อดึงรายชื่อ รูป Drive ยา Active และนำเข้าครูจำนวนมาก (Smart Merge ไม่ลบคนเดิม)</p>
-                    <p><b>2. เปิดซิงก์อัตโนมัติเมื่อแก้ชีต StudentData:</b> ในโปรเจกต์ <code>Code.gs</code> ใส่ <code>FIREBASE_PROJECT_ID</code> → เลือกฟังก์ชัน <code>setupAutoSyncTriggers</code> กด Run 1 ครั้ง ระบบจะหน่วงเวลา 3–5 นาทีหลังหยุดพิมพ์แล้วอัปเดตให้เอง</p>
-                    <p><b>3. ชีตเรือนพยาบาล 2 แท็บช่วงเปลี่ยนผ่าน:</b> แท็บเดิม <b>บันทึกเจ็บป่วย (Row 5+)</b> ใช้อ่านอย่างเดียว ส่วนเคสใหม่จากเว็บลงแท็บ <b>บันทึกเจ็บป่วย_App (Row 2+)</b> และตรวจยืนยันอัตโนมัติกันประวัติซ้ำ</p>
-                    <p><b>4. ข้อควรจำหลังแก้ Code.gs:</b> กด <b>Deploy → Manage deployments → รูปดินสอ → New version → Deploy</b> เสมอ</p>
+              <!-- 🟢 โซน 1: สถานะการเชื่อมต่อ & คู่มือส่งมอบงาน -->
+              <section class="bg-white rounded-3xl border ${isConnected ? 'border-emerald-200' : 'border-amber-300'} p-4 shadow-card space-y-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold text-[11px] ${isConnected ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-900 border border-amber-200'}">
+                      <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+                      ${isConnected ? 'เชื่อมต่อ Google Sheets ปกติ ✓' : 'ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต'}
+                    </span>
+                    <p class="text-muted mt-1.5 leading-relaxed">หากมีข้อสงสัยหรือต้องส่งมอบงานให้แอดมินคนใหม่ กดเปิดคู่มือฉบับเต็มด้านล่างได้ทันทีค่ะ</p>
                   </div>
-                ` : ''}
-              </section>
-
-              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <h2 class="font-display font-bold text-sm text-ink">เชื่อมต่อ GAS Bridge (Code.gs v4)</h2>
-                <div><label class="text-muted block mb-1">GAS Web App URL</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-11 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
-                <div><label class="text-muted block mb-1">Bridge Secret</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /></div>
-                <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink">ทดสอบการเชื่อมต่อ GAS</button>
-              </section>
-
-              <!-- 1. StudentData -->
-              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <div>
-                  <h3 class="font-display font-bold text-sm text-ink">1. ซิงก์รายชื่อนักเรียน รูป และยา (StudentData)</h3>
-                  <p class="text-muted mt-0.5">กดซิงก์ด้วยมือทันที (ใช้คู่กับการซิงก์อัตโนมัติใน GAS)</p>
-                </div>
-                ${this.syncMeta ? `
-                  <div class="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-3 text-emerald-900 space-y-1">
-                    <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
-                    <p class="text-[11px]">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
-                  </div>
-                ` : ''}
-                <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm">${this.syncBusy?'กำลังซิงก์...':'ซิงก์ข้อมูลนักเรียนเดี๋ยวนี้'}</button>
-              </section>
-
-              <!-- 2. StaffData (ซิงก์สองทาง) -->
-              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-                <div>
-                  <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์บุคลากรสองทาง (แท็บ StaffData)</h3>
-                  <p class="text-muted mt-0.5">แก้ในแอปจะเขียนลงชีตให้อัตโนมัติ · กดดึงจากชีตเพื่อตรวจเทียบและเลือกเวอร์ชันรายอีเมล</p>
-                </div>
-                <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs">ดึงจาก StaffData (ตรวจและเลือกเวอร์ชันก่อนนำเข้า)</button>
-                <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-canvas border border-line font-semibold text-ink">ส่งรายชื่อทั้งหมดจากระบบลง StaffData</button>
-              </section>
-
-              <!-- 3. เรือนพยาบาล 3 โหมด (เฉพาะวันนี้ / ช่วงวันที่ / ทั้งหมด) -->
-              <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-                <div>
-                  <h3 class="font-display font-bold text-sm text-ink">3. ซิงก์ข้อมูลเรือนพยาบาล (เลือกประหยัดโควตา)</h3>
-                  <p class="text-muted mt-0.5">ดึงรวมจากแท็บเดิม (Row 5+) และแท็บ App (Row 2+)</p>
                 </div>
 
-                <button onclick="APP.syncInfirmaryByMode('today')" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">ซิงก์เฉพาะข้อมูลวันนี้ (เร็ว & ประหยัดสุด)</button>
-
-                <div class="p-3 rounded-2xl bg-canvas border border-line space-y-2">
-                  <p class="font-semibold text-ink">ซิงก์เจาะจงช่วงวันที่</p>
-                  <div class="grid grid-cols-2 gap-2">
-                    <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-white border border-line rounded-xl px-2 outline-none" />
-                    <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-white border border-line rounded-xl px-2 outline-none" />
-                  </div>
-                  <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white border border-line font-semibold text-ink">ซิงก์เฉพาะช่วงวันที่เลือก</button>
+                <div class="grid grid-cols-2 gap-2">
+                  <button onclick="APP.openAdminManualSheet()" class="h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition">
+                    <i data-lucide="book-open-check" class="w-4 h-4"></i> คู่มือดูแลระบบ (PDF)
+                  </button>
+                  <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="h-11 rounded-2xl bg-canvas border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                    <i data-lucide="activity" class="w-4 h-4 text-emerald-700"></i> ทดสอบเชื่อมต่อชีต
+                  </button>
                 </div>
 
-                <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold text-xs">สร้าง/อัปเดตเอกสารสรุปสถิติรายเดือน (ลด Reads 95%)</button>
-
-                <div class="pt-1">
-                  <button onclick="APP.showFullImportBox=!APP.showFullImportBox;APP.render();" class="text-muted underline">ต้องการนำเข้าประวัติย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว) ▾</button>
-                  ${this.showFullImportBox ? `
-                    <div class="mt-2 p-3 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
-                      <p class="text-amber-900">คำเตือน: การดึงทั้งหมดจะอ่านทุกแถวในชีตเดิมและชีต App ควรใช้เฉพาะตอนตั้งระบบครั้งแรกหรือหลังล้างข้อมูล</p>
-                      <button onclick="APP.syncInfirmaryByMode('all')" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold">ยืนยันนำเข้าประวัติทั้งหมด</button>
+                <!-- พับซ่อนช่อง GAS URL & Secret เพื่อกันแอดมินใหม่เผลอแก้ -->
+                <div class="pt-1 border-t border-line/70">
+                  <button type="button" onclick="APP.syncZonesOpen.advanced=!APP.syncZonesOpen.advanced;APP.render();" class="w-full py-1.5 flex items-center justify-between text-muted font-semibold">
+                    <span class="flex items-center gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5"></i> ตั้งค่าการเชื่อมต่อขั้นสูง (ห้ามแก้ถ้าไม่เปลี่ยนบัญชี)</span>
+                    <span>${z.advanced || !isConnected ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+                  </button>
+                  ${(z.advanced || !isConnected) ? `
+                    <div class="mt-2 p-3 rounded-2xl bg-canvas border border-line space-y-2.5">
+                      <p class="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2">คำเตือน: ช่องนี้ใช้เชื่อมเว็บกับ Google Sheets ควรเปลี่ยนเฉพาะเมื่อย้ายไปใช้บัญชี Google ของแอดมินคนใหม่เท่านั้นค่ะ</p>
+                      <div><label class="text-muted block mb-1">ลิงก์เชื่อมชีต (GAS Web App URL)</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+                      <div><label class="text-muted block mb-1">รหัสลับเชื่อมชีต (Bridge Secret)</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+                      <button onclick="APP.saveBridgeConnectionOnly()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-brand text-white font-display font-bold text-xs">บันทึกลิงก์และทดสอบการเชื่อมต่อ</button>
                     </div>
                   ` : ''}
                 </div>
+              </section>
+
+              <!-- 🔵 โซน 2: งานที่ทำเป็นประจำ / เปิดเทอม -->
+              <section class="bg-white rounded-3xl border border-sky-200/80 p-4 shadow-card space-y-3.5">
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
+                  <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดเทอม</h2>
+                </div>
+
+                <!-- 2.1 นักเรียน -->
+                <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
+                  <div>
+                    <h3 class="font-display font-bold text-sm text-ink">1. อัปเดตรายชื่อนักเรียน รูปถ่าย ยา และน้ำหนักตัว</h3>
+                    <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> มีนักเรียนย้ายเข้า–ออก, เปลี่ยนยาประจำตัว หรือแก้ข้อมูลในชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันที (ปกติระบบซิงก์อัตโนมัติใน 3–5 นาที)</p>
+                  </div>
+                  ${this.syncMeta ? `
+                    <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-2.5 text-emerald-950 space-y-0.5">
+                      <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
+                      <p class="text-[10.5px] text-emerald-900">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
+                    </div>
+                  ` : ''}
+                  <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm shadow-2xs active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
+                </div>
+
+                <!-- 2.2 บุคลากร -->
+                <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
+                  <div>
+                    <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์รายชื่อครูและสิทธิ์ใช้งาน (สองทาง)</h3>
+                    <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> เพิ่มหรือแก้ไขชื่อครูหลายๆ คนพร้อมกันในชีต <code>StaffData</code> (หากแก้ทีละคนในแอป ระบบส่งลงชีตให้อัตโนมัติอยู่แล้ว)</p>
+                  </div>
+                  <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs active:scale-[0.98] transition">ดึงรายชื่อครูจากชีต (ตรวจเทียบก่อนนำเข้า)</button>
+                  <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white border border-line font-semibold text-ink">ส่งรายชื่อครูทั้งหมดจากแอปไปสำรองในชีต</button>
+                </div>
+              </section>
+
+              <!-- 🟡 โซน 3: งานซ่อมแซม / ดึงข้อมูลเฉพาะกิจ (พับไว้เป็นค่าเริ่มต้น) -->
+              <section class="bg-amber-50/50 rounded-3xl border border-amber-200 p-4 shadow-card space-y-3">
+                <button type="button" onclick="APP.syncZonesOpen.repair=!APP.syncZonesOpen.repair;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                      <h2 class="font-display font-bold text-sm text-amber-950">งานซ่อมแซม / ดึงข้อมูลเฉพาะกิจ</h2>
+                    </div>
+                    <p class="text-amber-900/80 mt-0.5">ปกติระบบทำให้อัตโนมัติ ใช้โซนนี้เฉพาะเมื่อข้อมูลในแอปกับชีตไม่ตรงกัน</p>
+                  </div>
+                  <span class="shrink-0 text-amber-800 font-bold">${z.repair ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+                </button>
+
+                ${z.repair ? `
+                  <div class="space-y-3 pt-2 border-t border-amber-200/70">
+                    <button onclick="APP.syncInfirmaryByMode('today')" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs">ดึงข้อมูลเรือนพยาบาลเฉพาะวันนี้ (เร็ว & ประหยัดสุด)</button>
+
+                    <div class="p-3 rounded-2xl bg-white border border-line space-y-2">
+                      <p class="font-semibold text-ink">ดึงข้อมูลเรือนพยาบาลเจาะจงช่วงวันที่</p>
+                      <div class="grid grid-cols-2 gap-2">
+                        <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 outline-none" />
+                        <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 outline-none" />
+                      </div>
+                      <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-canvas border border-line font-semibold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
+                    </div>
+
+                    <div class="p-3 rounded-2xl bg-white border border-emerald-200 space-y-2">
+                      <p class="font-semibold text-emerald-950">คำนวณสรุปกราฟสถิติรายเดือนใหม่ทั้งหมด</p>
+                      <p class="text-muted leading-snug">กดเมื่อพบว่าตัวเลขบนกราฟไม่ตรงกับจำนวนเคสจริง (ช่วยลดโควตา Firebase Reads ได้ถึง 95%)</p>
+                      <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-600 text-white font-display font-bold text-xs">สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </section>
+
+              <!-- 🔴 โซน 4: งานปีละครั้ง / โซนระมัดระวัง (พับไว้เป็นค่าเริ่มต้น) -->
+              <section class="bg-rose-50/50 rounded-3xl border border-rose-200 p-4 shadow-card space-y-3">
+                <button type="button" onclick="APP.syncZonesOpen.danger=!APP.syncZonesOpen.danger;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                      <h2 class="font-display font-bold text-sm text-rose-950">งานปีละครั้ง / ปิดปีการศึกษา</h2>
+                    </div>
+                    <p class="text-rose-900/80 mt-0.5">เครื่องมือจัดการฐานข้อมูลระยะยาว (มีการยืนยัน 2 ขั้นตอนก่อนทำงาน)</p>
+                  </div>
+                  <span class="shrink-0 text-rose-800 font-bold">${z.danger ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+                </button>
+
+                ${z.danger ? `
+                  <div class="space-y-3 pt-2 border-t border-rose-200/70">
+                    <div class="p-3 rounded-2xl bg-white border border-rose-200 space-y-2">
+                      <p class="font-display font-bold text-sm text-rose-900">1. ปิดปีการศึกษา & ล้างข้อมูลรายวันปีเก่า (Year-End Archive)</p>
+                      <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าเพื่อให้ระบบเบาและอยู่แผนฟรีตลอดไป โดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
+                      <button onclick="APP.openYearEndArchiveSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือปิดปีการศึกษา</button>
+                    </div>
+
+                    <div class="p-3 rounded-2xl bg-white border border-amber-200 space-y-2">
+                      <p class="font-semibold text-amber-950">2. นำเข้าประวัติเรือนพยาบาลย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว)</p>
+                      <p class="text-muted leading-snug">อ่านทุกแถวจากแท็บเดิมและแท็บ App มาใส่ในระบบ (ใช้เฉพาะตอนติดตั้งครั้งแรกหรือหลังล้างข้อมูล)</p>
+                      <button onclick="APP.syncInfirmaryByMode('all')" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold text-xs">ยืนยันนำเข้าประวัติทั้งหมด</button>
+                    </div>
+                  </div>
+                ` : ''}
               </section>
             </div>
           `;
@@ -2374,6 +2543,20 @@
               </section>
             ` : ''}
 
+            <!-- ทางลัดดูแลระบบระยะยาว: คู่มือส่งมอบงาน + ปิดปีการศึกษา -->
+            <div class="grid grid-cols-2 gap-2.5">
+              <button onclick="APP.openAdminManualSheet()" class="p-3.5 rounded-3xl bg-sky-50 border border-sky-200 text-left space-y-1 shadow-card active:scale-[0.98] transition">
+                <span class="w-8 h-8 rounded-xl bg-sky-700 text-white flex items-center justify-center"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
+                <p class="font-display font-bold text-sm text-sky-950 pt-1">คู่มือดูแลระบบ</p>
+                <p class="text-[11px] text-sky-900/80">ส่งมอบงาน & พิมพ์ PDF</p>
+              </button>
+              <button onclick="APP.openYearEndArchiveSheet()" class="p-3.5 rounded-3xl bg-rose-50 border border-rose-200 text-left space-y-1 shadow-card active:scale-[0.98] transition">
+                <span class="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center"><i data-lucide="archive" class="w-4 h-4"></i></span>
+                <p class="font-display font-bold text-sm text-rose-950 pt-1">ปิดปีการศึกษา</p>
+                <p class="text-[11px] text-rose-900/80">ล้างข้อมูลรายวันปีเก่า</p>
+              </button>
+            </div>
+
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลังเกิน 1 วัน</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
               ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
@@ -2384,6 +2567,332 @@
             </section>
           </div>
         `;
+      },
+
+      /* ======================================================================
+       * เครื่องมือปิดปีการศึกษา (Year-End Archive) — ยืนยัน 2 ชั้น + แบ่งชุดลบทีละ 400
+       * ====================================================================== */
+      openYearEndArchiveSheet() {
+        const curYear = new Date().getFullYear();
+        const defaultCutoff = `${curYear}-05-01`;
+        this.archiveDraft = {
+          cutoffDate: defaultCutoff,
+          busy: false,
+          progressText: '',
+          preview: null,
+          ackChecked: false,
+          confirmWord: '',
+          doneResult: null
+        };
+        this.renderYearEndArchiveSheet();
+      },
+
+      renderYearEndArchiveSheet() {
+        const d = this.archiveDraft;
+        const pendingRetry = FB.getRetryQueue().length;
+        const canRun = Boolean(d.preview && d.preview.total > 0 && d.ackChecked && d.confirmWord.trim() === 'ยืนยัน' && !d.busy && pendingRetry === 0);
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="font-display font-bold text-base text-rose-800 truncate">เครื่องมือปิดปีการศึกษา (Year-End Archive)</h3>
+              <p class="text-xs text-muted">ล้างข้อมูลรายวันปีเก่าให้ฐานข้อมูลเบา โดยเก็บกราฟและชีตหลักไว้ครบ</p>
+            </div>
+            <button onclick="APP.closeSheet(true)" ${d.busy ? 'disabled' : ''} class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+
+          <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+            ${pendingRetry > 0 ? `
+              <div class="p-3 rounded-2xl bg-rose-50 border border-rose-300 text-rose-900 space-y-1">
+                <p class="font-bold">พบคิวรอส่งลง Google Sheets ค้างอยู่ ${pendingRetry} รายการ!</p>
+                <p>กรุณากด "ส่งซ้ำตอนนี้" ในแท็บปลดล็อก/ประวัติให้เสร็จก่อนปิดปีการศึกษาค่ะ</p>
+              </div>
+            ` : ''}
+
+            <!-- สิ่งที่ระบบจะเก็บไว้ถาวร (ไม่ถูกลบ) -->
+            <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
+              <p class="font-display font-bold text-sm text-emerald-900">ข้อมูลที่จะเก็บไว้ถาวร (ไม่ถูกลบ)</p>
+              <p>• รายชื่อครู/สิทธิ์ผู้ใช้, การตั้งค่าระบบ, ตารางเวรหอนอน และรายชื่อนักเรียนปัจจุบัน</p>
+              <p>• <b>กราฟสถิติรายเดือนย้อนหลังทั้งหมด</b> (<code>infirmaryMonthlyStats</code>) และ <b>ตารางเช็คชื่อรายเดือน A4</b> (<code>monthlyRollup</code>)</p>
+              <p>• <b>ประวัติเจ็บป่วยรายคนฉบับเต็มใน Google Sheets</b> (ไม่ถูกแตะต้อง 100%)</p>
+            </div>
+
+            ${!d.doneResult ? `
+              <!-- ขั้นที่ 1: เลือกวันตัดรอบและตรวจนับ -->
+              <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
+                <p class="font-display font-bold text-sm text-ink">ขั้นที่ 1: เลือกวันที่ตัดรอบ (ล้างข้อมูลที่เก่ากว่าวันนี้)</p>
+                <div class="flex gap-2">
+                  <input type="date" value="${esc(d.cutoffDate)}" ${d.busy ? 'disabled' : ''} onchange="APP.archiveDraft.cutoffDate=this.value;APP.archiveDraft.preview=null;APP.renderYearEndArchiveSheet();" class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 outline-none font-semibold" />
+                  <button onclick="APP.previewYearEndArchiveAction()" ${d.busy ? 'disabled' : ''} class="px-4 h-10 rounded-xl bg-brand text-white font-display font-bold shrink-0">${d.busy ? 'กำลังตรวจ...' : 'ตรวจนับเอกสาร'}</button>
+                </div>
+                <p class="text-[11px] text-muted">คำแนะนำ: ก่อนกดลบ แนะนำให้ครูพยาบาลและครูธุรการกดปุ่ม <b>ส่งออก Excel (.xlsx)</b> เก็บสำรองไว้ในเครื่องก่อนค่ะ</p>
+              </div>
+
+              ${d.preview ? `
+                <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <p class="font-display font-bold text-sm text-amber-950">พบเอกสารรายวันก่อน ${formatThaiDate(d.preview.cutoffDateISO)}</p>
+                    <span class="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-bold">รวม ${d.preview.total.toLocaleString()} รายการ</span>
+                  </div>
+                  <div class="bg-white rounded-xl p-2.5 border border-amber-200/70 space-y-1">
+                    ${d.preview.breakdown.map(b => `
+                      <div class="flex justify-between gap-2">
+                        <span class="text-ink truncate">${esc(b.label)}</span>
+                        <b class="${b.count > 0 ? 'text-rose-700' : 'text-muted'} shrink-0">${b.count.toLocaleString()}</b>
+                      </div>
+                    `).join('')}
+                  </div>
+
+                  ${d.preview.total > 0 ? `
+                    <div class="pt-2 border-t border-amber-200 space-y-2.5">
+                      <p class="font-display font-bold text-sm text-rose-900">ขั้นที่ 2: ยืนยันการล้างข้อมูล (ไม่สามารถกู้คืนได้)</p>
+                      <label class="flex items-start gap-2 cursor-pointer text-ink">
+                        <input type="checkbox" ${d.ackChecked ? 'checked' : ''} onchange="APP.archiveDraft.ackChecked=this.checked;APP.renderYearEndArchiveSheet();" class="w-4 h-4 mt-0.5 accent-rose-600 shrink-0" />
+                        <span>ยืนยันว่าตรวจสอบข้อมูลใน Google Sheets และส่งออกรายงาน Excel เรียบร้อยแล้ว</span>
+                      </label>
+                      <div>
+                        <label class="text-muted block mb-1">พิมพ์คำว่า <b class="text-rose-700">ยืนยัน</b> เพื่อเปิดปุ่มลบ:</label>
+                        <input type="text" value="${esc(d.confirmWord)}" oninput="APP.archiveDraft.confirmWord=this.value;APP.updateArchiveConfirmBtn();" placeholder="พิมพ์คำว่า ยืนยัน" class="w-full h-10 bg-white border border-rose-300 rounded-xl px-3 text-sm outline-none" />
+                      </div>
+                      ${d.progressText ? `<p class="text-rose-800 font-semibold">${esc(d.progressText)}</p>` : ''}
+                      <button id="btnExecArchive" onclick="APP.confirmExecuteYearEndArchive()" ${canRun ? '' : 'disabled'} class="w-full h-11 rounded-2xl font-display font-bold text-sm transition ${canRun ? 'bg-rose-600 text-white shadow-sm' : 'bg-line text-muted'}">
+                        ${d.busy ? 'กำลังล้างข้อมูลเป็นชุด...' : `ยืนยันล้างข้อมูลรายวัน (${d.preview.total.toLocaleString()} รายการ)`}
+                      </button>
+                    </div>
+                  ` : '<p class="text-emerald-800 font-semibold text-center py-1">ไม่มีเอกสารรายวันที่เก่ากว่าวันที่เลือกค่ะ ✓</p>'}
+                </div>
+              ` : ''}
+            ` : `
+              <div class="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-300 text-emerald-950 space-y-2">
+                <p class="font-display font-bold text-base text-emerald-800">ปิดปีการศึกษาเรียบร้อยแล้ว ✓</p>
+                <p>ล้างเอกสารรายวันก่อนวันที่ ${formatThaiDate(d.doneResult.cutoffDateISO)} ออกไปแล้วทั้งหมด <b>${d.doneResult.deletedTotal.toLocaleString()} รายการ</b></p>
+              </div>
+            `}
+
+            <!-- เช็กลิสต์ขึ้นปีการศึกษาใหม่ -->
+            <div class="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-2.5 text-sky-950">
+              <p class="font-display font-bold text-sm">เช็กลิสต์เตรียมขึ้นปีการศึกษาใหม่</p>
+              <ol class="list-decimal pl-4 space-y-1 leading-relaxed">
+                <li>ไปที่แท็บ <b>เวลาและเกณฑ์</b> → เปลี่ยนปีการศึกษาและภาคเรียนเป็นภาคเรียนที่ 1 แล้วกดบันทึก</li>
+                <li>อัปเดตรายชื่อนักเรียนรุ่นใหม่ใน Google Sheets (<code>StudentData</code>) แล้วกดปุ่ม <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b></li>
+                <li>ไปที่แท็บ <b>ตารางเวรหอ</b> → ปรับชุดเวรครูและสร้างรอบเวรเทอมใหม่</li>
+                <li>กดปุ่มด้านล่างเพื่อรีเซ็ตสถานะหอนอนทั้ง 6 หอ ให้ครูหอตั้งต้นสถานะนักเรียนรุ่นใหม่ได้สะอาดๆ</li>
+              </ol>
+              <button onclick="APP.resetDormStatusForNewYear()" class="w-full h-10 rounded-xl bg-sky-700 text-white font-display font-bold text-xs">รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอ (เตรียมขึ้นปีใหม่)</button>
+            </div>
+          </div>
+        `, false, true);
+      },
+
+      updateArchiveConfirmBtn() {
+        const d = this.archiveDraft;
+        const btn = document.getElementById('btnExecArchive');
+        if (!d || !btn) return;
+        const canRun = Boolean(d.preview && d.preview.total > 0 && d.ackChecked && d.confirmWord.trim() === 'ยืนยัน' && !d.busy && FB.getRetryQueue().length === 0);
+        btn.disabled = !canRun;
+        btn.className = `w-full h-11 rounded-2xl font-display font-bold text-sm transition ${canRun ? 'bg-rose-600 text-white shadow-sm' : 'bg-line text-muted'}`;
+      },
+
+      async previewYearEndArchiveAction() {
+        const d = this.archiveDraft;
+        if (!d || d.busy) return;
+        d.busy = true;
+        d.preview = null;
+        this.renderYearEndArchiveSheet();
+        try {
+          d.preview = await FB.previewYearEndArchive(d.cutoffDate);
+        } catch (err) {
+          this.toast(`ตรวจนับไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          d.busy = false;
+          this.renderYearEndArchiveSheet();
+        }
+      },
+
+      async confirmExecuteYearEndArchive() {
+        const d = this.archiveDraft;
+        if (!d || d.busy || !d.ackChecked || d.confirmWord.trim() !== 'ยืนยัน') return;
+        d.busy = true;
+        d.progressText = 'กำลังเริ่มล้างข้อมูลแบบแบ่งชุด...';
+        this.renderYearEndArchiveSheet();
+        try {
+          const res = await FB.executeYearEndArchive(d.cutoffDate, (p) => {
+            d.progressText = `กำลังล้าง ${p.label} (ลบไปแล้ว ${p.deletedTotal.toLocaleString()} รายการ)...`;
+          });
+          d.doneResult = res;
+          d.progressText = '';
+          this.toast(`ล้างข้อมูลปีเก่าเรียบร้อย (${res.deletedTotal.toLocaleString()} รายการ)`, 'success');
+        } catch (err) {
+          this.toast(`ล้างข้อมูลไม่สำเร็จ: ${err.message}`, 'error');
+          d.progressText = `เกิดข้อผิดพลาด: ${err.message}`;
+        } finally {
+          d.busy = false;
+          this.renderYearEndArchiveSheet();
+        }
+      },
+
+      async resetDormStatusForNewYear() {
+        try {
+          await FB.resetDormCurrentStatuses();
+          this.toast('รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอเรียบร้อยแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`รีเซ็ตไม่สำเร็จ: ${err.message}`, 'error');
+        }
+      },
+
+      /* ======================================================================
+       * หน้าคู่มือดูแลระบบและส่งมอบงานแอดมิน (Admin Handover & Maintenance Manual)
+       * พิมพ์เป็นเอกสาร PDF สำหรับแฟ้มส่งมอบงานราชการได้ทันที
+       * ====================================================================== */
+      buildAdminManualHTML() {
+        const cfg = this.getCfg();
+        const admins = (this.staffList || []).filter(u => userHasRole(u, 'admin') && u.active !== false);
+        const adminNames = admins.map(a => `${a.name || '-'} (${a.id})`).join(', ') || this.profile?.email || '-';
+        const gasUrl = cfg.gasBridgeUrl ? cfg.gasBridgeUrl : 'ยังไม่ได้ตั้งค่า';
+        const lastSync = this.syncMeta?.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : '-';
+        const sum = this.syncMeta?.summary || {};
+        const appUrl = window.location.origin + window.location.pathname;
+
+        return `
+          <div class="space-y-4 text-xs text-ink leading-relaxed">
+            <div class="manual-break p-4 rounded-2xl border border-slate-300 bg-slate-50 space-y-1">
+              <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.3)</p>
+              <h1 class="font-display font-bold text-lg text-ink">ระบบดูแลหอนอนและสุขภาพนักเรียน</h1>
+              <p class="text-slate-700">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
+              <p class="text-[11px] text-slate-500">จัดพิมพ์เมื่อ: ${formatThaiDate(todayISO(), true)} · ผู้ดูแลระบบปัจจุบัน: ${esc(adminNames)}</p>
+            </div>
+
+            <!-- หมวด 1 -->
+            <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">1. แผนผังระบบและที่อยู่ทรัพยากรหลัก (System Map)</h2>
+              <p>ระบบนี้ทำงานแบบ <b>ไม่เสียค่าใช้จ่ายรายเดือน (No-Cost Architecture)</b> โดยเชื่อม 4 ส่วนเข้าด้วยกัน:</p>
+              <div class="grid grid-cols-1 gap-1.5 bg-canvas p-3 rounded-xl border border-line">
+                <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
+                <p>• <b>2) ฐานข้อมูลและล็อกอิน (Firebase):</b> จัดการการล็อกอิน Google และเก็บข้อมูลประจำวัน — Project ID: <b>${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</b></p>
+                <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code> (นักเรียน+ยา+น้ำหนัก), <code>StaffData</code> (ครู) และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code>)</p>
+                <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs):</b> เป็นสะพานรับ–ส่งข้อมูลระหว่างเว็บกับชีต — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
+                <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (นักเรียนทั้งหมด ${sum.total || 0} คน)</p>
+              </div>
+            </section>
+
+            <!-- หมวด 2 -->
+            <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">2. ปฏิทินงานดูแลระบบ (Maintenance Schedule)</h2>
+              <ul class="space-y-1.5 pl-4 list-disc">
+                <li><b>งานรายวัน / ตามคำขอ:</b> ตรวจสอบกล่องสีเหลือง "คำขอแก้ไขข้อมูลรออนุมัติ" ในแท็บ <b>บุคลากร</b>, มอบหมาย "ครูนอนหอแทน" เมื่อครูลา, และปลดล็อกแก้ย้อนหลังเกิน 1 วันเมื่อจำเป็น</li>
+                <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b>
+                  (1) เปลี่ยนภาคเรียนในแท็บ <b>เวลาและเกณฑ์</b> →
+                  (2) อัปเดตรายชื่อ/ห้อง/หอ/น้ำหนัก/ยาในชีต <code>StudentData</code> แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b> →
+                  (3) ตั้งชุดเวรครูและกดสร้างรอบเวรทั้งเทอมในแท็บ <b>ตารางเวรหอ</b></li>
+                <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ให้พยาบาลและธุรการกดส่งออกไฟล์ Excel เก็บสำรองก่อน แล้วแอดมินใช้ <b>เครื่องมือปิดปีการศึกษา (Year-End Archive)</b> ล้างข้อมูลรายวันปีเก่าออก เพื่อคุมให้ Firebase อยู่ในโควตาฟรี (50,000 Reads/วัน) ตลอดไป</li>
+              </ul>
+            </section>
+
+            <!-- หมวด 3 -->
+            <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">3. คู่มือแก้ปัญหาหน้างาน (Troubleshooting Playbook)</h2>
+              <div class="overflow-x-auto">
+                <table class="w-full border-collapse text-[11px]">
+                  <thead>
+                    <tr class="bg-canvas">
+                      <th class="border border-line p-1.5 text-left">อาการที่พบ</th>
+                      <th class="border border-line p-1.5 text-left">สาเหตุที่พบบ่อย</th>
+                      <th class="border border-line p-1.5 text-left">วิธีแก้ไข</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">ครูเข้าสู่ระบบไม่ได้ ขึ้น "ยังไม่มีสิทธิ์"</td>
+                      <td class="border border-line p-1.5">ยังไม่ได้เพิ่มอีเมลในระบบ หรือครูเปิดผ่านแอป LINE</td>
+                      <td class="border border-line p-1.5">เพิ่มอีเมลในแท็บ <b>บุคลากร</b> (ตัวพิมพ์เล็กทั้งหมด) และให้ครูเปิดลิงก์ใน Chrome / Safari</td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">เคสพยาบาลขึ้นป้าย "รอส่งลงตาราง"</td>
+                      <td class="border border-line p-1.5">สัญญาณเน็ตหลุดตอนกดบันทึก หรือเพิ่งแก้ Code.gs แต่ไม่ได้ Deploy ใหม่</td>
+                      <td class="border border-line p-1.5">ระบบจะส่งซ้ำอัตโนมัติเมื่อเน็ตมา หรือกด <b>ส่งลงตารางซ้ำ</b> บนการ์ดเคส</td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">แก้ Code.gs แล้วเว็บยังได้ผลลัพธ์เดิม</td>
+                      <td class="border border-line p-1.5">กด Save อย่างเดียว ไม่ได้ออกเวอร์ชันใหม่</td>
+                      <td class="border border-line p-1.5">ใน Apps Script กด <b>Deploy → Manage deployments → รูปดินสอ → Version: New version → Deploy</b></td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">กราฟสถิติไม่ตรงกับจำนวนเคสจริง</td>
+                      <td class="border border-line p-1.5">มีการแก้ไขข้อมูลย้อนหลังในชีตโดยตรง</td>
+                      <td class="border border-line p-1.5">เข้า <b>ซิงก์ชีต → โซนซ่อมแซม</b> กด <b>สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</b></td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">รูปถ่ายนักเรียนไม่ขึ้น</td>
+                      <td class="border border-line p-1.5">โฟลเดอร์รูปใน Google Drive ยังไม่ได้แชร์สาธารณะ</td>
+                      <td class="border border-line p-1.5">ตั้งแชร์โฟลเดอร์รูปใน Drive เป็น <b>"ทุกคนที่มีลิงก์ → ผู้มีสิทธิ์อ่าน (Viewer)"</b></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- หมวด 4 -->
+            <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">4. เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือผู้ดูแลระบบ (Handover Checklist)</h2>
+              <p>เมื่อมีการโอนย้ายหรือเปลี่ยนผู้ดูแลระบบ ให้แอดมินเก่าดำเนินการ <b>ครบทั้ง 5 ข้อ</b> ก่อนถอนสิทธิ์ตัวเองออก:</p>
+              <ol class="list-decimal pl-4 space-y-1.5">
+                <li><b>สิทธิ์ในตัวเว็บแอป:</b> เพิ่มอีเมลแอดมินใหม่ในแท็บ <b>บุคลากร</b> และติ๊กตำแหน่ง <b>ผู้ดูแลระบบ</b></li>
+                <li><b>สิทธิ์ฐานข้อมูล (Firebase Console):</b> เข้า <i>Project Settings → Users and permissions</i> → เพิ่มอีเมลแอดมินใหม่เป็นระดับ <b>Owner</b></li>
+                <li><b>สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่ (หรือโอน Transfer Ownership)</li>
+                <li><b>สิทธิ์ Google Sheets & Drive:</b> แชร์สิทธิ์ <b>Editor</b> บนไฟล์ <code>StudentData</code>, ชีตเรือนพยาบาล และโฟลเดอร์รูปถ่ายนักเรียนให้บัญชีแอดมินใหม่</li>
+                <li><b>โอนการทำงาน Google Apps Script (สำคัญ):</b> ให้แอดมินใหม่เปิดไฟล์ชีต → เมนู <i>ส่วนขยาย → Apps Script</i> → กด <b>Deploy → New deployment</b> (เลือก Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → คัดลอก URL ใหม่มาวางในหน้า <b>ซิงก์ชีต → ตั้งค่าการเชื่อมต่อขั้นสูง</b> และสั่งรันฟังก์ชัน <code>setupAutoSyncTriggers</code> 1 ครั้งด้วยบัญชีใหม่</li>
+              </ol>
+            </section>
+
+            <!-- หมวด 5 -->
+            <section class="manual-break p-4 rounded-2xl border border-rose-200 bg-rose-50/60 space-y-1.5">
+              <h2 class="font-display font-bold text-sm text-rose-900 border-b border-rose-200 pb-1">5. ข้อห้ามสำคัญ (Do's & Don'ts)</h2>
+              <ul class="list-disc pl-4 space-y-1 text-rose-950">
+                <li><b>ห้ามลบหรือเปลี่ยนชื่อแท็บและชื่อหัวคอลัมน์</b> ในแท็บ <code>StudentData</code>, <code>StaffData</code>, <code>บันทึกเจ็บป่วย_App</code> และ <code>PathogenLogs</code></li>
+                <li><b>ห้ามลบแท็บ <code>บันทึกเจ็บป่วย</code> เดิม</b> (ระบบใช้อ่านประวัติย้อนหลังเท่านั้น ไม่เขียนทับ)</li>
+                <li><b>ห้ามวางทับ <code>firebaseConfig</code></b> ใน <code>js/firebase-core.js</code> ด้วยค่าตัวอย่างเมื่ออัปโหลดไฟล์ใหม่ขึ้น GitHub</li>
+                <li><b>ห้ามเปลี่ยนสถานะ OAuth Consent Screen</b> ใน Google Cloud กลับเป็น <i>Testing</i> (ต้องคงไว้ที่ <i>In production</i> เพื่อให้ครูล็อกอินได้ทุกคน)</li>
+                <li><b>ห้ามถอดสิทธิ์ Owner ของแอดมินเก่า</b> จนกว่าแอดมินใหม่จะทดสอบล็อกอิน Firebase, GitHub และทดสอบกดปุ่ม "ทดสอบเชื่อมต่อชีต" ผ่านเรียบร้อยแล้ว</li>
+              </ul>
+            </section>
+          </div>
+        `;
+      },
+
+      openAdminManualSheet() {
+        const html = this.buildAdminManualHTML();
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือดูแลระบบ & ส่งมอบงานแอดมิน</h3>
+              <p class="text-xs text-muted">อ่านง่ายสำหรับแอดมินมือใหม่ · สั่งพิมพ์เป็น PDF เข้าแฟ้มได้ทันที</p>
+            </div>
+            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="p-4 bg-canvas overflow-y-auto flex-1">${html}</div>
+          <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
+            <button onclick="APP.closeSheet(true)" class="px-4 h-12 rounded-2xl bg-canvas border border-line font-semibold text-xs">ปิด</button>
+            <button onclick="APP.printAdminManual()" class="flex-1 h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm">
+              <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
+            </button>
+          </div>
+        `, false, true);
+      },
+
+      printAdminManual() {
+        const area = document.getElementById('manualPrintArea');
+        if (!area) return;
+        area.innerHTML = this.buildAdminManualHTML();
+        document.body.classList.add('printing-manual');
+        const cleanup = () => {
+          document.body.classList.remove('printing-manual');
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        setTimeout(() => {
+          window.print();
+          setTimeout(cleanup, 1500);
+        }, 120);
       },
 
       async manualFlushRetryQueue() {
