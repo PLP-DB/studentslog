@@ -1,13 +1,11 @@
 /**
- * js/role-gov.js (v3)
+ * js/role-gov.js (v4)
  * หน้างานจริงของ ผู้บริหาร (exec) · ครูธุรการ (clerk) · ครูทั่วไป (general)
- * - ประหยัดโควตา: โหลดสถิติสุขภาพผู้บริหารด้วย getCollectionOnce + แคช
- * - แก้ช่องค้นหารายชื่อนักเรียนไม่ให้หลุดโฟกัสขณะพิมพ์
  */
 import { FB } from './firebase-core.js';
 import {
-  DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, formatThaiDate,
-  avatarHTML, dormTagHTML, sortStudentsMap, parseKnownMultiSelect
+  DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, addDaysISO, formatThaiDate,
+  avatarHTML, dormTagHTML, sortStudentsMap, parseKnownMultiSelect, renderDatePickerBarHTML
 } from './shared-utils.js';
 
 export const GovRole = {
@@ -63,6 +61,16 @@ export const GovRole = {
         }));
       });
     }
+  },
+
+  changeDate(delta) {
+    this.pickDate(addDaysISO(this.dateISO, delta));
+  },
+
+  pickDate(newISO) {
+    if (!newISO || newISO === this.dateISO) return;
+    this.dateISO = newISO;
+    this.subscribeAll();
   },
 
   async ensureExecCasesLoaded(forceRefresh = false) {
@@ -153,9 +161,16 @@ export const GovRole = {
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
+        ${renderDatePickerBarHTML({
+          dateISO: this.dateISO,
+          onDeltaCall: 'window.ROLE_GOV.changeDate',
+          onPickCall: 'window.ROLE_GOV.pickDate',
+          accentColor: th.main
+        })}
+
         <section class="text-white rounded-[26px] p-5 shadow-card space-y-4" style="background:linear-gradient(145deg,${th.main},${th.dark});">
           <div>
-            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ยอดนักเรียนวันนี้ (เฉพาะตัวเลข)</span>
+            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ยอดนักเรียน (เฉพาะตัวเลข)</span>
             <p class="font-display font-bold text-4xl pt-2 leading-none">${t.presentTotal} <span class="text-sm font-sans font-normal text-white/85">/ ${t.grandTotal} คน</span></p>
             <p class="text-white/85 mt-1">${formatThaiDate(this.dateISO, true)} · หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
           </div>
@@ -191,9 +206,16 @@ export const GovRole = {
     const t = this.getTotals();
     root.innerHTML = `
       <div class="space-y-4 text-xs">
+        ${renderDatePickerBarHTML({
+          dateISO: this.dateISO,
+          onDeltaCall: 'window.ROLE_GOV.changeDate',
+          onPickCall: 'window.ROLE_GOV.pickDate',
+          accentColor: '#3B5B8C'
+        })}
+
         <section class="text-white rounded-[26px] p-5 shadow-card space-y-4" style="background:linear-gradient(145deg,#3B5B8C,#274066);">
           <div>
-            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="school" class="w-3.5 h-3.5"></i> ภาพรวมทั้งโรงเรียนวันนี้</span>
+            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="school" class="w-3.5 h-3.5"></i> ภาพรวมทั้งโรงเรียน</span>
             <p class="font-display font-bold text-4xl pt-2 leading-none">${t.presentTotal} <span class="text-sm font-sans font-normal text-white/85">/ ${t.grandTotal} คน</span></p>
             <p class="text-white/85 mt-1">${formatThaiDate(this.dateISO, true)} · หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
           </div>
@@ -231,7 +253,7 @@ export const GovRole = {
 
   renderExecHealth(root) {
     if (!this.casesLoaded) {
-      root.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-xs text-muted">กำลังโหลดสถิติสุขภาพจากฐานข้อมูล...</div>';
+      root.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-xs text-muted">กำลังโหลดข้อมูลสถิติสุขภาพ...</div>';
       this.ensureExecCasesLoaded(false);
       return;
     }

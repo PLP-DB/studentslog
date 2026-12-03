@@ -1,20 +1,20 @@
 /**
- * js/role-duty.js (v3)
+ * js/role-duty.js (v4)
  * หน้างานจริงของ ครูเวรประจำวัน และ ครูกีฬาปรับพฤติกรรม
- * - แก้ปัญหาช่องค้นหาหลุดโฟกัสขณะพิมพ์ในทั้งหน้าป้อมยามและแผงเพิ่มเด็กกีฬาเย็น
  */
 import { FB } from './firebase-core.js';
 import { addDoc, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, ATK_DISEASES, esc, getDorm, todayISO, nowHHMM, formatThaiDate,
-  avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap
+  DORMS, ATK_DISEASES, esc, getDorm, todayISO, nowHHMM, addDaysISO, formatThaiDate,
+  avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap,
+  renderDatePickerBarHTML, showUndoToast
 } from './shared-utils.js';
 
 export const DutyRole = {
   app: null,
   isSportOnly: false,
   dateISO: todayISO(),
-  tab: 'gate',
+  tab: 'dorms',   // ค่าเริ่มต้นครูเวรประจำวันคือ "รับส่ง 6 หอ"
   gateMode: 'in',
   search: '',
   dayStudents: [],
@@ -29,7 +29,7 @@ export const DutyRole = {
     this.app = app;
     this.isSportOnly = isSportOnly;
     this.dateISO = todayISO();
-    this.tab = isSportOnly ? 'sport' : 'gate';
+    this.tab = isSportOnly ? 'sport' : 'dorms';
     this.subscribeAll();
   },
 
@@ -63,6 +63,16 @@ export const DutyRole = {
     }));
   },
 
+  changeDate(delta) {
+    this.pickDate(addDaysISO(this.dateISO, delta));
+  },
+
+  pickDate(newISO) {
+    if (!newISO || newISO === this.dateISO) return;
+    this.dateISO = newISO;
+    this.subscribeAll();
+  },
+
   getTheme() {
     if (this.isSportOnly) {
       return { main: '#C86A2B', dark: '#9B4D1A', soft: '#FDF4ED', border: '#F6DAC5', title: 'ครูกีฬาปรับพฤติกรรม', icon: 'footprints' };
@@ -80,9 +90,10 @@ export const DutyRole = {
       return r && (r.status === 'PRESENT' || r.status === 'LATE') && !r.dismissed && !r.earlyLeave;
     }).length;
 
+    // สลับเอา "รับส่ง 6 หอ" ขึ้นมาก่อน "ป้อมยาม"
     return [
-      { id: 'gate', label: 'ป้อมยาม', icon: 'shield-check', badge: pendingGateOut },
       { id: 'dorms', label: 'รับส่ง 6 หอ', icon: 'building-2', badge: 0 },
+      { id: 'gate', label: 'ป้อมยาม', icon: 'shield-check', badge: pendingGateOut },
       { id: 'sport', label: 'กีฬาเย็น', icon: 'footprints', badge: (this.sportDoc?.entries || []).filter(e => !e.sentToDorm).length }
     ];
   },
@@ -90,11 +101,92 @@ export const DutyRole = {
   getFixedBarConfig() { return null; },
 
   render(root) {
-    if (this.tab === 'gate') this.renderGateTab(root);
-    else if (this.tab === 'dorms') this.renderDormsHandoffTab(root);
-    else this.renderSportTab(root);
+    const th = this.getTheme();
+    root.innerHTML = `
+      <div class="space-y-4">
+        ${renderDatePickerBarHTML({
+          dateISO: this.dateISO,
+          onDeltaCall: 'window.ROLE_DUTY.changeDate',
+          onPickCall: 'window.ROLE_DUTY.pickDate',
+          accentColor: th.main
+        })}
+        <div id="dutyTabMount"></div>
+      </div>
+    `;
+    const mount = document.getElementById('dutyTabMount');
+    if (this.tab === 'dorms') this.renderDormsHandoffTab(mount);
+    else if (this.tab === 'gate') this.renderGateTab(mount);
+    else this.renderSportTab(mount);
   },
 
+  /* ========================================================================
+   * แท็บ 1: รับส่งนักเรียนทั้ง 6 หอนอน (พร้อม Undo)
+   * ======================================================================== */
+  renderDormsHandoffTab(root) {
+    root.innerHTML = `
+      <div class="space-y-3 text-xs">
+        <div class="bg-white rounded-3xl border border-line p-4 shadow-card">
+          <h2 class="font-display font-bold text-base text-ink">รับส่งนักเรียนประจำทั้ง 6 หอนอน</h2>
+          <p class="text-muted mt-0.5">ยอดส่งกลับเย็นหักเด็กที่พักเรือนพยาบาลหรือกลับบ้านให้อัตโนมัติ</p>
+        </div>
+
+        ${DORMS.map(dm => {
+          const pub = this.dormPubMap[dm.id] || {};
+          const stList = this.dormStudentsMap[dm.id] || [];
+          const cnt = pub.counts || { total: stList.length, inSchool: stList.length, sick: 0, hospital: 0, atHome: 0 };
+          return `
+            <div class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3" style="border-left:5px solid ${dm.main};">
+              <div class="flex items-center justify-between gap-2">
+                <div>
+                  <h3 class="font-display font-bold text-sm text-ink">หอ${dm.full}</h3>
+                  <p class="${pub.confirmedMorning ? 'text-emerald-700' : 'text-amber-700 font-semibold'}">${pub.confirmedMorning ? `หอยืนยันแล้ว ${pub.confirmedAt} น.` : 'ครูหอยังไม่กดยืนยันรอบเช้า'}</p>
+                </div>
+                <span class="font-display font-bold text-xl" style="color:${dm.main};">${cnt.inSchool}/${cnt.total}</span>
+              </div>
+
+              <div class="grid grid-cols-2 gap-2">
+                <button onclick="window.ROLE_DUTY.handoffDorm('${dm.id}','morning',${!pub.confirmedMorning})" class="h-10 rounded-xl font-semibold ${pub.dutyReceivedMorning ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-800 text-white'}">
+                  ${pub.dutyReceivedMorning ? `รับเข้าเรียนแล้ว (${pub.dutyMorningAt})` : 'รับเข้าชั้นเรียนเช้า'}
+                </button>
+                <button onclick="window.ROLE_DUTY.handoffDorm('${dm.id}','evening',false)" class="h-10 rounded-xl font-semibold ${pub.dutySentEvening ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'text-white'}" style="${pub.dutySentEvening ? '' : `background:${dm.main};`}">
+                  ${pub.dutySentEvening ? `ส่งกลับหอแล้ว (${pub.dutyEveningAt})` : `ส่งกลับหอเย็น (${cnt.inSchool})`}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  },
+
+  async handoffDorm(dormId, period, unconfirmedFlag) {
+    const pub = this.dormPubMap[dormId] || {};
+    const now = nowHHMM();
+    const isMorning = period === 'morning';
+    const prevVal = isMorning
+      ? { dutyReceivedMorning: Boolean(pub.dutyReceivedMorning), dutyMorningAt: pub.dutyMorningAt || '' }
+      : { dutySentEvening: Boolean(pub.dutySentEvening), dutyEveningAt: pub.dutyEveningAt || '' };
+
+    const nextDone = isMorning ? !pub.dutyReceivedMorning : !pub.dutySentEvening;
+    const patch = isMorning
+      ? { dutyReceivedMorning: nextDone, dutyMorningAt: nextDone ? now : '' }
+      : { dutySentEvening: nextDone, dutyEveningAt: nextDone ? now : '' };
+
+    await FB.saveDocMerge(['dailyDormPublic', `${this.dateISO}_${dormId}`], { date: this.dateISO, dormId, ...patch });
+    if (isMorning && nextDone && unconfirmedFlag) {
+      await FB.logAudit(`รับเข้าชั้นเรียน หอ${getDorm(dormId).full} ตามยอดเดิม (ครูหอยังไม่ยืนยันรอบเช้า)`, true);
+    }
+
+    const lbl = `${nextDone ? '' : 'ยกเลิก'}${isMorning ? 'รับเข้าชั้นเรียน' : 'ส่งกลับหอ'} หอ${getDorm(dormId).short}`;
+    showUndoToast(lbl, async () => {
+      await FB.saveDocMerge(['dailyDormPublic', `${this.dateISO}_${dormId}`], { date: this.dateISO, dormId, ...prevVal });
+      this.app.toast('ย้อนกลับสถานะรับส่งหอแล้วค่ะ', 'info');
+    });
+  },
+
+  /* ========================================================================
+   * แท็บ 2: ป้อมยาม (รับเข้าเช้า + ส่งกลับเย็น + Undo 2 ชั้น)
+   * ======================================================================== */
   filterGateDomList(qVal) {
     this.search = qVal;
     const q = qVal.trim().toLowerCase();
@@ -115,20 +207,22 @@ export const DutyRole = {
       const r = recs[st.id];
       return r && ['PRESENT','LATE'].includes(r.status) && !r.dismissed && !r.earlyLeave && !r.inInfirmary;
     });
+    const dismissedList = this.dayStudents.filter(st => {
+      const r = recs[st.id];
+      return r && (r.dismissed || r.earlyLeave);
+    });
 
     const baseList = this.gateMode === 'out' ? waitingOut : this.dayStudents;
 
     root.innerHTML = `
       <div class="space-y-4">
         <section class="text-white rounded-[26px] p-5 shadow-card space-y-3" style="background:linear-gradient(145deg,#3B5B8C,#274066);">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">
-                <i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ป้อมยาม · นักเรียนไป-กลับ
-              </span>
-              <h2 class="font-display font-bold text-2xl pt-2 leading-none">${presentCnt} <span class="text-sm font-sans font-normal text-white/85">/ ${this.dayStudents.length} คน มาเรียน</span></h2>
-              <p class="text-xs text-white/85 mt-1">${formatThaiDate(this.dateISO, true)} · มาสาย ${lateCnt} คน · รอกลับเย็น ${waitingOut.length} คน</p>
-            </div>
+          <div>
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">
+              <i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ป้อมยาม · นักเรียนไป-กลับ
+            </span>
+            <h2 class="font-display font-bold text-2xl pt-2 leading-none">${presentCnt} <span class="text-sm font-sans font-normal text-white/85">/ ${this.dayStudents.length} คน มาเรียน</span></h2>
+            <p class="text-xs text-white/85 mt-1">มาสาย ${lateCnt} คน · รอกลับเย็น ${waitingOut.length} คน · รับกลับแล้ว ${dismissedList.length} คน</p>
           </div>
 
           <div class="bg-white/15 p-1 rounded-2xl grid grid-cols-2 gap-1 text-xs">
@@ -137,7 +231,6 @@ export const DutyRole = {
           </div>
         </section>
 
-        <!-- ช่องค้นหาแยกจากกล่องรายการเพื่อไม่ให้หลุดโฟกัส -->
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
           <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DUTY.filterGateDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
@@ -176,6 +269,25 @@ export const DutyRole = {
             `;
           }).join('') || '<div class="bg-white rounded-3xl border border-line p-8 text-center text-xs text-muted">ไม่มีรายชื่อในรายการนี้ค่ะ</div>'}
         </section>
+
+        <!-- ชั้นที่ 2 ของ Undo: รายชื่อที่รับกลับแล้ววันนี้ พร้อมปุ่มยกเลิก -->
+        ${this.gateMode === 'out' && dismissedList.length ? `
+          <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5 text-xs">
+            <h3 class="font-display font-bold text-sm text-ink">รับกลับแล้ววันนี้ (${dismissedList.length} คน)</h3>
+            ${dismissedList.map(st => {
+              const r = recs[st.id] || {};
+              return `
+                <div class="p-2.5 rounded-2xl bg-canvas border border-line flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-semibold text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                    <p class="text-muted">${esc(st.className)} · ${r.earlyLeave ? `กลับก่อนเวลา ${r.earlyLeaveAt || ''}` : `รับกลับ ${r.dismissedAt || ''} น.`}</p>
+                  </div>
+                  <button onclick="window.ROLE_DUTY.undoDismissDayStudent('${esc(st.id)}')" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-rose-200 text-rose-600 font-semibold">ยกเลิก</button>
+                </div>
+              `;
+            }).join('')}
+          </section>
+        ` : ''}
       </div>
     `;
   },
@@ -185,6 +297,7 @@ export const DutyRole = {
     const old = this.gateDoc?.records?.[sid] || {};
     this.gateSheetDraft = {
       sid,
+      wasArrived: ['PRESENT', 'LATE', 'ABSENT_POS'].includes(old.status),
       medReceived: old.medReceived ?? ((st.noonMeds || []).length > 0),
       bagOk: old.bagOk ?? true,
       bodyOk: old.bodyOk ?? true,
@@ -248,8 +361,9 @@ export const DutyRole = {
           ` : ''}
         </div>
       </div>
-      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-        <button onclick="window.ROLE_DUTY.confirmGateCheckin(false)" class="w-full h-12 rounded-2xl bg-slate-800 text-white font-display font-bold text-sm">บันทึกรับเข้าโรงเรียน</button>
+      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
+        ${d.wasArrived ? `<button onclick="window.ROLE_DUTY.cancelGateCheckin('${esc(st.id)}')" class="h-12 px-4 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs">ยกเลิกรับเข้า</button>` : ''}
+        <button onclick="window.ROLE_DUTY.confirmGateCheckin(false)" class="flex-1 h-12 rounded-2xl bg-slate-800 text-white font-display font-bold text-sm">บันทึกรับเข้าโรงเรียน</button>
       </div>
     `, false);
   },
@@ -261,9 +375,22 @@ export const DutyRole = {
     this.renderGateCheckinSheet(this.dayStudents.find(x => x.id === sid));
   },
 
+  async cancelGateCheckin(sid) {
+    const st = this.dayStudents.find(x => x.id === sid);
+    const resetRec = { status: '', arrivedAt: '', dismissed: false, earlyLeave: false, bodyOk: true, bodyNote: '' };
+    await FB.saveDocMerge(['dailyGate', this.dateISO], {
+      date: this.dateISO,
+      records: { [sid]: resetRec }
+    });
+    await this.syncDaySummary({ ...(this.gateDoc?.records || {}), [sid]: resetRec });
+    this.app.closeSheet(true);
+    this.app.toast(`ยกเลิกการรับเข้า (${st?.nickname || ''}) เป็นยังไม่มาแล้วค่ะ`, 'info');
+  },
+
   async confirmGateCheckin(allNormal) {
     const d = this.gateSheetDraft;
     const st = this.dayStudents.find(x => x.id === d.sid);
+    const prevRec = { ...(this.gateDoc?.records?.[st.id] || { status: '', arrivedAt: '' }) };
     const now = nowHHMM();
     const isLate = now > (this.app.getCfg().lateTime || '08:00');
 
@@ -285,15 +412,30 @@ export const DutyRole = {
 
     await this.syncDaySummary({ ...(this.gateDoc?.records || {}), [st.id]: record });
     this.app.closeSheet(true);
-    this.app.toast(`บันทึก ${st.nickname} (${record.status === 'LATE' ? 'มาสาย' : 'มาเรียน'}) แล้วค่ะ`, 'success');
+    showUndoToast(`รับเข้า ${st.nickname} (${record.status === 'LATE' ? 'มาสาย' : 'มาเรียน'}) แล้ว`, async () => {
+      await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [st.id]: prevRec } });
+      await this.syncDaySummary({ ...(this.gateDoc?.records || {}), [st.id]: prevRec });
+      this.app.toast(`ยกเลิกการรับเข้า ${st.nickname} แล้วค่ะ`, 'info');
+    });
   },
 
   async dismissDayStudent(sid) {
+    const st = this.dayStudents.find(x => x.id === sid);
     await FB.saveDocMerge(['dailyGate', this.dateISO], {
       date: this.dateISO,
       records: { [sid]: { dismissed: true, dismissedAt: nowHHMM() } }
     });
-    this.app.toast('บันทึกผู้ปกครองรับกลับแล้วค่ะ', 'success');
+    showUndoToast(`บันทึกผู้ปกครองรับ ${st?.nickname || ''} กลับแล้ว`, async () => {
+      await this.undoDismissDayStudent(sid);
+    });
+  },
+
+  async undoDismissDayStudent(sid) {
+    await FB.saveDocMerge(['dailyGate', this.dateISO], {
+      date: this.dateISO,
+      records: { [sid]: { dismissed: false, dismissedAt: '', earlyLeave: false, earlyLeaveAt: '' } }
+    });
+    this.app.toast('ดึงรายชื่อกลับเข้าคิวรอรับกลับแล้วค่ะ', 'info');
   },
 
   async syncDaySummary(records) {
@@ -307,55 +449,9 @@ export const DutyRole = {
     await updateDailySummaryDay(this.dateISO, { total: this.dayStudents.length, present, late, absent });
   },
 
-  renderDormsHandoffTab(root) {
-    root.innerHTML = `
-      <div class="space-y-3 text-xs">
-        <div class="bg-white rounded-3xl border border-line p-4 shadow-card">
-          <h2 class="font-display font-bold text-base text-ink">รับส่งนักเรียนประจำทั้ง 6 หอนอน</h2>
-          <p class="text-muted mt-0.5">ยอดส่งกลับเย็นจะหักเด็กที่พักเรือนพยาบาลหรือกลับบ้านให้อัตโนมัติ</p>
-        </div>
-
-        ${DORMS.map(dm => {
-          const pub = this.dormPubMap[dm.id] || {};
-          const stList = this.dormStudentsMap[dm.id] || [];
-          const cnt = pub.counts || { total: stList.length, inSchool: stList.length, sick: 0, hospital: 0, atHome: 0 };
-          return `
-            <div class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3" style="border-left:5px solid ${dm.main};">
-              <div class="flex items-center justify-between gap-2">
-                <div>
-                  <h3 class="font-display font-bold text-sm text-ink">หอ${dm.full}</h3>
-                  <p class="${pub.confirmedMorning ? 'text-emerald-700' : 'text-amber-700 font-semibold'}">${pub.confirmedMorning ? `หอยืนยันแล้ว ${pub.confirmedAt} น.` : 'ครูหอยังไม่กดยืนยันรอบเช้า'}</p>
-                </div>
-                <span class="font-display font-bold text-xl" style="color:${dm.main};">${cnt.inSchool}/${cnt.total}</span>
-              </div>
-
-              <div class="grid grid-cols-2 gap-2">
-                <button onclick="window.ROLE_DUTY.handoffDorm('${dm.id}','morning',${!pub.confirmedMorning})" class="h-10 rounded-xl font-semibold ${pub.dutyReceivedMorning ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-slate-800 text-white'}">
-                  ${pub.dutyReceivedMorning ? `รับเข้าเรียนแล้ว (${pub.dutyMorningAt})` : 'รับเข้าชั้นเรียนเช้า'}
-                </button>
-                <button onclick="window.ROLE_DUTY.handoffDorm('${dm.id}','evening',false)" class="h-10 rounded-xl font-semibold ${pub.dutySentEvening ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'text-white'}" style="${pub.dutySentEvening ? '' : `background:${dm.main};`}">
-                  ${pub.dutySentEvening ? `ส่งกลับหอแล้ว (${pub.dutyEveningAt})` : `ส่งกลับหอเย็น (${cnt.inSchool})`}
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    `;
-  },
-
-  async handoffDorm(dormId, period, unconfirmedFlag) {
-    const now = nowHHMM();
-    const patch = period === 'morning'
-      ? { dutyReceivedMorning: true, dutyMorningAt: now }
-      : { dutySentEvening: true, dutyEveningAt: now };
-    await FB.saveDocMerge(['dailyDormPublic', `${this.dateISO}_${dormId}`], { date: this.dateISO, dormId, ...patch });
-    if (period === 'morning' && unconfirmedFlag) {
-      await FB.logAudit(`รับเข้าชั้นเรียน หอ${getDorm(dormId).full} ตามยอดเดิม (ครูหอยังไม่ยืนยันรอบเช้า)`, true);
-    }
-    this.app.toast(`บันทึก${period === 'morning' ? 'รับเข้าชั้นเรียน' : 'ส่งกลับหอนอน'} หอ${getDorm(dormId).short} แล้วค่ะ`, 'success');
-  },
-
+  /* ========================================================================
+   * แท็บ 3: กีฬาปรับพฤติกรรมเย็น (กล่องค้นหาโหมด tall + ปุ่ม Undo & ลบผิดคน)
+   * ======================================================================== */
   renderSportTab(root) {
     const entries = this.sportDoc?.entries || [];
     const active = entries.filter(e => !e.sentToDorm);
@@ -364,14 +460,12 @@ export const DutyRole = {
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         <section class="text-white rounded-[26px] p-5 shadow-card space-y-3" style="background:linear-gradient(145deg,#C86A2B,#9B4D1A);">
-          <div class="flex items-start justify-between">
-            <div>
-              <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">
-                <i data-lucide="footprints" class="w-3.5 h-3.5"></i> กีฬาปรับพฤติกรรมเย็น
-              </span>
-              <h2 class="font-display font-bold text-2xl pt-2 leading-none">${entries.length} คน <span class="text-sm font-sans font-normal text-white/85">ลงสนามวันนี้</span></h2>
-              <p class="text-xs text-white/85 mt-1">อยู่ในสนาม ${active.length} คน · ส่งกลับหอแล้ว ${returned.length} คน</p>
-            </div>
+          <div>
+            <span class="inline-flex items-center gap-1.5 text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-full">
+              <i data-lucide="footprints" class="w-3.5 h-3.5"></i> กีฬาปรับพฤติกรรมเย็น
+            </span>
+            <h2 class="font-display font-bold text-2xl pt-2 leading-none">${entries.length} คน <span class="text-sm font-sans font-normal text-white/85">ลงสนามวันนี้</span></h2>
+            <p class="text-xs text-white/85 mt-1">อยู่ในสนาม ${active.length} คน · ส่งกลับหอแล้ว ${returned.length} คน</p>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <button onclick="window.ROLE_DUTY.openAddSportSheet()" class="h-11 rounded-2xl bg-white text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-95 transition">
@@ -395,12 +489,15 @@ export const DutyRole = {
                     <span class="px-2 py-0.5 rounded-lg font-semibold text-[11px]" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>
                   </div>
                 </div>
-                ${e.dormConfirmed
-                  ? '<span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-semibold shrink-0">เข้าหอแล้ว ✓</span>'
-                  : e.sentToDorm
-                    ? '<span class="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 font-semibold shrink-0">รอหอกดรับ</span>'
-                    : `<button onclick="window.ROLE_DUTY.sendOneSportToDorm('${esc(e.studentId)}')" class="px-3 py-1.5 rounded-xl bg-orange-600 text-white font-semibold shrink-0">ส่งกลับหอ</button>`
-                }
+                <div class="flex items-center gap-1.5 shrink-0">
+                  ${e.dormConfirmed
+                    ? '<span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-semibold">เข้าหอแล้ว ✓</span>'
+                    : e.sentToDorm
+                      ? `<button onclick="window.ROLE_DUTY.undoSendOneSport('${esc(e.studentId)}')" class="px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 font-semibold">รอหอกดรับ · ยกเลิก</button>`
+                      : `<button onclick="window.ROLE_DUTY.sendOneSportToDorm('${esc(e.studentId)}')" class="px-3 py-1.5 rounded-xl bg-orange-600 text-white font-semibold">ส่งกลับหอ</button>
+                         <button onclick="window.ROLE_DUTY.removeStudentFromSport('${esc(e.studentId)}')" class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>`
+                  }
+                </div>
               </div>
             `;
           }).join('') || '<div class="bg-white rounded-3xl border border-line p-8 text-center text-muted">ยังไม่มีนักเรียนลงสนามกีฬาเย็นวันนี้ค่ะ</div>'}
@@ -409,7 +506,7 @@ export const DutyRole = {
     `;
   },
 
-  /* แผงเพิ่มเด็กกีฬาเย็น: แยก <input> ออกจากกล่องผลลัพธ์เพื่อให้พิมพ์ต่อเนื่องได้ไม่เด้งหลุด */
+  /* เปิดแบบ tall (88dvh) และตรึงช่องค้นหาไว้ด้านบนสุด เพื่อไม่ให้กล่องหดโดนคีย์บอร์ดบัง */
   openAddSportSheet() {
     this.sportAddSearch = '';
     this.app.openSheet(`
@@ -417,11 +514,11 @@ export const DutyRole = {
         <h3 class="font-display font-bold text-base text-ink">เพิ่มนักเรียนเข้ากีฬาเย็น</h3>
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <div class="p-4 space-y-2.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+      <div class="px-4 pt-3 pb-2 bg-white border-b border-line/60 shrink-0">
         <input type="text" value="" oninput="window.ROLE_DUTY.updateAddSportList(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-        <div id="dutySportAddList" class="space-y-2"></div>
       </div>
-    `, false);
+      <div id="dutySportAddList" class="p-4 space-y-2 overflow-y-auto flex-1 text-xs sheet-safe-pb"></div>
+    `, false, true);
     this.updateAddSportList('');
   },
 
@@ -432,10 +529,10 @@ export const DutyRole = {
     const allBoarders = DORMS.flatMap(dm => this.dormStudentsMap[dm.id] || []);
     const existingIds = new Set((this.sportDoc?.entries || []).map(e => e.studentId));
     const q = qVal.trim().toLowerCase();
-    const list = allBoarders.filter(st => !existingIds.has(st.id) && (!q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q))).slice(0, 30);
+    const list = allBoarders.filter(st => !existingIds.has(st.id) && (!q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q))).slice(0, 35);
 
     box.innerHTML = list.map(st => `
-      <button onclick="window.ROLE_DUTY.addStudentToSport('${esc(st.id)}','${esc(st.dormId)}')" class="w-full p-3 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
+      <button onclick="window.ROLE_DUTY.addStudentToSport('${esc(st.id)}','${esc(st.dormId)}')" class="w-full p-3 rounded-2xl bg-white border border-line flex items-center justify-between text-left active:scale-[0.99] transition">
         <div><p class="font-semibold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div>
         <span class="px-2.5 py-1 rounded-xl bg-orange-50 text-orange-700 font-semibold">+ เพิ่ม</span>
       </button>
@@ -446,24 +543,52 @@ export const DutyRole = {
   async addStudentToSport(sid, dormId) {
     const st = (this.dormStudentsMap[dormId] || []).find(x => x.id === sid);
     if (!st) return;
-    const entries = [...(this.sportDoc?.entries || []), {
+    const prev = [...(this.sportDoc?.entries || [])];
+    const entries = [...prev, {
       studentId: st.id, nickname: st.nickname, fullNameNoTitle: st.fullNameNoTitle,
       className: st.className, dormId: st.dormId, joinedAt: nowHHMM(), sentToDorm: false, dormConfirmed: false
     }];
     await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
-    this.app.toast(`เพิ่ม ${st.nickname} ลงสนามกีฬาเย็นแล้วค่ะ`, 'success');
     this.updateAddSportList(this.sportAddSearch);
+    showUndoToast(`เพิ่ม ${st.nickname} ลงสนามแล้ว`, async () => {
+      await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries: prev });
+      this.updateAddSportList(this.sportAddSearch);
+    });
+  },
+
+  async removeStudentFromSport(sid) {
+    const prev = [...(this.sportDoc?.entries || [])];
+    const removed = prev.find(e => e.studentId === sid);
+    const entries = prev.filter(e => e.studentId !== sid);
+    await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
+    showUndoToast(`นำ ${removed?.nickname || ''} ออกจากสนามแล้ว`, async () => {
+      await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries: prev });
+    });
   },
 
   async sendOneSportToDorm(sid) {
-    const entries = (this.sportDoc?.entries || []).map(e => e.studentId === sid ? { ...e, sentToDorm: true, sentAt: nowHHMM() } : e);
+    const prev = [...(this.sportDoc?.entries || [])];
+    const target = prev.find(e => e.studentId === sid);
+    const entries = prev.map(e => e.studentId === sid ? { ...e, sentToDorm: true, sentAt: nowHHMM() } : e);
     await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
-    this.app.toast('แจ้งส่งกลับหอนอนแล้วค่ะ', 'success');
+    showUndoToast(`แจ้งส่ง ${target?.nickname || ''} กลับหอแล้ว`, async () => {
+      await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries: prev });
+    });
+  },
+
+  async undoSendOneSport(sid) {
+    const entries = (this.sportDoc?.entries || []).map(e => e.studentId === sid ? { ...e, sentToDorm: false, sentAt: '' } : e);
+    await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
+    this.app.toast('ยกเลิกการส่งกลับหอแล้วค่ะ', 'info');
   },
 
   async sendAllSportToDorms() {
-    const entries = (this.sportDoc?.entries || []).map(e => ({ ...e, sentToDorm: true, sentAt: e.sentAt || nowHHMM() }));
+    const prev = [...(this.sportDoc?.entries || [])];
+    const entries = prev.map(e => ({ ...e, sentToDorm: true, sentAt: e.sentAt || nowHHMM() }));
     await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
-    this.app.toast('แจ้งส่งกลับหอนอนครบทุกคนแล้วค่ะ', 'success');
+    showUndoToast('แจ้งส่งกลับหอนอนครบทุกคนแล้ว', async () => {
+      await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries: prev });
+      this.app.toast('ยกเลิกการส่งกลับหอทั้งหมดแล้วค่ะ', 'info');
+    });
   }
 };

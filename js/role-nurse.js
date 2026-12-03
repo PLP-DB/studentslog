@@ -1,23 +1,18 @@
 /**
- * js/role-nurse.js (v3)
+ * js/role-nurse.js (v4)
  * หน้างานจริงของ ครูพยาบาล (4 แท็บ: คัดกรองเช้า · เรือนพยาบาล · เฝ้าระวังโรค · สถิติและยา)
- * - ปุ่มแก้ไขคิวเรียกมาเรือนพยาบาล (เหตุผล / เวลานัด / ยกเลิกคิว)
- * - ปุ่มลบเคสเรือนพยาบาล พร้อมแจ้งเตือนชัดเจนว่าลบเฉพาะในแอป (เคสเก่า) หรือลบทั้งในแอปและแท็บ "บันทึกเจ็บป่วย_App"
- * - ป้ายสถานะซิงก์ชีต ("ลงชีต_App แล้ว" / "ส่งลงชีตไม่สำเร็จ") + ปุ่มส่งลงชีตซ้ำทันที
- * - โหลดรายชื่อครูผู้ส่งต่อจาก config/staffDirectory (คอลัมน์ G)
- * - จับคู่กลุ่มอาการแบบไม่ตัดลูกน้ำข้างใน (parseKnownMultiSelect)
- * - ประหยัดโควตา Read: ฟังสดเฉพาะวันที่เลือก + ใช้ getCollectionOnce สำหรับกราฟสถิติ
- * - แก้ช่องค้นหาหลุดโฟกัสทุกจุด
  */
 import { FB } from './firebase-core.js';
-import { addDoc, collection, serverTimestamp, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { addDoc, collection, doc, getDoc, serverTimestamp, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, ATK_DISEASES, INFIRMARY_STATUSES, INFIRMARY_REFERRALS, DEFAULT_SYMPTOMS,
   THAI_MONTHS_FULL, THAI_MONTHS_SHORT,
   esc, getDorm, todayISO, nowHHMM, addDaysISO, formatThaiDate, getWeekId,
   avatarHTML, dormTagHTML, exportCardAsPng, sortStudentsMap, minSleepByAge,
-  parseKnownMultiSelect
+  parseKnownMultiSelect, renderDatePickerBarHTML, openEmergencyCardSheet
 } from './shared-utils.js';
+
+const RECENT_SENDERS_KEY = 'plp_recent_senders_v4';
 
 export const NurseRole = {
   app: null,
@@ -31,15 +26,16 @@ export const NurseRole = {
   collapsedCards: {},
   toggleSubTab: { transfer: 0, returned: 0 },
 
-  // ข้อมูลสดจาก Firestore (แบบประหยัดโควตา)
+  // ข้อมูลสดจากระบบ
   studentBuckets: {},
+  medBucketCache: {},
   dormPubMap: {},
   dormPrivMap: {},
   gateDoc: null,
   callsDoc: null,
-  dayCases: [],       // เฉพาะวันที่เลือก (onSnapshot)
-  todayCases: [],     // เฉพาะวันนี้ (สำหรับ Badge เมนูล่าง)
-  historyCases: [],   // โหลดครั้งเดียวสำหรับแท็บกราฟสถิติ (getCollectionOnce + cache)
+  dayCases: [],
+  todayCases: [],
+  historyCases: [],
   historyLoaded: false,
   pathogenLogs: [],
   sleepMap: {},
@@ -136,6 +132,42 @@ export const NurseRole = {
     } catch (err) {
       console.error('Load history cases error:', err);
     }
+  },
+
+  /* --- โหลดข้อมูลสุขภาพ/ยา On-Demand เพื่อเปิดการ์ดข้อมูลฉุกเฉินส่งต่อ รพ. --- */
+  async openEmergencyCardForStudent(sid) {
+    const st = this.getStu(sid);
+    if (!st) return this.app.toast('ไม่พบข้อมูลนักเรียนคนนี้ในระบบค่ะ', 'error');
+    const bKey = st.dormId || (st.studentType === 'เรียนตามบ้าน' ? 'homeschool' : 'day');
+    if (!this.medBucketCache[bKey]) {
+      try {
+        const snap = await getDoc(doc(FB.db, 'studentMedical', bKey));
+        this.medBucketCache[bKey] = snap.exists() ? (snap.data().items || {}) : {};
+      } catch (err) {
+        console.warn('Load studentMedical warning:', err);
+        this.medBucketCache[bKey] = {};
+      }
+    }
+    openEmergencyCardSheet(this.app, st, this.medBucketCache[bKey][sid] || {});
+  },
+
+  /* --- จำรายชื่อผู้ส่งต่อที่ใช้บ่อย 3 อันดับล่าสุด --- */
+  getRecentSenders() {
+    try {
+      const arr = JSON.parse(localStorage.getItem(RECENT_SENDERS_KEY) || '[]');
+      return Array.isArray(arr) ? arr.slice(0, 3) : [];
+    } catch (_) {
+      return [];
+    }
+  },
+
+  recordRecentSender(name) {
+    const clean = String(name || '').trim();
+    if (!clean || clean === 'นักเรียน' || clean === 'ผู้ปกครอง') return;
+    try {
+      const next = [clean, ...this.getRecentSenders().filter(x => x !== clean)].slice(0, 3);
+      localStorage.setItem(RECENT_SENDERS_KEY, JSON.stringify(next));
+    } catch (_) {}
   },
 
   destroyCharts() {
@@ -243,7 +275,7 @@ export const NurseRole = {
   },
 
   /* ========================================================================
-   * แท็บ 1: คัดกรองเช้า & จัดการ/แก้ไขคิวเรียกตัวส่ง LINE
+   * แท็บ 1: คัดกรองเช้า & จัดการคิวเรียกตัวส่ง LINE
    * ======================================================================== */
   renderTriageTab(root) {
     const candidates = this.getMorningCandidates();
@@ -280,7 +312,6 @@ export const NurseRole = {
           </div>
         </section>
 
-        <!-- คิวเรียกตัวที่เพิ่มไว้แล้ว (แก้ไขเหตุผล/เวลานัด/ยกเลิกคิวได้) -->
         ${waitingCalls.length ? `
           <section class="bg-white rounded-3xl border border-sky-200 p-4 shadow-card space-y-2.5">
             <h3 class="font-display font-bold text-sm text-sky-950">คิวเรียกมาเรือนพยาบาลวันนี้ (${waitingCalls.length} คน)</h3>
@@ -351,17 +382,12 @@ export const NurseRole = {
     this.app.toast(`เพิ่ม ${st.nickname} เข้าคิวเรียกตัวแล้วค่ะ`, 'success');
   },
 
-  /* --- แผงแก้ไขคิวเรียกมาเรือนพยาบาล --- */
   openEditCallSheet(callId) {
     const c = (this.callsDoc?.queue || []).find(x => x.id === callId);
     if (!c) return;
     this.editCallDraft = {
-      id: c.id,
-      nickname: c.nickname,
-      fullNameNoTitle: c.fullNameNoTitle,
-      className: c.className,
-      reason: c.reason || '',
-      appointmentNote: c.appointmentNote || ''
+      id: c.id, nickname: c.nickname, fullNameNoTitle: c.fullNameNoTitle,
+      className: c.className, reason: c.reason || '', appointmentNote: c.appointmentNote || ''
     };
     this.renderEditCallSheet();
   },
@@ -376,25 +402,25 @@ export const NurseRole = {
         </div>
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <div class="p-4 space-y-3 text-xs">
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
         <div>
           <label class="font-bold text-ink block mb-1.5">เหตุผล / อาการที่เรียกตัว</label>
           <div class="flex flex-wrap gap-1.5 mb-2">
             ${['ล้างแผลต่อเนื่อง','วัดไข้ซ้ำติดตามอาการ','ติดตามอาการจากเมื่อวาน','รับประทานยา/ตรวจอาการ'].map(r => `
-              <button type="button" onclick="window.ROLE_NURSE.editCallDraft.reason='${r}';window.ROLE_NURSE.renderEditCallSheet();" class="px-2.5 py-1 rounded-xl border font-semibold ${d.reason===r?'bg-sky-700 text-white border-transparent':'bg-canvas border-line text-ink'}">${r}</button>
+              <button type="button" onclick="window.ROLE_NURSE.editCallDraft.reason='${r}';document.getElementById('editCallReasonInp').value='${r}';" class="px-2.5 py-1 rounded-xl border font-semibold bg-canvas border-line text-ink">${r}</button>
             `).join('')}
           </div>
-          <input type="text" value="${esc(d.reason)}" oninput="window.ROLE_NURSE.editCallDraft.reason=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
+          <input id="editCallReasonInp" type="text" value="${esc(d.reason)}" oninput="window.ROLE_NURSE.editCallDraft.reason=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
         </div>
 
         <div>
-          <label class="font-bold text-ink block mb-1.5">เวลานัด / ช่วงเวลา (แสดงในภาพแจ้ง LINE)</label>
+          <label class="font-bold text-ink block mb-1.5">เวลานัด / ช่วงเวลา</label>
           <div class="flex flex-wrap gap-1.5 mb-2">
             ${['หลังเคารพธงชาติ','พักกลางวัน (12:00 น.)','หลังเลิกเรียน (16:00 น.)'].map(t => `
-              <button type="button" onclick="window.ROLE_NURSE.editCallDraft.appointmentNote='${t}';window.ROLE_NURSE.renderEditCallSheet();" class="px-2.5 py-1 rounded-xl border font-semibold ${d.appointmentNote===t?'bg-amber-600 text-white border-transparent':'bg-canvas border-line text-ink'}">${t}</button>
+              <button type="button" onclick="window.ROLE_NURSE.editCallDraft.appointmentNote='${t}';document.getElementById('editCallTimeInp').value='${t}';" class="px-2.5 py-1 rounded-xl border font-semibold bg-canvas border-line text-ink">${t}</button>
             `).join('')}
           </div>
-          <input type="text" value="${esc(d.appointmentNote)}" oninput="window.ROLE_NURSE.editCallDraft.appointmentNote=this.value;" placeholder="เช่น พักกลางวัน, คาบ 3..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
+          <input id="editCallTimeInp" type="text" value="${esc(d.appointmentNote)}" oninput="window.ROLE_NURSE.editCallDraft.appointmentNote=this.value;" placeholder="เช่น พักกลางวัน, คาบ 3..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
         </div>
       </div>
       <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
@@ -426,7 +452,7 @@ export const NurseRole = {
     this.app.toast('นำออกจากคิวเรียกตัวแล้วค่ะ', 'info');
   },
 
-  /* --- เพิ่มนัดติดตามเอง (แยก <input> ค้นหาออกจากรายการเพื่อไม่ให้หลุดโฟกัส) --- */
+  /* --- เพิ่มนัดติดตามเอง (โหมด tall + ช่องค้นหาตรึงด้านบน ไม่โดนคีย์บอร์ดบัง) --- */
   openManualCallSheet() {
     this.manualCallDraft = { search: '', sid: null, reason: '', appointmentNote: '' };
     this.renderManualCallSheet();
@@ -441,24 +467,28 @@ export const NurseRole = {
         <h3 class="font-display font-bold text-base text-ink">เพิ่มนัดติดตามอาการเอง</h3>
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-        ${!st ? `
+      ${!st ? `
+        <div class="px-4 pt-3 pb-2 bg-white border-b border-line/60 shrink-0">
           <input type="text" value="${esc(d.search)}" oninput="window.ROLE_NURSE.updateManualCallSearchList(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-          <div id="nurseManualCallList" class="space-y-2"></div>
-        ` : `
+        </div>
+        <div id="nurseManualCallList" class="p-4 space-y-2 overflow-y-auto flex-1 text-xs sheet-safe-pb"></div>
+      ` : `
+        <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
           <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between">
             <div><p class="font-bold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><p class="text-muted">${esc(st.className)} · ${esc(st.dormitory)}</p></div>
             <button onclick="window.ROLE_NURSE.manualCallDraft.sid=null;window.ROLE_NURSE.renderManualCallSheet();" class="text-sky-700 font-semibold">เปลี่ยนคน</button>
           </div>
           <div class="flex flex-wrap gap-1.5">
-            ${['ล้างแผลต่อเนื่อง','วัดไข้ซ้ำติดตามอาการ','ติดตามอาการจากเมื่อวาน'].map(r => `<button onclick="window.ROLE_NURSE.manualCallDraft.reason='${r}';window.ROLE_NURSE.renderManualCallSheet();" class="px-3 py-1.5 rounded-xl border font-semibold ${d.reason===r?'bg-sky-700 text-white border-transparent':'bg-canvas border-line text-ink'}">${r}</button>`).join('')}
+            ${['ล้างแผลต่อเนื่อง','วัดไข้ซ้ำติดตามอาการ','ติดตามอาการจากเมื่อวาน'].map(r => `<button type="button" onclick="window.ROLE_NURSE.manualCallDraft.reason='${r}';document.getElementById('manualCallReasonInp').value='${r}';" class="px-3 py-1.5 rounded-xl border font-semibold bg-canvas border-line text-ink">${r}</button>`).join('')}
           </div>
-          <input type="text" value="${esc(d.reason)}" oninput="window.ROLE_NURSE.manualCallDraft.reason=this.value;" placeholder="เหตุผลที่เรียกตัว..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
+          <input id="manualCallReasonInp" type="text" value="${esc(d.reason)}" oninput="window.ROLE_NURSE.manualCallDraft.reason=this.value;" placeholder="เหตุผลที่เรียกตัว..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
           <input type="text" value="${esc(d.appointmentNote)}" oninput="window.ROLE_NURSE.manualCallDraft.appointmentNote=this.value;" placeholder="เวลานัด (ถ้ามี เช่น พักกลางวัน)..." class="w-full h-10 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-        `}
-      </div>
-      ${st ? `<div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb"><button onclick="window.ROLE_NURSE.addToCallQueue('${esc(st.id)}',window.ROLE_NURSE.manualCallDraft.reason,window.ROLE_NURSE.manualCallDraft.appointmentNote);window.APP.closeSheet(true);" class="w-full h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm">เพิ่มเข้าคิวเรียกตัว</button></div>` : ''}
-    `, false);
+        </div>
+        <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
+          <button onclick="window.ROLE_NURSE.addToCallQueue('${esc(st.id)}',window.ROLE_NURSE.manualCallDraft.reason,window.ROLE_NURSE.manualCallDraft.appointmentNote);window.APP.closeSheet(true);" class="w-full h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm">เพิ่มเข้าคิวเรียกตัว</button>
+        </div>
+      `}
+    `, false, true);
 
     if (!st) this.updateManualCallSearchList(d.search);
   },
@@ -468,7 +498,7 @@ export const NurseRole = {
     const box = document.getElementById('nurseManualCallList');
     if (!box) return;
     const q = qVal.trim().toLowerCase();
-    const list = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 25);
+    const list = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 30);
     box.innerHTML = list.map(x => `
       <button onclick="window.ROLE_NURSE.manualCallDraft.sid='${esc(x.id)}';window.ROLE_NURSE.renderManualCallSheet();" class="w-full p-2.5 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
         <div><p class="font-semibold text-sm text-ink">${esc(x.nickname)} · ${esc(x.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(x.className)}</span>${dormTagHTML(x)}</div></div>
@@ -532,10 +562,15 @@ export const NurseRole = {
   },
 
   /* ========================================================================
-   * แท็บ 2: เรือนพยาบาล (เขียนลงแท็บ "บันทึกเจ็บป่วย_App" + ลบเคส + ส่งซ้ำ)
+   * แท็บ 2: เรือนพยาบาล (เลือกวันที่ปฏิทิน + การ์ดฉุกเฉิน + ภาษาคนทั่วไป)
    * ======================================================================== */
   changeDate(delta) {
-    this.selectedDate = addDaysISO(this.selectedDate, delta);
+    this.pickDate(addDaysISO(this.selectedDate, delta));
+  },
+
+  pickDate(newISO) {
+    if (!newISO || newISO === this.selectedDate) return;
+    this.selectedDate = newISO;
     this.subscribeSelectedDateCases();
     this.app.render();
   },
@@ -559,25 +594,23 @@ export const NurseRole = {
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        <div class="bg-white rounded-2xl border border-line p-1.5 flex items-center justify-between gap-1 shadow-2xs">
-          <button onclick="window.ROLE_NURSE.changeDate(-1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
-          <span class="font-display font-bold text-sm text-ink">${formatThaiDate(this.selectedDate, true)}</span>
-          <div class="flex items-center gap-1">
-            <button onclick="window.ROLE_NURSE.changeDate(1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
-            ${this.selectedDate !== todayISO() ? `<button onclick="window.ROLE_NURSE.selectedDate='${todayISO()}';window.ROLE_NURSE.subscribeSelectedDateCases();window.APP.render();" class="px-2.5 h-8 rounded-xl bg-sky-700 text-white font-semibold">วันนี้</button>` : ''}
-          </div>
-        </div>
+        ${renderDatePickerBarHTML({
+          dateISO: this.selectedDate,
+          onDeltaCall: 'window.ROLE_NURSE.changeDate',
+          onPickCall: 'window.ROLE_NURSE.pickDate',
+          accentColor: '#256F8A'
+        })}
 
         ${failedSyncCount ? `
-          <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 flex items-center justify-between gap-2">
-            <span>มี <b>${failedSyncCount} เคส</b> ที่บันทึกในแอปแล้วแต่ส่งลงชีต "บันทึกเจ็บป่วย_App" ไม่สำเร็จ (กดปุ่ม "ส่งลงชีตซ้ำ" ในการ์ดเคสด้านล่างค่ะ)</span>
+          <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-950 flex items-center justify-between gap-2">
+            <span>มี <b>${failedSyncCount} เคส</b> ที่รอส่งลงตาราง (ระบบจะส่งให้อัตโนมัติเมื่อสัญญาณพร้อม หรือกดส่งซ้ำในการ์ดเคสค่ะ)</span>
           </div>
         ` : ''}
 
         <section class="${isNearClose ? 'text-white' : 'bg-white border border-line text-ink'} rounded-[26px] p-4 shadow-card space-y-3" style="${isNearClose ? 'background:linear-gradient(145deg,#C94A4A,#992F2F);' : ''}">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <p class="font-semibold ${isNearClose ? 'text-white/90' : 'text-muted'}">${isNearClose ? `ใกล้ปิด ${this.app.getCfg().infirmaryCloseTime} น. · กรุณาปิดเคสให้เหลือ 0 คน` : 'ซิงก์ลงแท็บ "บันทึกเจ็บป่วย_App" อัตโนมัติ'}</p>
+              <p class="font-semibold ${isNearClose ? 'text-white/90' : 'text-muted'}">${isNearClose ? `ใกล้ปิด ${this.app.getCfg().infirmaryCloseTime} น. · กรุณาปิดเคสให้เหลือ 0 คน` : 'บันทึกลงระบบและตารางอัตโนมัติ'}</p>
               <p class="font-display font-bold text-3xl leading-none mt-1">${dl.daily.length} <span class="text-xs font-sans font-normal ${isNearClose?'text-white/85':'text-muted'}">เคสในวันที่เลือก</span></p>
             </div>
             <button onclick="window.ROLE_NURSE.openCaseForm(null)" class="shrink-0 h-10 px-3.5 rounded-2xl ${isNearClose ? 'bg-white text-ink' : 'bg-sky-700 text-white'} font-display font-bold text-xs flex items-center gap-1.5">
@@ -648,6 +681,7 @@ export const NurseRole = {
     const isTransfer = c.status === 'รอส่งต่อรพ.' || c.status === 'รอส่งต่อบ้าน';
     const syms = parseKnownMultiSelect(c.symptoms, this.app.getCfg().symptomsList || DEFAULT_SYMPTOMS);
     const syncFailed = !c.isLegacySheet && c.sheetSyncStatus === 'FAILED';
+    const syncPending = !c.isLegacySheet && c.sheetSyncStatus === 'PENDING';
 
     return `
       <div class="bg-white rounded-2xl border border-line p-3.5 space-y-2" style="border-left:4px solid ${card.accent};">
@@ -657,23 +691,26 @@ export const NurseRole = {
             <div class="flex flex-wrap items-center gap-1.5 text-muted mt-0.5">
               <span>${esc(c.className)} · ${esc(c.dormitory || '-')} · ${esc(c.time || '')} น.</span>
               ${c.isLegacySheet
-                ? '<span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px]">ประวัติแท็บเดิม</span>'
+                ? '<span class="px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 text-[10px]">ข้อมูลตารางเดิม</span>'
                 : syncFailed
-                  ? '<span class="px-1.5 py-0.2 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">ยังไม่ลงชีต</span>'
-                  : '<span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 text-[10px]">ลงชีต_App ✓</span>'
+                  ? '<span class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">รอส่งลงตาราง</span>'
+                  : syncPending
+                    ? '<span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10px]">กำลังส่งลงตาราง...</span>'
+                    : '<span class="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 text-[10px]">ลงตารางแล้ว ✓</span>'
               }
             </div>
           </div>
           <div class="flex items-center gap-1 shrink-0">
+            ${c.studentId ? `<button onclick="window.ROLE_NURSE.openEmergencyCardForStudent('${esc(c.studentId)}')" class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 flex items-center justify-center" title="ข้อมูลฉุกเฉินส่งต่อ รพ."><i data-lucide="ambulance" class="w-3.5 h-3.5"></i></button>` : ''}
             <button onclick="window.ROLE_NURSE.openCaseForm('${esc(c.id)}')" class="px-2.5 py-1 rounded-xl bg-canvas border border-line font-semibold text-ink">แก้ไข</button>
             <button onclick="window.ROLE_NURSE.confirmDeleteCase('${esc(c.id)}')" class="w-8 h-8 rounded-xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
           </div>
         </div>
 
         ${syncFailed ? `
-          <div class="p-2 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-[11px] text-rose-800">
-            <span class="truncate">ส่งลงชีตพลาด: ${esc(c.sheetSyncError || 'ตรวจสอบ GAS URL')}</span>
-            <button onclick="window.ROLE_NURSE.retrySheetSync('${esc(c.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold">ส่งลงชีตซ้ำ</button>
+          <div class="p-2 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-900">
+            <span class="truncate">${esc(c.sheetSyncError || 'รอสัญญาณเพื่อส่งลงตาราง')}</span>
+            <button onclick="window.ROLE_NURSE.retrySheetSync('${esc(c.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-amber-600 text-white font-bold">ส่งลงตารางซ้ำ</button>
           </div>
         ` : ''}
 
@@ -698,13 +735,13 @@ export const NurseRole = {
   async retrySheetSync(caseId) {
     const c = this.dayCases.find(x => x.id === caseId) || this.historyCases.find(x => x.id === caseId);
     if (!c) return;
-    this.app.toast('กำลังส่งข้อมูลลงแท็บ "บันทึกเจ็บป่วย_App" อีกครั้ง...', 'info');
+    this.app.toast('กำลังตรวจสอบและส่งข้อมูลลงตาราง...', 'info');
     const res = await FB.saveInfirmaryCase(c.id, c);
-    if (res.sheetOk) this.app.toast('ส่งข้อมูลลงชีตเรียบร้อยแล้วค่ะ', 'success');
-    else this.app.toast(`ส่งลงชีตไม่สำเร็จ: ${res.error}`, 'error');
+    if (res.sheetOk) this.app.toast('บันทึกลงตารางเรียบร้อยแล้วค่ะ', 'success');
+    else this.app.toast(`ส่งลงตารางไม่สำเร็จ: ${res.error}`, 'error');
   },
 
-  /* --- ลบเคสเรือนพยาบาล พร้อมคำเตือนขอบเขตการลบชัดเจน --- */
+  /* --- ลบเคสเรือนพยาบาล (ภาษาคนทั่วไป ชัดเจนเรื่องขอบเขตการลบ) --- */
   confirmDeleteCase(caseId) {
     const c = this.dayCases.find(x => x.id === caseId) || this.historyCases.find(x => x.id === caseId);
     if (!c) return;
@@ -725,11 +762,11 @@ export const NurseRole = {
         <div class="p-3.5 rounded-2xl ${isLegacy ? 'bg-amber-50 border border-amber-200 text-amber-950' : 'bg-rose-50 border border-rose-200 text-rose-950'} space-y-1.5 leading-relaxed">
           <p class="font-bold">ขอบเขตที่จะถูกลบ:</p>
           ${isLegacy ? `
-            <p>• <b>จะลบออกจากระบบเว็บแอป (Firestore)</b> เท่านั้น</p>
-            <p>• <b>จะไม่ลบแถวในแท็บ "บันทึกเจ็บป่วย" เดิม</b> ใน Google Sheet (เพื่อป้องกันสูตร ARRAYFORMULA เสียหาย หากต้องการลบในชีตเดิมสามารถไปลบแถวนั้นใน Google Sheet เพิ่มเติมได้ค่ะ)</p>
+            <p>• <b>จะลบออกจากระบบนี้เท่านั้น</b></p>
+            <p>• <b>ไม่กระทบข้อมูลในตารางเดิม</b> (หากต้องการลบในตารางเดิมด้วย สามารถไปลบแถวนั้นใน Google Sheet เพิ่มเติมได้ค่ะ)</p>
           ` : `
-            <p>• <b>จะลบออกจากระบบเว็บแอป (Firestore)</b> ทันที</p>
-            <p>• <b>จะสั่งลบแถวเคสนี้ออกจากแท็บ "บันทึกเจ็บป่วย_App"</b> ใน Google Sheet ให้ตรงกันด้วย (ไม่สามารถกู้คืนได้)</p>
+            <p>• <b>จะลบออกจากระบบนี้</b> ทันที</p>
+            <p>• <b>จะลบแถวข้อมูลออกจากตารางบันทึกของแอป</b> ใน Google Sheet ให้ตรงกันด้วย (ไม่สามารถกู้คืนได้)</p>
           `}
         </div>
 
@@ -766,11 +803,16 @@ export const NurseRole = {
     const c = this.dayCases.find(x => x.id === caseId);
     if (!c) return;
     const res = await FB.saveInfirmaryCase(c.id, { ...c, status: nextStatus });
-    if (res.sheetOk) this.app.toast(`อัปเดตสถานะเป็น "${nextStatus}" และลงชีตแล้วค่ะ`, 'success');
-    else this.app.toast(`อัปเดตในแอปแล้ว แต่ส่งลงชีตพลาด: ${res.error}`, 'error');
+    if (res.sheetOk) this.app.toast(`อัปเดตสถานะเป็น "${nextStatus}" เรียบร้อยแล้วค่ะ`, 'success');
+    else this.app.toast(`บันทึกในระบบแล้ว (รอส่งลงตารางอัตโนมัติ)`, 'info');
   },
 
-  /* --- ฟอร์มเปิด/แก้ไขเคสเรือนพยาบาล (ช่องค้นหาไม่หลุดโฟกัส + ไม่ตัดลูกน้ำกลุ่มอาการ) --- */
+  /* ========================================================================
+   * ฟอร์มเปิด/แก้ไขเคสเรือนพยาบาล
+   * - โหมด tall (ไม่หดโดนคีย์บอร์ดบัง + ปุ่มปิดไม่โดนขอบบนบัง)
+   * - ผู้ส่งต่อแบบพิมพ์ค้นหาได้ + ปุ่มลัด นักเรียน/ผู้ปกครอง/ครูที่ส่งต่อบ่อย 3 อันดับ
+   * - แตะเลือกกลุ่มอาการ/สถานะ/การส่งต่อแบบอัปเดตเฉพาะปุ่มใน DOM (ไม่เด้งขึ้นบน!)
+   * ======================================================================== */
   openCaseForm(caseId = null, prefillSid = null, prefillService = '') {
     const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
     if (caseId) {
@@ -780,7 +822,7 @@ export const NurseRole = {
         date: c.date, time: c.time || nowHHMM(),
         studentId: c.studentId, studentNameNoTitle: c.studentNameNoTitle,
         className: c.className, dormitory: c.dormitory, dormId: c.dormId || '',
-        stuSearch: '', symSearch: '',
+        stuSearch: '', symSearch: '', senderSearch: '',
         sender: c.sender || 'นักเรียน',
         symptoms: parseKnownMultiSelect(c.symptoms, symMaster),
         service: c.service || '',
@@ -798,7 +840,7 @@ export const NurseRole = {
         studentId: st?.id || '',
         studentNameNoTitle: st ? `${st.fullNameNoTitle} (${st.nickname})` : '',
         className: st?.className || '', dormitory: st?.dormitory || '', dormId: st?.dormId || '',
-        stuSearch: '', symSearch: '',
+        stuSearch: '', symSearch: '', senderSearch: '',
         sender: 'นักเรียน',
         symptoms: [], service: prefillService, status: 'รอตรวจ',
         continuousCare: '', referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: ''
@@ -812,9 +854,9 @@ export const NurseRole = {
     const box = document.getElementById('nurseCaseStuList');
     if (!box) return;
     const q = qVal.trim().toLowerCase();
-    const stuList = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 25);
+    const stuList = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 35);
     box.innerHTML = stuList.map(st => `
-      <button onclick="window.ROLE_NURSE.pickCaseStudent('${esc(st.id)}')" class="w-full p-2.5 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
+      <button onclick="window.ROLE_NURSE.pickCaseStudent('${esc(st.id)}')" class="w-full p-2.5 rounded-2xl bg-white border border-line flex items-center justify-between text-left active:scale-[0.99] transition">
         <div><p class="font-semibold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div>
         <i data-lucide="chevron-right" class="w-4 h-4 text-muted"></i>
       </button>
@@ -822,6 +864,51 @@ export const NurseRole = {
     if (window.lucide) lucide.createIcons();
   },
 
+  /* --- ช่องผู้ส่งต่อแบบพิมพ์ค้นหาได้ (ไม่หลุดโฟกัส ไม่เด้งเลื่อนหน้าจอ) --- */
+  selectSenderDom(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return;
+    this.caseDraft.sender = clean;
+    const curEl = document.getElementById('nurseSenderCurrent');
+    if (curEl) curEl.textContent = clean;
+
+    const inp = document.getElementById('nurseSenderSearch');
+    if (inp) inp.value = '';
+    const resBox = document.getElementById('nurseSenderResults');
+    if (resBox) { resBox.innerHTML = ''; resBox.classList.add('hidden'); }
+
+    document.querySelectorAll('[data-sender-chip]').forEach(btn => {
+      const v = btn.getAttribute('data-val');
+      const on = v === clean;
+      btn.className = `px-2.5 py-1 rounded-xl font-semibold border transition ${on ? 'bg-sky-700 text-white border-transparent' : 'bg-canvas text-ink border-line'}`;
+    });
+  },
+
+  filterSenderSearchDom(qVal) {
+    this.caseDraft.senderSearch = qVal;
+    const resBox = document.getElementById('nurseSenderResults');
+    if (!resBox) return;
+    const q = qVal.trim();
+    if (!q) {
+      resBox.innerHTML = '';
+      resBox.classList.add('hidden');
+      return;
+    }
+
+    const dirNames = this.app.staffDirectory?.names || [];
+    const fallbackNames = (this.app.staffList || []).map(u => u.name).filter(Boolean);
+    const pool = [...new Set(['นักเรียน', 'ผู้ปกครอง', ...(dirNames.length ? dirNames : fallbackNames)])];
+    const matches = pool.filter(n => n.toLowerCase().includes(q.toLowerCase())).slice(0, 12);
+
+    const exactExists = matches.some(m => m.toLowerCase() === q.toLowerCase());
+    resBox.classList.remove('hidden');
+    resBox.innerHTML = [
+      ...matches.map(m => `<button type="button" onclick="window.ROLE_NURSE.selectSenderDom('${esc(m)}')" class="w-full px-3 py-2 text-left hover:bg-sky-50 border-b border-line/60 last:border-b-0 font-semibold text-ink">${esc(m)}</button>`),
+      !exactExists ? `<button type="button" onclick="window.ROLE_NURSE.selectSenderDom('${esc(q)}')" class="w-full px-3 py-2 text-left bg-canvas hover:bg-sky-50 text-sky-800 font-semibold">+ ใช้ชื่อ "${esc(q)}"</button>` : ''
+    ].join('');
+  },
+
+  /* --- กรองกลุ่มอาการ + สลับสถานะปุ่มตรงใน DOM โดยไม่ re-render ทั้งแผง (ไม่เด้งขึ้นบน) --- */
   filterCaseSymDom(qVal) {
     this.caseDraft.symSearch = qVal;
     const q = qVal.trim().toLowerCase();
@@ -831,79 +918,131 @@ export const NurseRole = {
     });
   },
 
+  toggleDraftArrayDom(field, idx, btnEl) {
+    const cfg = this.app.getCfg();
+    const list = field === 'symptoms'
+      ? (cfg.symptomsList?.length ? cfg.symptomsList : DEFAULT_SYMPTOMS)
+      : INFIRMARY_REFERRALS;
+    const val = list[idx];
+    if (!val) return;
+
+    const arr = this.caseDraft[field];
+    const pos = arr.indexOf(val);
+    const nowOn = pos === -1;
+    if (nowOn) arr.push(val);
+    else arr.splice(pos, 1);
+
+    if (btnEl) {
+      const onCls = field === 'symptoms' ? 'bg-sky-700 text-white border-transparent' : 'bg-purple-700 text-white border-transparent';
+      btnEl.className = `px-2.5 py-1.5 rounded-xl font-semibold border transition ${nowOn ? onCls : 'bg-white text-ink border-line'}`;
+      btnEl.textContent = `${nowOn ? '✓ ' : ''}${val}`;
+    }
+
+    const cntEl = document.getElementById(field === 'symptoms' ? 'nurseSymCount' : 'nurseRefCount');
+    if (cntEl) cntEl.textContent = String(arr.length);
+  },
+
+  selectStatusDom(statusKey, btnEl) {
+    this.caseDraft.status = statusKey;
+    document.querySelectorAll('[data-status-btn]').forEach(b => {
+      const on = b === btnEl;
+      b.className = `px-2.5 py-1.5 rounded-xl font-semibold border transition ${on ? 'bg-sky-700 text-white border-transparent' : 'bg-canvas text-ink border-line'}`;
+    });
+  },
+
   renderCaseForm() {
     const d = this.caseDraft;
     const cfg = this.app.getCfg();
     const symMaster = cfg.symptomsList?.length ? cfg.symptomsList : DEFAULT_SYMPTOMS;
     const hospitals = cfg.hospitals || [];
-    const dirNames = this.app.staffDirectory?.names || [];
-    const fallbackNames = (this.app.staffList || []).map(u => u.name).filter(Boolean);
-    const teacherNames = dirNames.length ? dirNames : fallbackNames;
-    const senders = ['นักเรียน', 'ผู้ปกครอง', ...new Set(teacherNames)];
+    const quickSenders = [...new Set(['นักเรียน', 'ผู้ปกครอง', ...this.getRecentSenders()])];
     const qSym = d.symSearch.trim().toLowerCase();
 
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-        <div>
-          <h3 class="font-display font-bold text-base text-ink">${d.isEdit ? 'อัปเดตเคสเรือนพยาบาล' : 'เปิดเคสเรือนพยาบาลใหม่'}</h3>
-          <p class="text-xs text-muted">${d.isLegacySheet ? 'เคสประวัติเก่า (บันทึกในแอป)' : 'บันทึกลง Firestore + แท็บ "บันทึกเจ็บป่วย_App"'}</p>
+        <div class="min-w-0">
+          <h3 class="font-display font-bold text-base text-ink truncate">${d.isEdit ? 'อัปเดตเคสเรือนพยาบาล' : 'เปิดเคสเรือนพยาบาลใหม่'}</h3>
+          <p class="text-xs text-muted truncate">${d.isLegacySheet ? 'เคสประวัติเดิม (แก้ไขในระบบ)' : 'บันทึกลงระบบและตารางอัตโนมัติ'}</p>
         </div>
-        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
-        ${!d.studentId ? `
-          <input type="text" value="${esc(d.stuSearch)}" oninput="window.ROLE_NURSE.updateCaseStuSearchList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-          <div id="nurseCaseStuList" class="space-y-2"></div>
-        ` : `
-          <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between">
-            <div><p class="font-bold text-sm text-ink">${esc(d.studentNameNoTitle)}</p><p class="text-muted">รหัส ${esc(d.studentId)} · ${esc(d.className)} · ${esc(d.dormitory)}</p></div>
-            ${!d.isEdit ? `<button onclick="window.ROLE_NURSE.caseDraft.studentId='';window.ROLE_NURSE.renderCaseForm();" class="text-sky-700 font-semibold">เปลี่ยนคน</button>` : ''}
+      ${!d.studentId ? `
+        <div class="px-4 pt-3 pb-2 bg-white border-b border-line/60 shrink-0">
+          <input type="text" value="${esc(d.stuSearch)}" oninput="window.ROLE_NURSE.updateCaseStuSearchList(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
+        </div>
+        <div id="nurseCaseStuList" class="p-4 space-y-2 overflow-y-auto flex-1 text-xs sheet-safe-pb"></div>
+      ` : `
+        <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+          <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-bold text-sm text-ink truncate">${esc(d.studentNameNoTitle)}</p>
+              <p class="text-muted">รหัส ${esc(d.studentId)} · ${esc(d.className)} · ${esc(d.dormitory)}</p>
+            </div>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button type="button" onclick="window.ROLE_NURSE.openEmergencyCardForStudent('${esc(d.studentId)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-600 text-white font-semibold flex items-center gap-1"><i data-lucide="ambulance" class="w-3.5 h-3.5"></i> ฉุกเฉิน</button>
+              ${!d.isEdit ? `<button type="button" onclick="window.ROLE_NURSE.caseDraft.studentId='';window.ROLE_NURSE.renderCaseForm();" class="px-2 py-1.5 rounded-xl bg-white border border-sky-200 text-sky-800 font-semibold">เปลี่ยนคน</button>` : ''}
+            </div>
           </div>
 
-          <div>
-            <label class="font-bold text-ink block mb-1">ผู้ส่งต่อ (คอลัมน์ G · ${senders.length - 2} รายชื่อครู)</label>
-            <select onchange="window.ROLE_NURSE.caseDraft.sender=this.value;" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none">
-              ${senders.map(s => `<option value="${esc(s)}" ${d.sender===s?'selected':''}>${esc(s)}</option>`).join('')}
-            </select>
-          </div>
-
+          <!-- ผู้ส่งต่อแบบพิมพ์ค้นหาได้ -->
           <div class="space-y-1.5">
-            <label class="font-bold text-ink block">กลุ่มอาการ (${d.symptoms.length} ข้อ · คอลัมน์ H)</label>
+            <div class="flex items-center justify-between">
+              <label class="font-bold text-ink">ผู้ส่งต่อ</label>
+              <span class="text-sky-800 font-bold">เลือกอยู่: <span id="nurseSenderCurrent">${esc(d.sender)}</span></span>
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${quickSenders.map(s => {
+                const on = d.sender === s;
+                return `<button type="button" data-sender-chip data-val="${esc(s)}" onclick="window.ROLE_NURSE.selectSenderDom('${esc(s)}')" class="px-2.5 py-1 rounded-xl font-semibold border transition ${on ? 'bg-sky-700 text-white border-transparent' : 'bg-canvas text-ink border-line'}">${esc(s)}</button>`;
+              }).join('')}
+            </div>
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input id="nurseSenderSearch" type="text" value="" oninput="window.ROLE_NURSE.filterSenderSearchDom(this.value)" placeholder="พิมพ์ค้นหาชื่อครู หรือชื่อผู้ส่งต่ออื่นๆ..." class="w-full h-10 bg-canvas border border-line rounded-xl pl-9 pr-3 text-sm outline-none" />
+            </div>
+            <div id="nurseSenderResults" class="hidden bg-white border border-line rounded-xl shadow-card max-h-40 overflow-y-auto"></div>
+          </div>
+
+          <!-- กลุ่มอาการ (แตะเลือกได้ต่อเนื่องไม่เด้งขึ้นด้านบน) -->
+          <div class="space-y-1.5">
+            <label class="font-bold text-ink block">กลุ่มอาการ (เลือกแล้ว <span id="nurseSymCount">${d.symptoms.length}</span> ข้อ)</label>
             <input type="text" value="${esc(d.symSearch)}" oninput="window.ROLE_NURSE.filterCaseSymDom(this.value)" placeholder="ค้นหากลุ่มอาการ..." class="w-full h-9 bg-canvas border border-line rounded-xl px-3 outline-none" />
-            <div class="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1">
+            <div class="flex flex-wrap gap-1.5 max-h-44 overflow-y-auto p-1">
               ${symMaster.map((sym, idx) => {
                 const on = d.symptoms.includes(sym);
                 const hide = (qSym && !sym.toLowerCase().includes(qSym)) ? 'style="display:none;"' : '';
-                return `<button type="button" data-sym-btn data-sym-hay="${esc(sym.toLowerCase())}" ${hide} onclick="window.ROLE_NURSE.toggleDraftArray('symptoms', ${idx})" class="px-2.5 py-1.5 rounded-xl font-semibold border ${on?'bg-sky-700 text-white border-transparent':'bg-white text-ink border-line'}">${on?'✓ ':''}${esc(sym)}</button>`;
+                return `<button type="button" data-sym-btn data-sym-hay="${esc(sym.toLowerCase())}" ${hide} onclick="window.ROLE_NURSE.toggleDraftArrayDom('symptoms', ${idx}, this)" class="px-2.5 py-1.5 rounded-xl font-semibold border transition ${on?'bg-sky-700 text-white border-transparent':'bg-white text-ink border-line'}">${on?'✓ ':''}${esc(sym)}</button>`;
               }).join('')}
             </div>
           </div>
 
           <div>
-            <label class="font-bold text-ink block mb-1">บริการ / การรักษา (คอลัมน์ I)</label>
+            <label class="font-bold text-ink block mb-1">บริการ / การรักษา</label>
             <textarea rows="2" oninput="window.ROLE_NURSE.caseDraft.service=this.value;" placeholder="รายละเอียดการดูแล..." class="w-full bg-canvas border border-line rounded-xl p-2.5 text-sm outline-none">${esc(d.service)}</textarea>
           </div>
 
+          <!-- สถานะผู้ป่วย (อัปเดตเฉพาะปุ่มไม่เด้งขึ้นบน) -->
           <div class="space-y-1.5">
-            <label class="font-bold text-ink block">สถานะผู้ป่วย (คอลัมน์ J)</label>
+            <label class="font-bold text-ink block">สถานะผู้ป่วย</label>
             <div class="flex flex-wrap gap-1.5">
-              ${INFIRMARY_STATUSES.map(st => `<button type="button" onclick="window.ROLE_NURSE.caseDraft.status='${st.key}';window.ROLE_NURSE.renderCaseForm();" class="px-2.5 py-1.5 rounded-xl font-semibold border ${d.status===st.key?'bg-sky-700 text-white border-transparent':'bg-canvas text-ink border-line'}">${st.short}</button>`).join('')}
+              ${INFIRMARY_STATUSES.map(st => `<button type="button" data-status-btn onclick="window.ROLE_NURSE.selectStatusDom('${st.key}', this)" class="px-2.5 py-1.5 rounded-xl font-semibold border transition ${d.status===st.key?'bg-sky-700 text-white border-transparent':'bg-canvas text-ink border-line'}">${st.short}</button>`).join('')}
             </div>
           </div>
 
+          <!-- การดูแลและส่งต่อ (อัปเดตเฉพาะปุ่มไม่เด้งขึ้นบน) -->
           <div class="space-y-1.5">
-            <label class="font-bold text-ink block">การดูแลและส่งต่อ (เลือกได้หลายข้อ · คอลัมน์ N)</label>
+            <label class="font-bold text-ink block">การดูแลและส่งต่อ (เลือกแล้ว <span id="nurseRefCount">${d.referral.length}</span> ข้อ)</label>
             <div class="flex flex-wrap gap-1.5">
               ${INFIRMARY_REFERRALS.map((rf, idx) => {
                 const on = d.referral.includes(rf);
-                return `<button type="button" onclick="window.ROLE_NURSE.toggleDraftArray('referral', ${idx})" class="px-2.5 py-1.5 rounded-xl font-semibold border ${on?'bg-purple-700 text-white border-transparent':'bg-white text-ink border-line'}">${on?'✓ ':''}${esc(rf)}</button>`;
+                return `<button type="button" onclick="window.ROLE_NURSE.toggleDraftArrayDom('referral', ${idx}, this)" class="px-2.5 py-1.5 rounded-xl font-semibold border transition ${on?'bg-purple-700 text-white border-transparent':'bg-white text-ink border-line'}">${on?'✓ ':''}${esc(rf)}</button>`;
               }).join('')}
             </div>
           </div>
 
           <div>
-            <label class="font-bold text-ink block mb-1">สถานพยาบาล (ถ้าส่งต่อ · คอลัมน์ O)</label>
+            <label class="font-bold text-ink block mb-1">สถานพยาบาล (กรณีส่งต่อโรงพยาบาล)</label>
             <select onchange="window.ROLE_NURSE.caseDraft.hospital=this.value;" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none">
               <option value="">— ไม่ได้ส่งต่อโรงพยาบาล —</option>
               ${hospitals.map(h => `<option value="${esc(h)}" ${d.hospital===h?'selected':''}>${esc(h)}</option>`).join('')}
@@ -911,24 +1050,22 @@ export const NurseRole = {
           </div>
 
           <div>
-            <label class="font-bold text-ink block mb-1">การดูแลต่อเนื่อง / เฝ้าระวัง (คอลัมน์ K)</label>
+            <label class="font-bold text-ink block mb-1">การดูแลต่อเนื่อง / เฝ้าระวัง</label>
             <input type="text" value="${esc(d.continuousCare)}" oninput="window.ROLE_NURSE.caseDraft.continuousCare=this.value;" placeholder="จะแจ้งเตือนขึ้นหน้าครูหอนอนและครูประจำชั้น..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
           </div>
 
           <div>
-            <label class="font-bold text-ink block mb-1">หมายเหตุ (คอลัมน์ Q)</label>
+            <label class="font-bold text-ink block mb-1">หมายเหตุ</label>
             <input type="text" value="${esc(d.note)}" oninput="window.ROLE_NURSE.caseDraft.note=this.value;" placeholder="โน้ตเพิ่มเติม (ถ้ามี)..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
           </div>
-        `}
-      </div>
+        </div>
 
-      ${d.studentId ? `
         <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
           ${d.isEdit ? `<button onclick="window.ROLE_NURSE.confirmDeleteCase('${esc(d.id)}')" class="h-12 px-4 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs">ลบเคส</button>` : ''}
-          <button onclick="window.ROLE_NURSE.submitCaseForm()" class="flex-1 h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm">บันทึกเคสลง Firestore และชีต</button>
+          <button onclick="window.ROLE_NURSE.submitCaseForm()" class="flex-1 h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm">บันทึกลงระบบและตาราง</button>
         </div>
-      ` : ''}
-    `, false);
+      `}
+    `, false, true);
 
     if (!d.studentId) this.updateCaseStuSearchList(d.stuSearch);
   },
@@ -946,22 +1083,11 @@ export const NurseRole = {
     this.renderCaseForm();
   },
 
-  toggleDraftArray(field, idx) {
-    const cfg = this.app.getCfg();
-    const list = field === 'symptoms'
-      ? (cfg.symptomsList?.length ? cfg.symptomsList : DEFAULT_SYMPTOMS)
-      : INFIRMARY_REFERRALS;
-    const val = list[idx];
-    if (!val) return;
-    const arr = this.caseDraft[field];
-    const i = arr.indexOf(val);
-    if (i === -1) arr.push(val); else arr.splice(i, 1);
-    this.renderCaseForm();
-  },
-
   async submitCaseForm() {
     const d = this.caseDraft;
     if (!d.symptoms.length) return this.app.toast('กรุณาแตะเลือกกลุ่มอาการอย่างน้อย 1 ข้อค่ะ', 'error');
+    this.recordRecentSender(d.sender);
+
     const payload = {
       date: d.date, time: d.time, studentId: d.studentId, studentNameNoTitle: d.studentNameNoTitle,
       className: d.className, dormitory: d.dormitory, dormId: d.dormId,
@@ -971,15 +1097,18 @@ export const NurseRole = {
       referral: d.referral, hospital: d.hospital, note: d.note.trim()
     };
     this.app.closeSheet(true);
+    this.app.toast('กำลังบันทึกข้อมูล...', 'info');
     const res = await FB.saveInfirmaryCase(d.id, payload);
     if (res.sheetOk) {
-      this.app.toast('บันทึกเคสและส่งลงแท็บ "บันทึกเจ็บป่วย_App" เรียบร้อยแล้วค่ะ', 'success');
+      this.app.toast('บันทึกลงระบบและตารางเรียบร้อยแล้วค่ะ', 'success');
+    } else if (res.queued) {
+      this.app.toast('บันทึกในระบบแล้ว (จะส่งลงตารางให้อัตโนมัติเมื่อสัญญาณพร้อม)', 'info');
     } else {
-      this.app.toast(`บันทึกในแอปแล้ว แต่ส่งลงชีตไม่สำเร็จ: ${res.error}`, 'error');
+      this.app.toast(`บันทึกในระบบแล้ว แต่ส่งลงตารางไม่สำเร็จ: ${res.error}`, 'error');
     }
   },
 
-  /* --- แผงส่งมอบผู้ปกครอง (2 ปุ่มใหญ่: ส่งมอบยา · ส่งมอบบัตร) --- */
+  /* --- แผงส่งมอบผู้ปกครอง --- */
   openHandoverSheet(caseId) {
     const c = this.dayCases.find(x => x.id === caseId);
     const st = this.getStu(c.studentId);
@@ -1091,7 +1220,7 @@ export const NurseRole = {
   },
 
   /* ========================================================================
-   * แท็บ 3: เฝ้าระวังการระบาด 4 โรค (ช่องค้นหานักเรียนไม่หลุดโฟกัส)
+   * แท็บ 3: เฝ้าระวังการระบาด 4 โรค (แผงเลือกนักเรียนโหมด tall ไม่โดนคีย์บอร์ดบัง)
    * ======================================================================== */
   renderOutbreakTab(root) {
     const outbreaks = this.getOutbreaks();
@@ -1142,7 +1271,7 @@ export const NurseRole = {
     const box = document.getElementById('nursePathogenStuList');
     if (!box) return;
     const q = qVal.trim().toLowerCase();
-    const list = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 20);
+    const list = this.getAllStudents().filter(x => !q || `${x.nickname} ${x.fullNameNoTitle} ${x.className}`.toLowerCase().includes(q)).slice(0, 30);
     box.innerHTML = list.map(x => `
       <button onclick="window.ROLE_NURSE.pathogenDraft.sid='${esc(x.id)}';window.ROLE_NURSE.renderPathogenSheet();" class="w-full p-2.5 rounded-2xl bg-white border border-line flex items-center justify-between text-left">
         <div><p class="font-semibold text-sm text-ink">${esc(x.nickname)} · ${esc(x.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(x.className)}</span>${dormTagHTML(x)}</div></div>
@@ -1156,12 +1285,14 @@ export const NurseRole = {
     const d = this.pathogenDraft;
     const st = d.sid ? this.getStu(d.sid) : null;
     this.app.openSheet(`
-      <div class="p-4 pb-3 border-b border-line flex items-center justify-between"><h3 class="font-display font-bold text-base text-rose-700">บันทึกพบเชื้อ ATK</h3><button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
-      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-        ${!st ? `
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0"><h3 class="font-display font-bold text-base text-rose-700">บันทึกพบเชื้อ ATK</h3><button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+      ${!st ? `
+        <div class="px-4 pt-3 pb-2 bg-white border-b border-line/60 shrink-0">
           <input type="text" value="${esc(d.search)}" oninput="window.ROLE_NURSE.updatePathogenStuList(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3.5 text-sm outline-none" />
-          <div id="nursePathogenStuList" class="space-y-2"></div>
-        ` : `
+        </div>
+        <div id="nursePathogenStuList" class="p-4 space-y-2 overflow-y-auto flex-1 text-xs sheet-safe-pb"></div>
+      ` : `
+        <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
           <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between">
             <div><p class="font-bold text-sm text-ink">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><p class="text-muted">${esc(st.className)} · ${esc(st.dormitory)}</p></div>
             <button onclick="window.ROLE_NURSE.pathogenDraft.sid='';window.ROLE_NURSE.renderPathogenSheet();" class="text-rose-700 font-semibold">เปลี่ยนคน</button>
@@ -1172,10 +1303,10 @@ export const NurseRole = {
               return `<button onclick="window.ROLE_NURSE.togglePathogenDis('${dis}')" class="h-11 rounded-2xl font-bold border ${on?'bg-rose-600 text-white border-transparent':'bg-white text-rose-700 border-rose-200'}">${on?'พบ ':''}${dis}</button>`;
             }).join('')}
           </div>
-        `}
-      </div>
-      ${st ? `<div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="window.ROLE_NURSE.submitPathogen()" ${d.diseases.length?'':'disabled'} class="w-full h-12 rounded-2xl font-display font-bold text-sm ${d.diseases.length?'bg-rose-600 text-white':'bg-line text-muted'}">บันทึกผลตรวจพบเชื้อ</button></div>` : ''}
-    `, false);
+        </div>
+        <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb"><button onclick="window.ROLE_NURSE.submitPathogen()" ${d.diseases.length?'':'disabled'} class="w-full h-12 rounded-2xl font-display font-bold text-sm ${d.diseases.length?'bg-rose-600 text-white':'bg-line text-muted'}">บันทึกผลตรวจพบเชื้อ</button></div>
+      `}
+    `, false, true);
     if (!st) this.updatePathogenStuList(d.search);
   },
 
@@ -1199,7 +1330,7 @@ export const NurseRole = {
   },
 
   /* ========================================================================
-   * แท็บ 4: สถิติเจ็บป่วย (โหลดแบบประหยัดโควตา getCollectionOnce + Cache) & ยา/เวลานอน
+   * แท็บ 4: สถิติเจ็บป่วย & การกินยาและเวลานอน
    * ======================================================================== */
   renderStatsMedsTab(root) {
     root.innerHTML = `
@@ -1214,7 +1345,7 @@ export const NurseRole = {
     const mount = document.getElementById('nurseStatsMount');
     if (this.statsSubTab === 'stats') {
       if (!this.historyLoaded) {
-        mount.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-muted">กำลังโหลดสถิติจากฐานข้อมูล...</div>';
+        mount.innerHTML = '<div class="bg-white rounded-3xl border border-line p-8 text-center text-muted">กำลังโหลดข้อมูลสถิติ...</div>';
         this.ensureHistoryCasesLoaded(false);
       } else {
         this.renderStatsCharts(mount);
@@ -1367,11 +1498,13 @@ export const NurseRole = {
       });
     });
 
+    const mealThai = { morning: 'เช้า', afternoon: 'กลางวัน', evening: 'เย็น', bedtime: 'ก่อนนอน' };
+
     mount.innerHTML = `
       <div class="space-y-4">
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
           <h3 class="font-display font-bold text-sm text-ink">นักเรียนที่กินยาไม่ครบ / ไม่กินวันนี้ (${missed.length})</h3>
-          ${missed.map(m => `<div class="p-3 rounded-2xl bg-rose-50/40 border border-rose-200 flex justify-between items-center"><div><b>${esc(m.stu.nickname)} · ${esc(m.stu.fullNameNoTitle)}</b><div class="flex items-center gap-1.5 mt-0.5">${dormTagHTML(m.stu)}<span class="text-muted">มื้อ ${m.meal}</span></div></div><span class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 font-semibold">${esc(m.status)}</span></div>`).join('') || '<p class="text-center text-emerald-700 font-semibold py-4">ไม่มีรายการค้างหรือกินยาไม่ครบในวันนี้ค่ะ</p>'}
+          ${missed.map(m => `<div class="p-3 rounded-2xl bg-rose-50/40 border border-rose-200 flex justify-between items-center"><div><b>${esc(m.stu.nickname)} · ${esc(m.stu.fullNameNoTitle)}</b><div class="flex items-center gap-1.5 mt-0.5">${dormTagHTML(m.stu)}<span class="text-muted">มื้อ${mealThai[m.meal] || m.meal}</span></div></div><span class="px-2.5 py-1 rounded-xl bg-rose-100 text-rose-800 font-semibold">${esc(m.status)}</span></div>`).join('') || '<p class="text-center text-emerald-700 font-semibold py-4">ไม่มีรายการค้างหรือกินยาไม่ครบในวันนี้ค่ะ</p>'}
         </section>
 
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">

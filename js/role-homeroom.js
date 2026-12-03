@@ -1,13 +1,12 @@
 /**
- * js/role-homeroom.js (v3)
+ * js/role-homeroom.js (v4)
  * หน้างานจริงของ ครูประจำชั้น (3 แท็บ: เช็คชื่อห้อง · เด็กประจำในห้อง · ยาและพยาบาล)
- * PDPA: เห็นเฉพาะนักเรียนในห้องของตัวเอง + อุณหภูมิ/อารมณ์เช้าของเด็กประจำ (ไม่เห็นยา/ไข้เย็นหอนอน)
  */
 import { FB } from './firebase-core.js';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, esc, todayISO, nowHHMM, formatThaiDate, avatarHTML, dormTagHTML,
-  updateDailySummaryDay, sortStudentsMap
+  DORMS, esc, todayISO, nowHHMM, addDaysISO, formatThaiDate, avatarHTML, dormTagHTML,
+  updateDailySummaryDay, sortStudentsMap, renderDatePickerBarHTML, showUndoToast
 } from './shared-utils.js';
 
 export const HomeroomRole = {
@@ -58,6 +57,16 @@ export const HomeroomRole = {
     }));
   },
 
+  changeDate(delta) {
+    this.pickDate(addDaysISO(this.dateISO, delta));
+  },
+
+  pickDate(newISO) {
+    if (!newISO || newISO === this.dateISO) return;
+    this.dateISO = newISO;
+    this.subscribeAll();
+  },
+
   getMyStudents() {
     const all = Object.values(this.allBuckets).flat();
     return all.filter(st => (st.className || '').trim() === this.className.trim());
@@ -93,9 +102,21 @@ export const HomeroomRole = {
     const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
     const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
 
-    if (this.tab === 'check') this.renderCheckTab(root, dayList, boarderList, homeList);
-    else if (this.tab === 'boarders') this.renderBoardersTab(root, boarderList);
-    else this.renderMedsClinicTab(root, dayList);
+    root.innerHTML = `
+      <div class="space-y-4">
+        ${renderDatePickerBarHTML({
+          dateISO: this.dateISO,
+          onDeltaCall: 'window.ROLE_HOMEROOM.changeDate',
+          onPickCall: 'window.ROLE_HOMEROOM.pickDate',
+          accentColor: '#2D6E6B'
+        })}
+        <div id="hrTabMount"></div>
+      </div>
+    `;
+    const mount = document.getElementById('hrTabMount');
+    if (this.tab === 'check') this.renderCheckTab(mount, dayList, boarderList, homeList);
+    else if (this.tab === 'boarders') this.renderBoardersTab(mount, boarderList);
+    else this.renderMedsClinicTab(mount, dayList);
   },
 
   renderCheckTab(root, dayList, boarderList, homeList) {
@@ -169,18 +190,28 @@ export const HomeroomRole = {
   },
 
   async markDayStatus(sid, status) {
+    const prevRec = { ...(this.gateDoc?.records?.[sid] || { status: '', arrivedAt: '' }) };
     const patch = status === 'LATE' ? { status: 'LATE', arrivedAt: nowHHMM(), checkedBy: this.app.profile?.name || 'ครูประจำชั้น' } : { status };
     await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [sid]: patch } });
 
     const allDay = this.allBuckets.day || [];
-    const merged = { ...(this.gateDoc?.records || {}), [sid]: { ...(this.gateDoc?.records?.[sid] || {}), ...patch } };
-    let present = 0, late = 0, absent = 0;
-    allDay.forEach(s => {
-      const k = merged[s.id]?.status;
-      if (k === 'PRESENT') present++; else if (k === 'LATE') late++; else absent++;
+    const syncSum = async (recObj) => {
+      const merged = { ...(this.gateDoc?.records || {}), [sid]: recObj };
+      let present = 0, late = 0, absent = 0;
+      allDay.forEach(s => {
+        const k = merged[s.id]?.status;
+        if (k === 'PRESENT') present++; else if (k === 'LATE') late++; else absent++;
+      });
+      await updateDailySummaryDay(this.dateISO, { total: allDay.length, present, late, absent });
+    };
+    await syncSum({ ...prevRec, ...patch });
+
+    const lbl = status === 'LATE' ? 'รับมาสาย' : status === 'LEAVE_SICK' ? 'ลาป่วย' : 'ลากิจ';
+    showUndoToast(`บันทึก "${lbl}" แล้ว`, async () => {
+      await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [sid]: prevRec } });
+      await syncSum(prevRec);
+      this.app.toast('ย้อนกลับสถานะเดิมแล้วค่ะ', 'info');
     });
-    await updateDailySummaryDay(this.dateISO, { total: allDay.length, present, late, absent });
-    this.app.toast('อัปเดตสถานะการมาเรียนแล้วค่ะ', 'success');
   },
 
   async markEarlyLeave(sid) {
@@ -188,7 +219,13 @@ export const HomeroomRole = {
       date: this.dateISO,
       records: { [sid]: { earlyLeave: true, earlyLeaveAt: nowHHMM(), dismissed: true } }
     });
-    this.app.toast('บันทึกผู้ปกครองรับกลับก่อนเวลาและตัดคิวป้อมยามแล้วค่ะ', 'success');
+    showUndoToast('บันทึกกลับก่อนเวลาและตัดคิวป้อมยามแล้ว', async () => {
+      await FB.saveDocMerge(['dailyGate', this.dateISO], {
+        date: this.dateISO,
+        records: { [sid]: { earlyLeave: false, earlyLeaveAt: '', dismissed: false } }
+      });
+      this.app.toast('ยกเลิกการกลับก่อนเวลาแล้วค่ะ', 'info');
+    });
   },
 
   renderBoardersTab(root, boarderList) {
@@ -197,7 +234,7 @@ export const HomeroomRole = {
       <div class="space-y-3 text-xs">
         <div class="bg-white rounded-3xl border border-line p-4 shadow-card">
           <h2 class="font-display font-bold text-sm text-ink">ข้อมูลเช้าของเด็กประจำในห้อง (${boarderList.length} คน)</h2>
-          <p class="text-muted mt-0.5">แสดงเฉพาะสถานะ อุณหภูมิเช้า และอารมณ์เช้าจากหอนอน</p>
+          <p class="text-muted mt-0.5">แสดงสถานะ อุณหภูมิเช้า และอารมณ์เช้าจากหอนอน</p>
         </div>
 
         ${boarderList.map(st => {
