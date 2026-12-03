@@ -18,12 +18,12 @@ import {
 
 // 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
-  apiKey: "AIzaSyBbR2t5pDSX0GydbWN64gE-lxu-FQXZHaU",
-  authDomain: "plp-studentslog.firebaseapp.com",
-  projectId: "plp-studentslog",
-  storageBucket: "plp-studentslog.firebasestorage.app",
-  messagingSenderId: "440101214551",
-  appId: "1:440101214551:web:ce02ccf139150b82004612"
+  apiKey: "วาง_API_KEY_ที่นี่",
+  authDomain: "วาง_PROJECT_ID.firebaseapp.com",
+  projectId: "วาง_PROJECT_ID",
+  storageBucket: "วาง_PROJECT_ID.firebasestorage.app",
+  messagingSenderId: "วาง_SENDER_ID",
+  appId: "วาง_APP_ID"
 };
 
 const app = initializeApp(firebaseConfig);
@@ -55,6 +55,20 @@ function buildCaseFingerprintLocal(obj) {
     String(obj.hospital || '').trim(),
     String(obj.note || '').trim()
   ].join('|');
+}
+
+function buildStaffFingerprintLocal(obj) {
+  const name = String(obj.name || '').trim();
+  const rawEmail = String(obj.email || '').trim().toLowerCase();
+  const email = rawEmail.includes('@') ? rawEmail : '';
+  const roles = Array.isArray(obj.roles) && obj.roles.length
+    ? [...new Set(obj.roles.map(r => String(r || '').trim()).filter(Boolean))]
+    : ['general'];
+  const dormId = roles.includes('dorm') ? String(obj.dormId || '').trim() : '';
+  const className = roles.includes('homeroom') ? String(obj.className || '').trim() : '';
+  const particle = (obj.particle === 'ครับ' || obj.particle === 'ค่ะ') ? obj.particle : 'ค่ะ';
+  const active = obj.active === false ? '0' : '1';
+  return [name, email, roles.slice().sort().join(','), dormId, className, particle, active].join('|');
 }
 
 export const FB = {
@@ -467,6 +481,72 @@ export const FB = {
 
     await this.logAudit(`ลบเคสเรือนพยาบาล: ${caseDoc.studentNameNoTitle || caseDoc.id} (${caseDoc.date || '-'}) · ${sheetNote}`, true);
     return { sheetDeleted, sheetNote };
+  },
+
+  /* ========================================================================
+   * ซิงก์บุคลากรสองทางกับแท็บ StaffData (ระบบ → ชีต + ตรวจยืนยันด้วย GET checkStaff)
+   * ======================================================================== */
+  async syncStaffRowToSheet(staffData, matchMeta = {}) {
+    if (!this.bridgeConfig.url) {
+      return { sheetOk: false, skipped: true, error: 'ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL' };
+    }
+    const expectedFp = buildStaffFingerprintLocal(staffData);
+    try {
+      const res = await this.callBridgePost({
+        action: 'upsertStaffRow',
+        data: staffData,
+        match: matchMeta
+      });
+      return { sheetOk: true, mode: res.mode, row: res.row };
+    } catch (postErr) {
+      await new Promise(r => setTimeout(r, 750));
+      try {
+        const chk = await this.callBridgeGet('checkStaff', {
+          email: staffData.email || '',
+          name: staffData.name || ''
+        });
+        if (chk.found && chk.fingerprint === expectedFp) {
+          return { sheetOk: true, row: chk.row, verifiedBy: 'get_verify' };
+        }
+        return { sheetOk: false, error: postErr.message || 'ส่งข้อมูลลง StaffData ไม่สำเร็จ' };
+      } catch (verifyErr) {
+        return { sheetOk: false, error: verifyErr.message || postErr.message };
+      }
+    }
+  },
+
+  async deleteStaffRowFromSheet(name, email = '') {
+    if (!this.bridgeConfig.url) return { sheetOk: false, skipped: true };
+    try {
+      const res = await this.callBridgePost({ action: 'deleteStaffRow', name, email });
+      return { sheetOk: true, deleted: Boolean(res.deleted), row: res.row };
+    } catch (postErr) {
+      await new Promise(r => setTimeout(r, 700));
+      try {
+        const chk = await this.callBridgeGet('checkStaff', { email, name });
+        return { sheetOk: !chk.found, deleted: !chk.found };
+      } catch (_) {
+        return { sheetOk: false, error: postErr.message };
+      }
+    }
+  },
+
+  async pushAllStaffToSheet(staffArray) {
+    if (!this.bridgeConfig.url) throw new Error('ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL');
+    try {
+      const res = await this.callBridgePost({
+        action: 'pushAllStaff',
+        staff: staffArray || []
+      });
+      return { sheetOk: true, ...res };
+    } catch (postErr) {
+      await new Promise(r => setTimeout(r, 1200));
+      const check = await this.callBridgeGet('pullStaff');
+      if ((check.count || 0) >= (staffArray || []).length && (staffArray || []).length > 0) {
+        return { sheetOk: true, total: staffArray.length, verifiedBy: 'pull_verify' };
+      }
+      throw postErr;
+    }
   },
 
   /* ========================================================================
