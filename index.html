@@ -1870,11 +1870,30 @@
           const res = await FB.callBridgeGet('pullInfirmary', params);
           if (!res.cases?.length) return this.toast('ไม่พบข้อมูลเคสในช่วงวันที่ที่เลือกค่ะ', 'info');
           await FB.importInfirmaryHistoryBatch(res.cases);
+          const symMaster = this.getCfg().symptomsList?.length ? this.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+          const yms = [...new Set(res.cases.map(c => (c.date || '').slice(0, 7)).filter(x => /^\d{4}-\d{2}$/.test(x)))];
+          for (const ym of yms) {
+            await FB.recomputeMonthlyStatsForMonth(ym, symMaster);
+          }
           const label = mode === 'today' ? 'เฉพาะวันนี้' : mode === 'range' ? `${formatThaiDate(params.start)}–${formatThaiDate(params.end)}` : 'ทั้งหมด';
           await FB.logAudit(`ซิงก์ประวัติเจ็บป่วย (${label}: ${res.count} เคส)`);
           this.toast(`ซิงก์ประวัติเจ็บป่วย (${label}) สำเร็จ ${res.count} เคส ค่ะ`, 'success');
         } catch (err) { this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error'); }
         finally { this.syncBusy = false; this.render(); }
+      },
+
+      async rebuildMonthlyStatsAction() {
+        this.syncBusy = true; this.render();
+        try {
+          const symMaster = this.getCfg().symptomsList?.length ? this.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+          const res = await FB.rebuildAllInfirmaryMonthlyStats(symMaster);
+          await FB.logAudit(`สร้างเอกสารสรุปสถิติรายเดือนสำเร็จ (${res.monthsCount} เดือน จาก ${res.totalCases} เคส)`);
+          this.toast(`สร้างสรุปสถิติรายเดือนครบ ${res.monthsCount} เดือน เรียบร้อยแล้วค่ะ`, 'success');
+        } catch (err) {
+          this.toast(`สร้างสรุปสถิติไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false; this.render();
+        }
       },
 
       /* --- หน้าอนุมัติคำขอแก้ไขข้อมูลส่วนตัว/ตำแหน่ง --- */
@@ -2068,6 +2087,8 @@
                   </div>
                   <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white border border-line font-semibold text-ink">ซิงก์เฉพาะช่วงวันที่เลือก</button>
                 </div>
+
+                <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold text-xs">สร้าง/อัปเดตเอกสารสรุปสถิติรายเดือน (ลด Reads 95%)</button>
 
                 <div class="pt-1">
                   <button onclick="APP.showFullImportBox=!APP.showFullImportBox;APP.render();" class="text-muted underline">ต้องการนำเข้าประวัติย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว) ▾</button>
