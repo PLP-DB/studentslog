@@ -1,7 +1,7 @@
 /**
- * js/shared-utils.js (v3)
- * ค่าคงที่กลาง, Multi-Role Helpers, แปลงรูป Google Drive, ตัวจับคู่กลุ่มอาการแบบไม่ตัดลูกน้ำ,
- * ตัวตรวจจับข้ามวันอัตโนมัติ, บันทึกภาพ PNG, และอัปเดต Summary/Rollup
+ * js/shared-utils.js (v4)
+ * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
+ * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
  */
 import { FB } from './firebase-core.js';
 
@@ -112,20 +112,31 @@ export function getRoleMeta(id) {
   return ROLES.find(r => r.id === id) || ROLES[ROLES.length - 1];
 }
 
+export function isSubDormActive(subDorm, refDateISO = todayISO()) {
+  if (!subDorm || subDorm.active !== true || !subDorm.dormId) return false;
+  if (subDorm.startDate && refDateISO < subDorm.startDate) return false;
+  if (subDorm.endDate && refDateISO > subDorm.endDate) return false;
+  return true;
+}
+
 export function getUserRoles(profile) {
   if (!profile) return [];
   if (Array.isArray(profile.roles) && profile.roles.length) return [...new Set(profile.roles)];
   return profile.role ? [profile.role] : [];
 }
 
-export function userHasRole(profile, roleId) {
-  return getUserRoles(profile).includes(roleId);
+export function getEffectiveRoles(profile, refDateISO = todayISO()) {
+  const base = getUserRoles(profile);
+  if (isSubDormActive(profile?.subDorm, refDateISO) && !base.includes('dorm')) {
+    return [...base, 'dorm'];
+  }
+  return base;
 }
 
-/**
- * แปลงลิงก์ Google Drive ทุกรูปแบบให้เป็น Direct Image URL (ทั้งข้อมูลเก่าและใหม่)
- * รองรับ: https://drive.google.com/file/d/(FILE_ID)/view?usp=drive_link
- */
+export function userHasRole(profile, roleId) {
+  return getEffectiveRoles(profile).includes(roleId);
+}
+
 export function normalizeDrivePhotoUrl(raw) {
   const s = String(raw || '').trim();
   if (!s || s === '-') return '';
@@ -140,9 +151,6 @@ export function normalizeDrivePhotoUrl(raw) {
   return s.startsWith('http') ? s : '';
 }
 
-/**
- * จับคู่รายการจากพจนานุกรมคำยาวก่อน เพื่อไม่ให้รายการที่มีลูกน้ำข้างใน (เช่น "แผล,แผลต่อเนื่อง,ตัดไหม") แยกออกจากกัน
- */
 export function parseKnownMultiSelect(rawInput, dictionary) {
   if (Array.isArray(rawInput)) return rawInput.filter(Boolean);
   let remaining = String(rawInput || '').trim();
@@ -244,9 +252,6 @@ export function minSleepByAge(age) {
   return 8;
 }
 
-/**
- * ตรวจจับเมื่อครูเปิดเว็บค้างข้ามคืนบนมือถือ แล้วตื่นมาเปิดจอในวันใหม่
- */
 export function setupDayRolloverWatcher(onNewDay) {
   let trackedDay = todayISO();
   const check = () => {
@@ -261,6 +266,158 @@ export function setupDayRolloverWatcher(onNewDay) {
     if (document.visibilityState === 'visible') check();
   });
   setInterval(check, 60000);
+}
+
+/**
+ * แถบเลือกวันที่แบบกดเลือกปฏิทินได้โดยตรง + ปุ่มซ้าย/ขวา + ปุ่มวันนี้
+ */
+export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subtitle = '', subtitleClass = 'text-muted', accentColor = '#2C3E50' }) {
+  const isToday = dateISO === todayISO();
+  return `
+    <div class="bg-white rounded-2xl border border-line p-1.5 flex items-center justify-between gap-1 shadow-2xs">
+      <button type="button" onclick="${onDeltaCall}(-1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center shrink-0 active:scale-95 transition">
+        <i data-lucide="chevron-left" class="w-4 h-4"></i>
+      </button>
+      <div class="relative flex-1 text-center min-w-0 px-1">
+        <div class="inline-flex items-center justify-center gap-1.5 font-display font-bold text-sm text-ink">
+          <i data-lucide="calendar" class="w-3.5 h-3.5 text-muted shrink-0"></i>
+          <span class="truncate">${formatThaiDate(dateISO, true)}</span>
+        </div>
+        ${subtitle ? `<p class="text-[11px] truncate ${subtitleClass}">${subtitle}</p>` : ''}
+        <input type="date" value="${esc(dateISO)}" onchange="if(this.value) ${onPickCall}(this.value)" aria-label="เลือกวันที่" class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
+      </div>
+      <div class="flex items-center gap-1 shrink-0">
+        ${!isToday ? `<button type="button" onclick="${onPickCall}('${todayISO()}')" class="px-2.5 h-8 rounded-xl text-white text-[11px] font-bold active:scale-95 transition" style="background:${accentColor};">วันนี้</button>` : ''}
+        <button type="button" onclick="${onDeltaCall}(1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center active:scale-95 transition">
+          <i data-lucide="chevron-right" class="w-4 h-4"></i>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * แถบแจ้งเตือนพร้อมปุ่ม "เลิกทำ (Undo)" นาน 6 วินาที
+ */
+let _undoCounter = 0;
+export function showUndoToast(msg, onUndo, durationMs = 6000) {
+  const area = document.getElementById('toastArea');
+  if (!area) return;
+  const uid = `undo_${++_undoCounter}`;
+  window.__UNDO_HANDLERS = window.__UNDO_HANDLERS || {};
+  window.__UNDO_HANDLERS[uid] = async () => {
+    const el = document.getElementById(uid);
+    if (el) el.remove();
+    delete window.__UNDO_HANDLERS[uid];
+    try { await onUndo(); } catch (err) { console.error('Undo error:', err); }
+  };
+
+  const el = document.createElement('div');
+  el.id = uid;
+  el.className = 'pointer-events-auto bg-ink text-white px-3.5 py-2.5 rounded-2xl shadow-lg text-xs font-medium flex items-center justify-between gap-3';
+  el.innerHTML = `
+    <span class="truncate">${esc(msg)}</span>
+    <button type="button" onclick="window.__UNDO_HANDLERS['${uid}'] && window.__UNDO_HANDLERS['${uid}']()" class="shrink-0 px-3 py-1 rounded-xl bg-amber-400 text-ink font-display font-bold active:scale-95 transition">เลิกทำ</button>
+  `;
+  area.appendChild(el);
+  setTimeout(() => {
+    const node = document.getElementById(uid);
+    if (node) node.remove();
+    if (window.__UNDO_HANDLERS) delete window.__UNDO_HANDLERS[uid];
+  }, durationMs);
+}
+
+/**
+ * การ์ดข้อมูลฉุกเฉิน 1 แตะสำหรับส่งต่อโรงพยาบาล (Emergency Referral Card)
+ */
+export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรียนพิษณุโลกปัญญานุกูล') {
+  const activeMeds = med?.activeMeds || [];
+  const medLines = activeMeds.map(m => {
+    const d = m.doses || {};
+    const parts = [];
+    if (d.morning) parts.push(`เช้า ${d.morning}`);
+    if (d.afternoon) parts.push(`กลางวัน ${d.afternoon}`);
+    if (d.evening) parts.push(`เย็น ${d.evening}`);
+    if (d.bedtime) parts.push(`ก่อนนอน ${d.bedtime}`);
+    if (d.prn) parts.push(`PRN ${d.prn}`);
+    return `• <b>${esc(m.name)}</b>: ${esc(parts.join(' / ') || '-')} (${esc(m.timingLabel || '')})`;
+  });
+
+  return `
+    <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#1E2530;width:100%;box-sizing:border-box;">
+      <div style="background:linear-gradient(145deg,#B84343,#8E2E2E);color:#fff;padding:16px 18px;">
+        <div style="font-size:11px;opacity:.92;">บัตรข้อมูลสุขภาพฉุกเฉินส่งต่อโรงพยาบาล · ${esc(schoolName)}</div>
+        <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(st.fullName || st.fullNameNoTitle)} (${esc(st.nickname)})</div>
+        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')} ${st.age ? `· อายุ ${st.age} ปี` : ''}</div>
+      </div>
+      <div style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">HN ศอ.2</div><b style="font-size:13px;">${esc(med?.hn || '-')}</b></div>
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">สิทธิการรักษา</div><b style="font-size:13px;">${esc(med?.coverage || '-')}</b></div>
+        </div>
+        <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:9px 11px;">
+          <div style="color:#991B1B;font-weight:700;">ประวัติการแพ้</div>
+          <div>แพ้ยา: <b style="color:#B91C1C;">${esc(med?.drugAllergy || 'ไม่มีประวัติแพ้ยา')}</b></div>
+          <div>แพ้อาหาร: <b>${esc(st.foodAllergy || 'ไม่มีประวัติแพ้อาหาร')}</b></div>
+        </div>
+        <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
+          <div style="font-weight:700;">โรคประจำตัวและหมายเหตุแพทย์</div>
+          <div>โรคประจำตัว: <b>${esc(med?.medicalCondition || '-')}</b></div>
+          ${med?.disability ? `<div>ความพิการ: ${esc(med.disability)}</div>` : ''}
+          ${med?.hospital ? `<div>รพ.ประจำ: ${esc(med.hospital)}</div>` : ''}
+          ${med?.medicalNotes ? `<div>บันทึกแพทย์: ${esc(med.medicalNotes)}</div>` : ''}
+        </div>
+        <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
+          <div style="font-weight:700;margin-bottom:3px;">ยาที่รับประทานอยู่ปัจจุบัน (${activeMeds.length} รายการ)</div>
+          ${medLines.length ? medLines.join('<br/>') : (med?.medicationNote ? esc(med.medicationNote) : 'ไม่มียาประจำตัว')}
+        </div>
+        <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:9px 11px;">
+          <div style="font-size:10.5px;color:#065F46;">เบอร์โทรฉุกเฉินผู้ปกครอง</div>
+          <div style="font-size:15px;font-weight:700;color:#064E3B;">${esc(med?.emergencyTel || '-')}</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function openEmergencyCardSheet(app, st, med) {
+  if (!st) return;
+  const schoolName = app.getCfg().schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
+  const cardHtml = buildEmergencyCardHTML(st, med, schoolName);
+  const telDigits = String(med?.emergencyTel || '').replace(/[^0-9+]/g, '');
+  const activeMeds = med?.activeMeds || [];
+  const plainText = [
+    `[ข้อมูลฉุกเฉินส่งต่อโรงพยาบาล]`,
+    `ชื่อ: ${st.fullName || st.fullNameNoTitle} (${st.nickname})`,
+    `ห้อง: ${st.className || '-'} · ${st.dormitory || '-'}`,
+    `HN ศอ.2: ${med?.hn || '-'} · สิทธิ: ${med?.coverage || '-'}`,
+    `แพ้ยา: ${med?.drugAllergy || 'ไม่มี'} · แพ้อาหาร: ${st.foodAllergy || 'ไม่มี'}`,
+    `โรคประจำตัว: ${med?.medicalCondition || '-'}`,
+    `ยาปัจจุบัน: ${activeMeds.length ? activeMeds.map(m => m.name).join(', ') : (med?.medicationNote || 'ไม่มี')}`,
+    `เบอร์ฉุกเฉิน: ${med?.emergencyTel || '-'}`
+  ].join('\n');
+
+  window.__EMERGENCY_CARD_TMP = { cardHtml, plainText, filename: `ข้อมูลฉุกเฉิน_${st.nickname || st.id}_${todayISO()}.png` };
+
+  app.openSheet(`
+    <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+      <div class="min-w-0">
+        <h3 class="font-display font-bold text-base text-rose-700 truncate">การ์ดข้อมูลฉุกเฉินส่งต่อ รพ.</h3>
+        <p class="text-xs text-muted truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+      </div>
+      <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+    </div>
+    <div class="p-4 bg-canvas overflow-y-auto flex-1 space-y-3">
+      <div class="rounded-2xl border border-line overflow-hidden bg-white shadow-card">${cardHtml}</div>
+    </div>
+    <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb space-y-2">
+      <div class="grid grid-cols-2 gap-2">
+        ${telDigits ? `<a href="tel:${esc(telDigits)}" class="h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="phone-call" class="w-4 h-4"></i> โทรฉุกเฉิน</a>` : `<button disabled class="h-11 rounded-2xl bg-canvas text-muted font-semibold text-xs">ไม่มีเบอร์โทร</button>`}
+        <button onclick="window.APP.copyText(window.__EMERGENCY_CARD_TMP.plainText)" class="h-11 rounded-2xl bg-canvas border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-4 h-4"></i> คัดลอกข้อความ</button>
+      </div>
+      <button onclick="window.APP.exportEmergencyCardPng()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-sm flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i> บันทึกภาพการ์ดฉุกเฉินส่ง LINE</button>
+    </div>
+  `, false);
 }
 
 export function avatarHTML(st, size = 'sm', alertDot = false) {
@@ -304,10 +461,14 @@ export function dormTagHTML(st) {
   return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>`;
 }
 
+/**
+ * หาชุดเวรหอนอนที่รับผิดชอบ (รองรับจำนวนชุดยืดหยุ่น 2, 3, 5, 6+ ชุด + ครูนอนหอแทน substitutions)
+ */
 export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sundayShiftTime = '17:00') {
   const schedule = roster?.schedule || [];
   const teams = roster?.teams?.[dormId] || {};
-  let activeTeamNo = 'ชุด 1';
+  const teamKeys = Object.keys(teams);
+  let activeTeamNo = teamKeys[0] || 'ชุด 1';
 
   const dObj = new Date(dateISO + 'T00:00:00');
   const isSunday = dObj.getDay() === 0;
@@ -329,11 +490,29 @@ export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sunday
     }
   }
 
-  const members = (teams[activeTeamNo] || []).filter(m => m && m.name && m.name.trim());
+  const baseMembers = (teams[activeTeamNo] || []).filter(m => m && m.name && m.name.trim());
+  const subs = (roster?.substitutions || []).filter(s =>
+    s && s.dormId === dormId && s.active !== false &&
+    (!s.startDate || dateISO >= s.startDate) &&
+    (!s.endDate || dateISO <= s.endDate)
+  );
+
+  // รวมชื่อครูนอนหอแทนเข้าไปในรายชื่อสำหรับแสดงในรายงาน LINE
+  const displayNames = baseMembers.map(m => m.name.trim());
+  subs.forEach(s => {
+    const subLabel = s.replacingName
+      ? `${s.subName} (แทน ${s.replacingName})`
+      : `${s.subName} (นอนหอแทน)`;
+    const idx = s.replacingName ? displayNames.findIndex(n => n === s.replacingName.trim()) : -1;
+    if (idx !== -1) displayNames[idx] = subLabel;
+    else displayNames.push(subLabel);
+  });
+
   return {
     teamNo: activeTeamNo,
-    members,
-    namesText: members.length ? members.map(m => m.name.trim()).join(', ') : 'ยังไม่กำหนดชื่อครูเวร'
+    members: baseMembers,
+    substitutions: subs,
+    namesText: displayNames.length ? displayNames.join(', ') : 'ยังไม่กำหนดชื่อครูเวร'
   };
 }
 
