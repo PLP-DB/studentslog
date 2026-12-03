@@ -286,6 +286,7 @@
       profileReqDraft: null,
       staffImportPreview: null,
       unlockFormDraft: null,
+      deferredInstallPrompt: null,
 
       init() {
         if (window.lucide) lucide.createIcons();
@@ -294,6 +295,18 @@
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker.register('./sw.js').catch(() => {});
         }
+
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          this.deferredInstallPrompt = e;
+          if (this.profile) this.render();
+          else if (!document.getElementById('authGate').classList.contains('hidden')) this.renderLoginScreen();
+        });
+        window.addEventListener('appinstalled', () => {
+          this.deferredInstallPrompt = null;
+          this.toast('ติดตั้งแอปลงหน้าจอมือถือเรียบร้อยแล้วค่ะ', 'success');
+          if (this.profile) this.render();
+        });
 
         // แจ้งเตือนเมื่อคิวส่งซ้ำอัตโนมัติทำงานสำเร็จหลังเน็ตกลับมา
         FB.setRetryCallback((synced) => {
@@ -359,6 +372,56 @@
         await exportCardAsPng(tmp.cardHtml, tmp.filename, (m, t) => this.toast(m, t));
       },
 
+      isRunningStandalone() {
+        return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+      },
+
+      renderPwaInstallBtnHTML() {
+        if (this.isRunningStandalone()) return '';
+        return `
+          <button type="button" onclick="APP.triggerPwaInstall()" class="w-full h-11 rounded-2xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-display font-bold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition">
+            <i data-lucide="smartphone" class="w-4 h-4 text-sky-700"></i>
+            <span>ติดตั้งแอปลงหน้าจอมือถือ</span>
+          </button>
+        `;
+      },
+
+      async triggerPwaInstall() {
+        if (isLineBrowser()) {
+          return this.toast('กรุณาแตะจุด 3 จุดมุมขวา แล้วเลือก "เปิดในเบราว์เซอร์เริ่มต้น" (Chrome / Safari) ก่อนติดตั้งค่ะ', 'error');
+        }
+        if (this.deferredInstallPrompt) {
+          this.deferredInstallPrompt.prompt();
+          const { outcome } = await this.deferredInstallPrompt.userChoice;
+          if (outcome === 'accepted') this.deferredInstallPrompt = null;
+          return;
+        }
+        const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <h3 class="font-display font-bold text-base text-ink">วิธีติดตั้งแอปลงหน้าจอมือถือ</h3>
+            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="p-4 space-y-3 text-xs sheet-safe-pb leading-relaxed">
+            ${isIOS ? `
+              <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 space-y-1.5 text-sky-950">
+                <p class="font-display font-bold text-sm">สำหรับ iPhone / iPad (Safari)</p>
+                <p>1. แตะปุ่ม <b>แชร์ (รูปสี่เหลี่ยมมีลูกศรชี้ขึ้น)</b> ที่แถบด้านล่างของ Safari</p>
+                <p>2. เลื่อนลงแล้วแตะ <b>"เพิ่มไปยังหน้าจอโฮม" (Add to Home Screen)</b></p>
+                <p>3. แตะ <b>"เพิ่ม" (Add)</b> มุมขวาบน</p>
+              </div>
+            ` : `
+              <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5 text-emerald-950">
+                <p class="font-display font-bold text-sm">สำหรับ Android (Chrome / Samsung Internet)</p>
+                <p>1. แตะปุ่ม <b>เมนูจุด 3 จุด (⋮)</b> มุมขวาบนของเบราว์เซอร์</p>
+                <p>2. เลือก <b>"ติดตั้งแอป" (Install app)</b> หรือ <b>"เพิ่มลงในหน้าจอหลัก"</b></p>
+                <p>3. กดยืนยัน <b>"ติดตั้ง"</b> ไอคอนแอปจะไปอยู่บนหน้าจอทันที</p>
+              </div>
+            `}
+          </div>
+        `, false);
+      },
+
       /* ======================================================================
        * 1. หน้าล็อกอิน Google & หน้าไม่มีสิทธิ์
        * ====================================================================== */
@@ -382,6 +445,7 @@
             <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24"><path fill="#EA4335" d="M12 5.04c1.9 0 3.53.66 4.86 1.74l3.64-3.64C18.3 1.18 15.4 0 12 0 7.31 0 3.25 2.69 1.27 6.61l4.24 3.29C6.51 6.91 9.03 5.04 12 5.04z"/><path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58l3.73 2.9c2.18-2.01 3.69-4.97 3.69-8.72z"/><path fill="#FBBC05" d="M5.51 14.1A7.18 7.18 0 0 1 5.13 12c0-.73.13-1.43.38-2.1L1.27 6.61A11.96 11.96 0 0 0 0 12c0 1.94.46 3.77 1.27 5.39l4.24-3.29z"/><path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.73-2.9c-1.08.72-2.45 1.16-4.2 1.16-2.97 0-5.49-1.87-6.49-4.51l-4.24 3.29C3.25 21.31 7.31 24 12 24z"/></svg>
             <span>เข้าสู่ระบบด้วยบัญชี Google</span>
           </button>
+          ${this.renderPwaInstallBtnHTML()}
           <p class="text-[11.5px] text-muted">ใช้อีเมล Google ที่ผู้ดูแลระบบกำหนดสิทธิ์ไว้เท่านั้น</p>
         `;
         if (window.lucide) lucide.createIcons();
@@ -792,6 +856,7 @@
               </div>
             ` : ''}
 
+            ${this.renderPwaInstallBtnHTML()}
             <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-display font-bold text-sm">ออกจากระบบ</button>
           </div>
         `, false);
@@ -1488,6 +1553,7 @@
         finally { this.syncBusy = false; this.render(); }
       },
 
+      /* --- ซิงก์บุคลากรสองทางกับแท็บ StaffData (แบบ A: ตรวจเทียบและเลือกเวอร์ชันรายอีเมล) --- */
       diffStaffRecords(sheetRec, sysRec) {
         const normRoles = (arr) => [...new Set((arr || ['general']).filter(Boolean))].sort().join(',');
         const sRoles = normRoles(sheetRec.roles);
