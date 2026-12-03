@@ -241,7 +241,11 @@ export const FB = {
       body: JSON.stringify({ secret, ...bodyObj })
     });
     const json = await res.json();
-    if (json.status !== 'success') throw new Error(json.message || 'ระบบเชื่อมชีตตอบกลับผิดพลาด');
+    if (json.status !== 'success') {
+      const err = new Error(json.message || 'ระบบเชื่อมชีตตอบกลับผิดพลาด');
+      err.isBridgeAppError = true;
+      throw err;
+    }
     return json;
   },
 
@@ -499,6 +503,7 @@ export const FB = {
       });
       return { sheetOk: true, mode: res.mode, row: res.row };
     } catch (postErr) {
+      if (postErr.isBridgeAppError) return { sheetOk: false, error: postErr.message };
       await new Promise(r => setTimeout(r, 750));
       try {
         const chk = await this.callBridgeGet('checkStaff', {
@@ -533,19 +538,23 @@ export const FB = {
 
   async pushAllStaffToSheet(staffArray) {
     if (!this.bridgeConfig.url) throw new Error('ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL');
+    const list = (staffArray || []).filter(x => x && String(x.name || '').trim());
     try {
       const res = await this.callBridgePost({
         action: 'pushAllStaff',
-        staff: staffArray || []
+        staff: list
       });
       return { sheetOk: true, ...res };
     } catch (postErr) {
+      if (postErr.isBridgeAppError) throw postErr;
       await new Promise(r => setTimeout(r, 1200));
       const check = await this.callBridgeGet('pullStaff');
-      if ((check.count || 0) >= (staffArray || []).length && (staffArray || []).length > 0) {
-        return { sheetOk: true, total: staffArray.length, verifiedBy: 'pull_verify' };
+      const sheetFps = new Set((check.staff || []).map(r => buildStaffFingerprintLocal(r)));
+      const allMatched = list.length > 0 && list.every(r => sheetFps.has(buildStaffFingerprintLocal(r)));
+      if (allMatched) {
+        return { sheetOk: true, total: list.length, verifiedBy: 'pull_verify' };
       }
-      throw postErr;
+      throw new Error('ข้อมูลยังส่งลงแท็บ StaffData ไม่ครบ (ตรวจสอบว่า Deploy Code.gs v4.1 เป็น New version และตั้งชื่อแท็บ StaffData ตรงแล้ว)');
     }
   },
 
