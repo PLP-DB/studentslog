@@ -13,7 +13,7 @@ import {
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
   doc, getDoc, getDocs, setDoc, deleteDoc, addDoc, writeBatch,
-  collection, query, where, onSnapshot, serverTimestamp, Timestamp
+  collection, query, where, documentId, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
 // 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
@@ -75,6 +75,7 @@ export const FB = {
   auth,
   db,
   Timestamp,
+  projectId: firebaseConfig.projectId || '',
   currentUser: null,
   userProfile: null,
   bridgeConfig: { url: '', secret: 'PLP-BRIDGE-2569' },
@@ -849,6 +850,98 @@ export const FB = {
 
     await this.logAudit(`อนุมัติคำขอแก้ไขข้อมูล: ${mergedUser.name} (${oldEmail}${newEmail !== oldEmail ? ' → ' + newEmail : ''})`);
     return { email: newEmail, ...mergedUser };
+  },
+
+  /* ========================================================================
+   * เครื่องมือปิดปีการศึกษา (Year-End Archive — ล้างข้อมูลรายวันแบบแบ่งชุดทีละ 400)
+   * เก็บข้อมูลถาวรไว้ครบ: users, config/*, students/*, studentMedical/*,
+   * infirmaryMonthlyStats/*, infirmaryStats/trend, monthlyRollup/*, auditLogs
+   * ======================================================================== */
+  _getArchiveTargets() {
+    return [
+      { col: 'infirmaryCases', label: 'เคสเรือนพยาบาลรายวัน (ต้นฉบับอยู่ใน Google Sheets)', mode: 'fieldDate' },
+      { col: 'pathogenLogs', label: 'บันทึกพบเชื้อ ATK รายวัน (ต้นฉบับอยู่ใน PathogenLogs)', mode: 'fieldDate' },
+      { col: 'dailyDormPublic', label: 'เช็คยอด/ไข้หอนอนรายวัน (ส่วนกลาง)', mode: 'docId' },
+      { col: 'dailyDormPrivate', label: 'บันทึกยา/นอน/แม่บ้านหอนอนรายวัน', mode: 'docId' },
+      { col: 'dailySummary', label: 'สรุปยอดนักเรียนรายวัน', mode: 'docId' },
+      { col: 'dailyGate', label: 'บันทึกป้อมยามไป-กลับรายวัน', mode: 'docId' },
+      { col: 'dailySport', label: 'บันทึกกีฬาเย็นรายวัน', mode: 'docId' },
+      { col: 'nurseCalls', label: 'คิวเรียกตัวเรือนพยาบาลรายวัน', mode: 'docId' },
+      { col: 'sleepLogs', label: 'บันทึกเวลานอนรายสัปดาห์', mode: 'docId' }
+    ];
+  },
+
+  async previewYearEndArchive(cutoffDateISO) {
+    if (!cutoffDateISO || !/^\d{4}-\d{2}-\d{2}$/.test(cutoffDateISO)) {
+      throw new Error('กรุณาเลือกวันที่ตัดรอบให้ถูกต้อง (YYYY-MM-DD)');
+    }
+    const targets = this._getArchiveTargets();
+    const breakdown = [];
+    let total = 0;
+
+    for (const t of targets) {
+      const q = t.mode === 'fieldDate'
+        ? query(collection(db, t.col), where('date', '<', cutoffDateISO))
+        : query(collection(db, t.col), where(documentId(), '<', cutoffDateISO));
+      const snap = await getDocs(q);
+      const count = snap.size;
+      breakdown.push({ col: t.col, label: t.label, count });
+      total += count;
+    }
+    return { cutoffDateISO, total, breakdown };
+  },
+
+  async executeYearEndArchive(cutoffDateISO, onProgress = null) {
+    if (!cutoffDateISO || !/^\d{4}-\d{2}-\d{2}$/.test(cutoffDateISO)) {
+      throw new Error('กรุณาเลือกวันที่ตัดรอบให้ถูกต้อง');
+    }
+    const targets = this._getArchiveTargets();
+    const breakdown = [];
+    let deletedTotal = 0;
+
+    for (const t of targets) {
+      const q = t.mode === 'fieldDate'
+        ? query(collection(db, t.col), where('date', '<', cutoffDateISO))
+        : query(collection(db, t.col), where(documentId(), '<', cutoffDateISO));
+      const snap = await getDocs(q);
+      const docs = snap.docs;
+      const chunkSize = 400;
+
+      for (let i = 0; i < docs.length; i += chunkSize) {
+        const batch = writeBatch(db);
+        const chunk = docs.slice(i, i + chunkSize);
+        chunk.forEach(d => batch.delete(d.ref));
+        await batch.commit();
+        deletedTotal += chunk.length;
+        if (typeof onProgress === 'function') {
+          onProgress({ col: t.col, label: t.label, deletedTotal });
+        }
+      }
+      breakdown.push({ col: t.col, label: t.label, deleted: docs.length });
+    }
+
+    this.invalidateCache('');
+    await this.logAudit(`ปิดปีการศึกษา (Year-End Archive): ล้างข้อมูลรายวันก่อน ${cutoffDateISO} รวม ${deletedTotal} เอกสาร`, true);
+    return { cutoffDateISO, deletedTotal, breakdown };
+  },
+
+  async resetDormCurrentStatuses() {
+    const dorms = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2'];
+    const batch = writeBatch(db);
+    const actor = this.userProfile?.name || this.userProfile?.email || 'admin';
+    dorms.forEach(dormId => {
+      batch.set(doc(db, 'dormCurrentStatus', dormId), {
+        dormId,
+        initialized: false,
+        statuses: {},
+        homeSince: {},
+        updatedAt: serverTimestamp(),
+        updatedBy: actor
+      });
+    });
+    await batch.commit();
+    await this.logAudit('รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอ (เตรียมขึ้นปีการศึกษาใหม่)', true);
+    return { count: dorms.length };
   },
 
   async rejectProfileRequest(reqId, reason = '') {
