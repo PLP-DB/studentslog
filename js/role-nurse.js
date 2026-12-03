@@ -31,6 +31,7 @@ export const NurseRole = {
   medBucketCache: {},
   dormPubMap: {},
   dormPrivMap: {},
+  yesterdayDormPubMap: {},
   gateDoc: null,
   callsDoc: null,
   dayCases: [],
@@ -80,7 +81,14 @@ export const NurseRole = {
       if (this.tab === 'stats_meds' && this.statsSubTab === 'stats') this.app.render();
     }));
 
+    const yesterday = addDaysISO(today, -1);
+    this.yesterdayDormPubMap = {};
     DORMS.forEach(dm => {
+      getDoc(doc(FB.db, 'dailyDormPublic', `${yesterday}_${dm.id}`)).then((snap) => {
+        this.yesterdayDormPubMap[dm.id] = snap.exists() ? snap.data() : {};
+        if (this.tab === 'triage') this.app.render();
+      }).catch(() => {});
+
       this.app.addRoleUnsub(FB.watchDoc(['dailyDormPublic', `${today}_${dm.id}`], (data) => {
         this.dormPubMap[dm.id] = data || {};
         this.app.render();
@@ -230,23 +238,62 @@ export const NurseRole = {
     const out = [];
     DORMS.forEach(dm => {
       const pub = this.dormPubMap[dm.id] || {};
+      const yPub = this.yesterdayDormPubMap[dm.id] || {};
       (this.studentBuckets[dm.id] || []).forEach(st => {
         if (pub.statuses?.[st.id] === 'AT_HOME') return;
         const temp = pub.morningTemps?.[st.id] || '';
-        const note = pub.morningNotes?.[st.id] || '';
+        const note = (pub.morningNotes?.[st.id] || '').trim();
         const mood = pub.morningMoods?.[st.id] || '';
         const isFever = !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
-        if (isFever || note) out.push({ st, temp, isFever, mood, note, source: `หอ${dm.short}` });
+
+        // ข้อมูลอาการตั้งแต่เมื่อคืน (ส่งต่อข้ามคืนจาก Wizard เย็นหอนอน)
+        const ovTemp = yPub.eveningTemps?.[st.id] || '';
+        const ovFever = !isNaN(parseFloat(ovTemp)) && parseFloat(ovTemp) >= feverTh;
+        const ovNote = (yPub.eveningNotes?.[st.id] || '').trim();
+        const ovCare = yPub.eveningFeverCare?.[st.id] || null;
+        const hasOvernight = ovFever || Boolean(ovNote) || Boolean(ovCare);
+
+        if (!isFever && !note && !hasOvernight) return;
+
+        const ovParts = [];
+        if (ovFever) ovParts.push(`ไข้ ${ovTemp}°C`);
+        if (ovCare?.actions?.length) {
+          ovParts.push(`${ovCare.actions.join(', ')}${ovCare.medTime ? ` (${ovCare.medTime} น.)` : ''}`);
+        }
+        if (ovNote) ovParts.push(ovNote);
+        const overnightSummary = ovParts.join(' · ');
+
+        const followUp = pub.overnightFollowUp?.[st.id] || ''; // 'IMPROVED' | 'PERSISTING' | ''
+        let tier = 'URGENT'; // 'URGENT' (แดง) | 'PENDING_CHECK' (เหลือง) | 'IMPROVED' (เขียว)
+        let tierRank = 1;
+        if (!isFever && !note && hasOvernight) {
+          if (followUp === 'PERSISTING') { tier = 'URGENT'; tierRank = 1; }
+          else if (followUp === 'IMPROVED') { tier = 'IMPROVED'; tierRank = 3; }
+          else { tier = 'PENDING_CHECK'; tierRank = 2; }
+        }
+
+        out.push({
+          st, temp, isFever, mood, note,
+          source: `หอ${dm.short}`,
+          hasOvernight, overnightSummary, followUp, tier, tierRank
+        });
       });
     });
+
     const gateRecs = this.gateDoc?.records || {};
     (this.studentBuckets.day || []).forEach(st => {
       const r = gateRecs[st.id];
       if (r && r.bodyOk === false && r.bodyNote) {
-        out.push({ st, temp: '', isFever: false, mood: '', note: `ป้อมยาม: ${r.bodyNote}`, source: 'ป้อมยาม' });
+        out.push({
+          st, temp: '', isFever: false, mood: '',
+          note: `ป้อมยาม: ${r.bodyNote}`, source: 'ป้อมยาม',
+          hasOvernight: false, overnightSummary: '', followUp: '',
+          tier: 'URGENT', tierRank: 1
+        });
       }
     });
-    return out;
+
+    return out.sort((a, b) => a.tierRank - b.tierRank);
   },
 
   getOutbreaks() {
@@ -353,27 +400,49 @@ export const NurseRole = {
           const st = item.st;
           const isCalled = calledSet.has(st.id);
           const isAck = Boolean(ackIds[st.id]);
-          const reason = `${item.isFever ? `มีไข้ ${item.temp}°C ` : ''}${item.note || ''}`.trim();
+          const reason = `${item.isFever ? `มีไข้ ${item.temp}°C ` : ''}${item.note || (item.followUp === 'PERSISTING' ? `ต่อเนื่องจากเมื่อคืน: ${item.overnightSummary}` : item.overnightSummary) || ''}`.trim();
+
+          const borderCls = item.tier === 'URGENT'
+            ? 'border-rose-300 bg-rose-50/15'
+            : item.tier === 'PENDING_CHECK'
+              ? 'border-amber-300 bg-amber-50/15'
+              : 'border-emerald-200 bg-emerald-50/10';
+
+          const tierBadge = item.tier === 'URGENT'
+            ? (item.hasOvernight ? '<span class="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10.5px] font-bold">ด่วน · ยังมีอาการต่อเนื่อง</span>' : '<span class="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10.5px] font-bold">ด่วน</span>')
+            : item.tier === 'PENDING_CHECK'
+              ? '<span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10.5px] font-bold">อาการเมื่อคืน · รอหอเช็กซ้ำ</span>'
+              : '<span class="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 text-[10.5px] font-bold">เมื่อคืนมีอาการ · เช้านี้ดีขึ้นแล้ว</span>';
+
           return `
-            <div class="bg-white rounded-3xl border ${item.isFever ? 'border-rose-300 bg-rose-50/15' : 'border-line'} p-4 shadow-card space-y-2.5">
+            <div class="bg-white rounded-3xl border ${borderCls} p-4 shadow-card space-y-2.5">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
-                  ${avatarHTML(st, 'md', item.isFever)}
+                  ${avatarHTML(st, 'md', item.tier === 'URGENT')}
                   <div class="min-w-0">
                     <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
-                    <div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}${tierBadge}</div>
                   </div>
                 </div>
                 ${item.temp ? `<span class="px-2.5 py-1 rounded-xl font-bold shrink-0 ${item.isFever?'bg-rose-600 text-white':'bg-canvas text-ink'}">${esc(item.temp)}°C</span>` : `<span class="px-2.5 py-1 rounded-xl bg-amber-50 text-amber-800 font-semibold shrink-0">${esc(item.source)}</span>`}
               </div>
-              ${item.note ? `<p class="bg-canvas rounded-xl px-3 py-2 border border-line/80 text-ink">${esc(item.note)}</p>` : ''}
+
+              ${item.hasOvernight ? `
+                <div class="bg-amber-50/80 border border-amber-200 rounded-xl px-3 py-2 text-amber-950 space-y-0.5">
+                  <p><b>เมื่อคืน:</b> ${esc(item.overnightSummary)}</p>
+                  <p><b>เช้านี้:</b> ${item.followUp === 'IMPROVED' ? '<span class="text-emerald-700 font-bold">ครูหอยืนยันว่าดีขึ้น / ปกติแล้ว ✓</span>' : item.followUp === 'PERSISTING' ? '<span class="text-rose-700 font-bold">ครูหอแจ้งว่ายังมีอาการ</span>' : '<span class="text-amber-800">รอครูหอกดเช็กซ้ำ</span>'}${item.temp ? ` (วัดไข้เช้า ${esc(item.temp)}°C)` : ''}</p>
+                </div>
+              ` : ''}
+
+              ${item.note ? `<p class="bg-canvas rounded-xl px-3 py-2 border border-line/80 text-ink"><b>บันทึกเช้านี้:</b> ${esc(item.note)}</p>` : ''}
+
               ${isCalled
                 ? '<p class="text-emerald-700 font-semibold bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">เพิ่มเข้าคิวเรียกตัวเช้านี้แล้ว ✓</p>'
                 : isAck
                   ? '<p class="text-muted bg-canvas rounded-xl px-3 py-2">รับทราบแล้ว (ติดตามอาการที่หอ)</p>'
                   : `<div class="grid grid-cols-2 gap-2">
-                       <button onclick="window.ROLE_NURSE.addToCallQueue('${esc(st.id)}','${esc(reason)}')" class="h-10 rounded-xl bg-sky-700 text-white font-display font-bold">เรียกมาเรือนพยาบาล</button>
-                       <button onclick="window.ROLE_NURSE.ackCandidate('${esc(st.id)}')" class="h-10 rounded-xl bg-canvas border border-line text-ink font-semibold">รับทราบ</button>
+                       <button onclick="window.ROLE_NURSE.addToCallQueue('${esc(st.id)}','${esc(reason)}')" class="h-10 rounded-xl ${item.tier === 'IMPROVED' ? 'bg-canvas border border-line text-ink' : 'bg-sky-700 text-white'} font-display font-bold">เรียกมาเรือนพยาบาล</button>
+                       <button onclick="window.ROLE_NURSE.ackCandidate('${esc(st.id)}')" class="h-10 rounded-xl ${item.tier === 'IMPROVED' ? 'bg-emerald-600 text-white font-display font-bold' : 'bg-canvas border border-line text-ink font-semibold'}">รับทราบ</button>
                      </div>`
               }
             </div>
@@ -1663,7 +1732,9 @@ export const NurseRole = {
 
     const lowSleep = [];
     DORMS.forEach(dm => {
-      const entries = this.sleepMap[dm.id]?.entries || {};
+      const entries = (this.dormPrivMap[dm.id]?.sleepEntries && Object.keys(this.dormPrivMap[dm.id].sleepEntries).length)
+        ? this.dormPrivMap[dm.id].sleepEntries
+        : (this.sleepMap[dm.id]?.entries || {});
       (this.studentBuckets[dm.id] || []).forEach(st => {
         const e = entries[st.id];
         if (e && e.hours && e.hours < minSleepByAge(st.age)) lowSleep.push({ st, hours: e.hours });
@@ -1680,7 +1751,7 @@ export const NurseRole = {
         </section>
 
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-          <h3 class="font-display font-bold text-sm text-ink">นักเรียนที่ควรนอนเพิ่มสัปดาห์นี้ (${lowSleep.length})</h3>
+          <h3 class="font-display font-bold text-sm text-ink">นักเรียนที่ควรนอนเพิ่มวันนี้ (${lowSleep.length})</h3>
           ${lowSleep.map(x => `<div class="p-3 rounded-2xl bg-purple-50/40 border border-purple-200 flex justify-between items-center"><div><b>${esc(x.st.nickname)} · ${esc(x.st.fullNameNoTitle)}</b><div class="mt-0.5">${dormTagHTML(x.st)}</div></div><span class="px-2.5 py-1 rounded-xl bg-purple-100 text-purple-800 font-bold">${x.hours} ชม./คืน</span></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีนักเรียนนอนต่ำกว่าเกณฑ์ในสัปดาห์นี้ค่ะ</p>'}
         </section>
       </div>

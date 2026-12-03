@@ -1,7 +1,8 @@
 /**
- * js/shared-utils.js (v4)
+ * js/shared-utils.js (v4.3B)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
- * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
+ * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
+ * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
  */
 import { FB } from './firebase-core.js';
 
@@ -27,6 +28,24 @@ export const ROLES = [
 ];
 
 export const ATK_DISEASES = ['COVID-19', 'Flu A', 'Flu B', 'RSV'];
+
+export const MOOD_CRITERIA = [
+  { key: 'ปกติ', desc: 'ยิ้มแย้ม ทำกิจวัตรประจำวันเองได้ สื่อสารและตอบสนองตามปกติ', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  { key: 'อ่อนเพลีย', desc: 'ลุกช้า เดินช้า หาวบ่อย ฟุบหลับ หรือดูไม่มีแรง', badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' },
+  { key: 'หงุดหงิด', desc: 'สีหน้าบึ้งตึง โวยวาย ไม่ยอมทำตามคำสั่ง หรือมีท่าทีต่อต้าน', badgeCls: 'bg-rose-50 text-rose-800 border-rose-200' },
+  { key: 'มึนงง', desc: 'เหม่อลอย ตอบสนองช้า สับสนขั้นตอนกิจวัตร (พบบ่อยเมื่อปรับยาหรือนอนน้อย)', badgeCls: 'bg-purple-50 text-purple-800 border-purple-200' },
+  { key: 'เศร้าซึม', desc: 'เงียบผิดปกติ แยกตัว ไม่สบตา หรือร้องไห้', badgeCls: 'bg-sky-50 text-sky-800 border-sky-200' }
+];
+
+export const FEVER_CARE_ACTIONS = [
+  'เช็ดตัวลดไข้',
+  'ให้ดื่มน้ำ/เกลือแร่',
+  'สวมเสื้อผ้าโปร่ง',
+  'ใส่หน้ากากอนามัย/แยกนอน',
+  'ให้ยาลดไข้แล้ว'
+];
+
+export const FEVER_DANGER_SIGNS = 'ไข้สูง ≥ 39.0°C เช็ดตัวแล้วไม่ลง · ชัก/เกร็ง · ซึมปลุกไม่ตื่น · หายใจหอบเหนื่อย · อาเจียนจนกินน้ำไม่ได้';
 
 export const INFIRMARY_STATUSES = [
   { key: 'รอตรวจ', short: 'รอตรวจ', tone: 'blue' },
@@ -110,6 +129,72 @@ export function getDorm(id) {
 
 export function getRoleMeta(id) {
   return ROLES.find(r => r.id === id) || ROLES[ROLES.length - 1];
+}
+
+export function getMoodMeta(moodKey) {
+  return MOOD_CRITERIA.find(m => m.key === moodKey) || MOOD_CRITERIA[0];
+}
+
+export function addMinutesHHMM(hhmm, addMins) {
+  if (!hhmm || !hhmm.includes(':')) return '-';
+  const [h, m] = hhmm.split(':').map(Number);
+  if (isNaN(h) || isNaN(m)) return '-';
+  const total = ((h * 60 + m + addMins) % (24 * 60) + (24 * 60)) % (24 * 60);
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function calcParacetamolDose(weightRaw) {
+  const w = parseFloat(weightRaw);
+  if (isNaN(w) || w <= 0) {
+    return {
+      valid: false,
+      weight: null,
+      primary: 'ยังไม่มีข้อมูลน้ำหนักตัว — กรุณากรอกน้ำหนักเพื่อคำนวณขนาดยา',
+      alt: '',
+      note: 'เกณฑ์ปลอดภัย 10–15 มก./กก./ครั้ง ห่างกันอย่างน้อย 4–6 ชม.',
+      isLiquid: false
+    };
+  }
+  const minMg = Math.round(w * 10);
+  const maxMg = Math.round(w * 15);
+  if (w < 22) {
+    return {
+      valid: true, weight: w, minMg, maxMg, isLiquid: true,
+      primary: `แนะนำยาน้ำลดไข้ (${minMg}–${maxMg} มก./ครั้ง)`,
+      alt: 'ควรปรึกษาครูพยาบาลก่อนให้ยาเม็ด',
+      note: 'ไม่ควรหักยาเม็ด 500 มก. ให้เด็กน้ำหนักน้อยกว่า 22 กก.'
+    };
+  }
+  if (w <= 33) {
+    return {
+      valid: true, weight: w, minMg, maxMg, isLiquid: false,
+      primary: 'พาราฯ 325 มก. จำนวน 1 เม็ด',
+      alt: `ขนาดตามน้ำหนัก ${minMg}–${maxMg} มก./ครั้ง`,
+      note: 'ห้ามให้ซ้ำก่อนครบ 4 ชม. (สูงสุดไม่เกิน 5 ครั้ง/วัน)'
+    };
+  }
+  if (w <= 50) {
+    return {
+      valid: true, weight: w, minMg, maxMg, isLiquid: false,
+      primary: 'พาราฯ 500 มก. จำนวน 1 เม็ด',
+      alt: 'หรือ พาราฯ 325 มก. จำนวน 1.5 เม็ด',
+      note: 'ห้ามให้ซ้ำก่อนครบ 4 ชม. (สูงสุดไม่เกิน 5 ครั้ง/วัน)'
+    };
+  }
+  if (w <= 67) {
+    return {
+      valid: true, weight: w, minMg, maxMg, isLiquid: false,
+      primary: 'พาราฯ 500 มก. จำนวน 1.5 เม็ด',
+      alt: 'หรือ พาราฯ 325 มก. จำนวน 2 เม็ด',
+      note: 'ห้ามให้ซ้ำก่อนครบ 4 ชม. (สูงสุดไม่เกิน 4,000 มก./วัน)'
+    };
+  }
+  return {
+    valid: true, weight: w, minMg, maxMg, isLiquid: false,
+    primary: 'พาราฯ 500 มก. จำนวน 2 เม็ด',
+    alt: 'ไม่เกิน 1,000 มก./ครั้ง',
+    note: 'ห้ามให้ซ้ำก่อนครบ 4 ชม. และไม่เกิน 4,000 มก./วัน (8 เม็ด/วัน)'
+  };
 }
 
 export function isSubDormActive(subDorm, refDateISO = todayISO()) {
@@ -348,7 +433,7 @@ export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรี
       <div style="background:linear-gradient(145deg,#B84343,#8E2E2E);color:#fff;padding:16px 18px;">
         <div style="font-size:11px;opacity:.92;">บัตรข้อมูลสุขภาพฉุกเฉินส่งต่อโรงพยาบาล · ${esc(schoolName)}</div>
         <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(st.fullName || st.fullNameNoTitle)} (${esc(st.nickname)})</div>
-        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')} ${st.age ? `· อายุ ${st.age} ปี` : ''}</div>
+        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')} ${st.age ? `· อายุ ${st.age} ปี` : ''} ${(st.weight || med?.weight) ? `· นน. ${st.weight || med?.weight} กก.` : ''}</div>
       </div>
       <div style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -362,18 +447,18 @@ export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรี
         </div>
         <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
           <div style="font-weight:700;">โรคประจำตัวและหมายเหตุแพทย์</div>
-          <div>โรคประจำตัว: <b>${esc(med?.medicalCondition || '-')}</b></div>
+          <div>โรคประจำตัว: <b>${esc(med?.medicalCondition || med?.chronicDisease || '-')}</b></div>
           ${med?.disability ? `<div>ความพิการ: ${esc(med.disability)}</div>` : ''}
           ${med?.hospital ? `<div>รพ.ประจำ: ${esc(med.hospital)}</div>` : ''}
           ${med?.medicalNotes ? `<div>บันทึกแพทย์: ${esc(med.medicalNotes)}</div>` : ''}
         </div>
         <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
           <div style="font-weight:700;margin-bottom:3px;">ยาที่รับประทานอยู่ปัจจุบัน (${activeMeds.length} รายการ)</div>
-          ${medLines.length ? medLines.join('<br/>') : (med?.medicationNote ? esc(med.medicationNote) : 'ไม่มียาประจำตัว')}
+          ${medLines.length ? medLines.join('<br/>') : (med?.medicationNote || med?.medDetail ? esc(med.medicationNote || med.medDetail) : 'ไม่มียาประจำตัว')}
         </div>
         <div style="background:#ECFDF5;border:1px solid #A7F3D0;border-radius:12px;padding:9px 11px;">
           <div style="font-size:10.5px;color:#065F46;">เบอร์โทรฉุกเฉินผู้ปกครอง</div>
-          <div style="font-size:15px;font-weight:700;color:#064E3B;">${esc(med?.emergencyTel || '-')}</div>
+          <div style="font-size:15px;font-weight:700;color:#064E3B;">${esc(med?.emergencyTel || med?.guardianPhone || '-')}</div>
         </div>
       </div>
     </div>
@@ -384,7 +469,7 @@ export function openEmergencyCardSheet(app, st, med) {
   if (!st) return;
   const schoolName = app.getCfg().schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
   const cardHtml = buildEmergencyCardHTML(st, med, schoolName);
-  const telDigits = String(med?.emergencyTel || '').replace(/[^0-9+]/g, '');
+  const telDigits = String(med?.emergencyTel || med?.guardianPhone || '').replace(/[^0-9+]/g, '');
   const activeMeds = med?.activeMeds || [];
   const plainText = [
     `[ข้อมูลฉุกเฉินส่งต่อโรงพยาบาล]`,
@@ -392,9 +477,9 @@ export function openEmergencyCardSheet(app, st, med) {
     `ห้อง: ${st.className || '-'} · ${st.dormitory || '-'}`,
     `HN ศอ.2: ${med?.hn || '-'} · สิทธิ: ${med?.coverage || '-'}`,
     `แพ้ยา: ${med?.drugAllergy || 'ไม่มี'} · แพ้อาหาร: ${st.foodAllergy || 'ไม่มี'}`,
-    `โรคประจำตัว: ${med?.medicalCondition || '-'}`,
-    `ยาปัจจุบัน: ${activeMeds.length ? activeMeds.map(m => m.name).join(', ') : (med?.medicationNote || 'ไม่มี')}`,
-    `เบอร์ฉุกเฉิน: ${med?.emergencyTel || '-'}`
+    `โรคประจำตัว: ${med?.medicalCondition || med?.chronicDisease || '-'}`,
+    `ยาปัจจุบัน: ${activeMeds.length ? activeMeds.map(m => m.name).join(', ') : (med?.medicationNote || med?.medDetail || 'ไม่มี')}`,
+    `เบอร์ฉุกเฉิน: ${med?.emergencyTel || med?.guardianPhone || '-'}`
   ].join('\n');
 
   window.__EMERGENCY_CARD_TMP = { cardHtml, plainText, filename: `ข้อมูลฉุกเฉิน_${st.nickname || st.id}_${todayISO()}.png` };
@@ -426,7 +511,7 @@ export function avatarHTML(st, size = 'sm', alertDot = false) {
   const initial = (st?.nickname || st?.firstName || st?.fullName || '?').substring(0, 2);
   const dot = alertDot ? `<span class="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-rose-500 border-2 border-white"></span>` : '';
   const bgStyle = dm ? `background:${dm.soft};color:${dm.main};border-color:${dm.border};` : '';
-  const photoUrl = normalizeDrivePhotoUrl(st?.photo);
+  const photoUrl = normalizeDrivePhotoUrl(st?.photo || st?.photoUrl);
 
   if (photoUrl) {
     return `
