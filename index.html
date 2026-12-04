@@ -832,7 +832,7 @@
             <h3 class="font-display font-bold text-base text-ink">บัญชีผู้ใช้งานและตำแหน่ง</h3>
             <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
-          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
             <div class="bg-canvas rounded-2xl p-3.5 border border-line space-y-1.5">
               <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
@@ -904,12 +904,19 @@
               </div>
             ` : ''}
 
-            ${this.renderPwaInstallBtnHTML()}
-            <button onclick="APP.closeSheet(true);SANDBOX.enter(APP.viewRole === 'admin' ? 'nurse' : APP.viewRole);" class="w-full h-11 rounded-2xl bg-amber-50 text-amber-900 border border-amber-300 font-display font-bold text-xs flex items-center justify-center gap-1.5">
-              <i data-lucide="flask-conical" class="w-4 h-4 text-amber-700"></i>
-              <span>เปิดโหมดทดลองใช้งาน (Sandbox — ไม่กระทบข้อมูลจริง)</span>
+            <div class="space-y-2 pt-1">
+              ${this.renderPwaInstallBtnHTML()}
+              <button onclick="APP.closeSheet(true);SANDBOX.enter(APP.viewRole === 'admin' ? 'nurse' : APP.viewRole);" class="w-full h-10 rounded-2xl bg-amber-50 text-amber-900 border border-amber-300 font-display font-bold text-xs flex items-center justify-center gap-1.5">
+                <i data-lucide="flask-conical" class="w-4 h-4 text-amber-700"></i>
+                <span>เปิดโหมดทดลอง (Sandbox — ไม่กระทบข้อมูลจริง)</span>
+              </button>
+            </div>
+          </div>
+          <div class="p-3.5 bg-white border-t border-line shrink-0 sheet-safe-pb">
+            <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-display font-bold text-sm flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+              <i data-lucide="log-out" class="w-4 h-4"></i>
+              <span>ออกจากระบบ</span>
             </button>
-            <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-display font-bold text-sm">ออกจากระบบ</button>
           </div>
         `, false);
       },
