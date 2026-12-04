@@ -308,6 +308,15 @@ export const GovRole = {
                 <div><b class="text-muted">${x.atHome||0}</b><p class="text-[10px] text-muted">กลับบ้าน</p></div>
               </div>
               ${(hk.morning || hk.noon || hk.evening) ? `<p class="text-muted">แม่บ้าน: เช้า ${hk.morning||'-'} · กลางวัน ${hk.noon||'-'} · เย็น ${hk.evening||'-'}</p>` : ''}
+              ${(() => {
+                const hn = priv.hkNotes || {};
+                const parts = [
+                  hn.morning ? `เช้า: ${esc(hn.morning)}` : '',
+                  hn.noon ? `กลางวัน: ${esc(hn.noon)}` : '',
+                  hn.evening ? `เย็น: ${esc(hn.evening)}` : ''
+                ].filter(Boolean);
+                return parts.length ? `<p class="text-[11px] text-amber-900 bg-amber-50/70 border border-amber-200/70 rounded-xl px-2.5 py-1.5">โน้ตแม่บ้าน — ${parts.join(' · ')}</p>` : '';
+              })()}
               ${priv.dailyNote ? `<p class="bg-canvas rounded-xl px-3 py-2 border border-line/70 text-ink">บันทึกหอ: ${esc(priv.dailyNote)}</p>` : ''}
             </div>
           `;
@@ -320,7 +329,13 @@ export const GovRole = {
     const stDoc = this.monthStatsDoc || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
     const cats = [...DORMS.map(d => ({ key: d.short, id: d.id, color: d.main })), { key: 'ไป-กลับ', id: 'day', color: '#94A3B8' }];
     const cnt = stDoc.dormCnt || {};
-    const topSym = Object.entries(stDoc.symCnt || {}).sort((a, b) => b[1] - a[1]).slice(0, 5);
+    const cleanSymMap = {};
+    Object.entries(stDoc.symCnt || {}).forEach(([k, v]) => {
+      const ck = String(k || '').replace(/[\[\]"'“”‘’\x60´]/g, '').replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '').trim();
+      if (!ck || ck === '-') return;
+      cleanSymMap[ck] = (cleanSymMap[ck] || 0) + v;
+    });
+    const topSym = Object.entries(cleanSymMap).sort((a, b) => b[1] - a[1]).slice(0, 5);
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">

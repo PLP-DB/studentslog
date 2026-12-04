@@ -1,37 +1,41 @@
 /**
- * js/sandbox-mode.js (v4.4 Sandbox)
- * โหมดทดลองใช้งานระบบ (Safe Sandbox Mode)
- * - จำลองข้อมูลนักเรียน เคสพยาบาล ยา ค่าขนม รายชื่อซ่อม และสถิติในหน่วยความจำ
- * - ดักการทำงานของ FB ทั้งหมดขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง
+ * js/sandbox-mode.js (v4.4.3 — Live Pub/Sub Safe Sandbox Mode)
+ * โหมดทดลองใช้งานระบบแบบไหลเชื่อมกันสดๆ ระหว่างหอนอน ↔ พยาบาล ↔ ป้อมยาม ↔ ประจำชั้น ↔ ผู้บริหาร
+ * - จำลองข้อมูลทั้งหมดในหน่วยความจำ พร้อมระบบแจ้งเตือนสด (In-Memory Pub/Sub)
+ * - ดักการทำงานของ FB ทั้งหมดขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง 100%
  */
 import { FB } from './firebase-core.js';
-import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS, DORMS } from './shared-utils.js';
+import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS } from './shared-utils.js';
 
-function pad2(n) {
-  return String(n).padStart(2, '0');
-}
-
+function pad2(n) { return String(n).padStart(2, '0'); }
 function localToday() {
   const now = new Date();
   return `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
 }
-
 function localOffsetISO(deltaDays) {
   const d = new Date();
   d.setDate(d.getDate() + deltaDays);
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
+function cloneObj(v) { return JSON.parse(JSON.stringify(v)); }
 
-function cloneObj(v) {
-  return JSON.parse(JSON.stringify(v));
+function deepMergeInto(target, patch) {
+  const out = { ...(target || {}) };
+  Object.keys(patch || {}).forEach(k => {
+    const pv = patch[k];
+    if (pv && typeof pv === 'object' && !Array.isArray(pv) && out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) {
+      out[k] = deepMergeInto(out[k], pv);
+    } else {
+      out[k] = cloneObj(pv);
+    }
+  });
+  return out;
 }
 
 function createInitialSandboxStore() {
   const today = localToday();
   const yest = localOffsetISO(-1);
   const ym = today.slice(0, 7);
-  const [yNum, mNum] = ym.split('-').map(Number);
-  const daysInMonth = new Date(yNum, mNum, 0).getDate();
 
   const stuItems = {
     'SBX-001': {
@@ -141,6 +145,21 @@ function createInitialSandboxStore() {
     homeschool: { 'SBX-005': medItems['SBX-005'] }
   };
 
+  const initialCases = [
+    {
+      id: 'SBX_CASE_1', date: today, time: '08:30', studentId: 'SBX-001',
+      studentNameNoTitle: 'กล้า ใจดี (กล้า)', className: 'ป.2/1', dormitory: 'ชาย 1', dormId: 'chai1',
+      sender: 'ครูสมชาย ใจกว้าง', symptoms: ['ไข้'], service: 'เช็ดตัวลดไข้และให้ยาน้ำพาราฯ 3.5 ซีซี',
+      status: 'ตรวจ/รักษาแล้ว - พักสังเกตอาการ', continuousCare: 'วัดไข้ซ้ำทุก 2 ชม.',
+      referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: 'เคสจำลองสำหรับทดลองใช้งาน',
+      atkResult: 'NONE', atkDiseases: [], contagiousDiseases: [], otherDisease: '', atkText: '',
+      sheetSyncStatus: 'SYNCED'
+    }
+  ];
+
+  const yNum = Number(ym.split('-')[0]);
+  const initialStats = FB.buildMonthlyStatsDoc(ym, initialCases, DEFAULT_SYMPTOMS);
+
   const docs = {
     'config/main': {
       ...cloneObj(DEFAULT_CONFIG),
@@ -204,6 +223,7 @@ function createInitialSandboxStore() {
       date: today, dormId: 'chai1',
       medLogs: { morning: { 'SBX-001': 'กินแล้ว' }, evening: {}, bedtime: {} },
       hk: { morning: 'ดีมาก', noon: '', evening: '' },
+      hkNotes: { morning: '', noon: '', evening: '' },
       dailyNote: ''
     },
     [`dailyGate/${today}`]: {
@@ -217,32 +237,12 @@ function createInitialSandboxStore() {
       dorms: { chai1: { confirmed: true, confirmedAt: '07:40', total: 2, inSchool: 2, sick: 0, hospital: 0, atHome: 0, fever: 1 } },
       day: { total: 1, present: 1, late: 0, absent: 0 }
     },
-    'infirmaryStats/trend': { counts: { [ym]: 4 } },
-    [`infirmaryMonthlyStats/${ym}`]: {
-      ym, daysInMonth, uniqueCount: 3, totalVisits: 4,
-      dormCnt: { chai1: 2, chai2: 0, chai3: 0, chai4: 0, ying1: 1, ying2: 0, day: 1 },
-      dailyStack: { chai1: Array(daysInMonth).fill(0), chai2: Array(daysInMonth).fill(0), chai3: Array(daysInMonth).fill(0), chai4: Array(daysInMonth).fill(0), ying1: Array(daysInMonth).fill(0), ying2: Array(daysInMonth).fill(0), day: Array(daysInMonth).fill(0) },
-      dailyTotal: Array(daysInMonth).fill(0),
-      symCnt: { 'ไข้': 2, 'ระบบทางเดินหายใจ (คัดจมูก , มีน้ำมูก , ไอ , เจ็บคอ)': 1, 'ปวดศีรษะ': 1 },
-      symTotal: 4, diseaseCounts: { 'ไข้หวัดใหญ่สายพันธุ์ A (Flu A)': 1 },
-      peakHours: { morning: 2, lateMorning: 1, noon: 0, afternoon: 1, afterHours: 0 },
-      frequentVisitors: [],
-      refStats: { opd: 3, dormCare: 1, admit: 0, refer: 0, home: 0, referCases: [], referDurationTotalMins: 0, referDurationCount: 0 }
-    }
+    'infirmaryStats/trend': { counts: { [ym]: initialStats.totalVisits } },
+    [`infirmaryMonthlyStats/${ym}`]: initialStats
   };
 
   const collections = {
-    infirmaryCases: [
-      {
-        id: 'SBX_CASE_1', date: today, time: '08:30', studentId: 'SBX-001',
-        studentNameNoTitle: 'กล้า ใจดี (กล้า)', className: 'ป.2/1', dormitory: 'ชาย 1', dormId: 'chai1',
-        sender: 'ครูสมชาย ใจกว้าง', symptoms: ['ไข้'], service: 'เช็ดตัวลดไข้และให้ยาน้ำพาราฯ',
-        status: 'ตรวจ/รักษาแล้ว - พักสังเกตอาการ', continuousCare: 'วัดไข้ซ้ำทุก 2 ชม.',
-        referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: 'เคสจำลองสำหรับทดลองใช้งาน',
-        atkResult: 'NONE', atkDiseases: [], contagiousDiseases: [], otherDisease: '', atkText: '',
-        sheetSyncStatus: 'SYNCED'
-      }
-    ],
+    infirmaryCases: initialCases,
     pathogenLogs: [
       {
         id: 'SBX_PATH_1', date: today, caseId: 'SBX_CASE_1', studentId: 'SBX-001',
@@ -263,9 +263,49 @@ export const SANDBOX = {
   _orig: null,
   _app: null,
   _savedViewRole: null,
+  _docSubs: {},
+  _colSubs: {},
 
   init(app) {
     this._app = app;
+  },
+
+  _readDoc(pathSegments) {
+    const key = pathSegments.join('/');
+    if (pathSegments[0] === 'students' && pathSegments[1]) {
+      return { items: cloneObj(this.store.buckets[pathSegments[1]] || {}) };
+    }
+    if (pathSegments[0] === 'studentMedical' && pathSegments[1]) {
+      return { items: cloneObj(this.store.medBuckets[pathSegments[1]] || {}) };
+    }
+    return this.store.docs[key] !== undefined ? cloneObj(this.store.docs[key]) : null;
+  },
+
+  _notifyDoc(key) {
+    const subs = this._docSubs[key];
+    if (!subs || !subs.size) return;
+    const val = this._readDoc(key.split('/'));
+    subs.forEach(cb => { try { cb(cloneObj(val)); } catch (_) {} });
+  },
+
+  _notifyCol(colName) {
+    const subs = this._colSubs[colName];
+    if (!subs || !subs.size) return;
+    const list = cloneObj(this.store.collections[colName] || []);
+    subs.forEach(cb => { try { cb(cloneObj(list)); } catch (_) {} });
+  },
+
+  _recomputeSandboxStatsForYM(ym) {
+    if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return null;
+    const rows = (this.store.collections.infirmaryCases || []).filter(c => (c.date || '').startsWith(ym));
+    const stats = FB.buildMonthlyStatsDoc(ym, rows, DEFAULT_SYMPTOMS);
+    this.store.docs[`infirmaryMonthlyStats/${ym}`] = stats;
+    const trend = this.store.docs['infirmaryStats/trend'] || { counts: {} };
+    trend.counts = { ...(trend.counts || {}), [ym]: stats.totalVisits };
+    this.store.docs['infirmaryStats/trend'] = trend;
+    this._notifyDoc(`infirmaryMonthlyStats/${ym}`);
+    this._notifyDoc('infirmaryStats/trend');
+    return stats;
   },
 
   enter(roleId = 'nurse') {
@@ -274,13 +314,15 @@ export const SANDBOX = {
       return;
     }
     this._savedViewRole = this._app?.viewRole || null;
+    this._docSubs = {};
+    this._colSubs = {};
     this.store = createInitialSandboxStore();
     this.installHooks();
     this.active = true;
     this.renderBanner();
     if (this._app) {
       this._app.switchActiveViewRole(roleId, true);
-      this._app.toast('เข้าสู่โหมดทดลอง (Sandbox) แล้ว — ไม่กระทบข้อมูลจริงและชีตจริงค่ะ', 'info');
+      this._app.toast('เข้าสู่โหมดทดลอง (Sandbox) แล้ว — ข้อมูลไหลเชื่อมกันสดๆ แต่ไม่กระทบข้อมูลจริงค่ะ', 'info');
     }
   },
 
@@ -296,6 +338,8 @@ export const SANDBOX = {
   exit() {
     if (!this.active) return;
     this.active = false;
+    this._docSubs = {};
+    this._colSubs = {};
     this.uninstallHooks();
     this.store = null;
     this.renderBanner();
@@ -318,8 +362,8 @@ export const SANDBOX = {
     bar.classList.remove('hidden');
     const curRole = this._app?.viewRole || 'nurse';
     const quickRoles = [
-      ['nurse', 'พยาบาล'],
       ['dorm', 'หอนอน'],
+      ['nurse', 'พยาบาล'],
       ['duty', 'เวร/ป้อมยาม'],
       ['homeroom', 'ประจำชั้น'],
       ['exec', 'ผู้บริหาร'],
@@ -330,7 +374,7 @@ export const SANDBOX = {
       <div class="flex items-center justify-between gap-2 mb-1.5">
         <span class="font-display font-bold text-xs flex items-center gap-1.5">
           <i data-lucide="flask-conical" class="w-3.5 h-3.5 shrink-0"></i>
-          <span>โหมดทดลอง (Sandbox) — ข้อมูลจำลอง ปลอดภัย 100%</span>
+          <span>โหมดทดลอง (Sandbox) — เชื่อมไหลสด ปลอดภัย 100%</span>
         </span>
         <div class="flex items-center gap-1.5 shrink-0">
           <button type="button" onclick="SANDBOX.reset()" class="px-2 py-0.5 rounded-lg bg-white/20 hover:bg-white/30 text-[11px] font-semibold">รีเซ็ต</button>
@@ -351,6 +395,8 @@ export const SANDBOX = {
     this._orig = {
       watchDoc: FB.watchDoc.bind(FB),
       watchCollection: FB.watchCollection.bind(FB),
+      getDocOnce: FB.getDocOnce.bind(FB),
+      addCollectionDoc: FB.addCollectionDoc.bind(FB),
       getStudentsBucketCached: FB.getStudentsBucketCached.bind(FB),
       saveDocMerge: FB.saveDocMerge.bind(FB),
       saveInfirmaryCase: FB.saveInfirmaryCase.bind(FB),
@@ -371,23 +417,37 @@ export const SANDBOX = {
       return { items: cloneObj(self.store.buckets[bucketId] || {}) };
     };
 
+    FB.getDocOnce = async (pathSegments) => {
+      if (!self.active) return self._orig.getDocOnce(pathSegments);
+      return self._readDoc(pathSegments);
+    };
+
+    FB.addCollectionDoc = async (colName, payload) => {
+      if (!self.active) return self._orig.addCollectionDoc(colName, payload);
+      const id = `sbx_${colName}_${Date.now()}`;
+      if (!self.store.collections[colName]) self.store.collections[colName] = [];
+      self.store.collections[colName].unshift({ id, ...cloneObj(payload) });
+      self._notifyCol(colName);
+      return { id };
+    };
+
     FB.watchDoc = (pathSegments, cb) => {
       if (!self.active) return self._orig.watchDoc(pathSegments, cb);
       const key = pathSegments.join('/');
-      if (pathSegments[0] === 'studentMedical' && pathSegments[1]) {
-        setTimeout(() => cb({ items: cloneObj(self.store.medBuckets[pathSegments[1]] || {}) }), 0);
-        return () => {};
-      }
-      const val = self.store.docs[key] !== undefined ? cloneObj(self.store.docs[key]) : null;
-      setTimeout(() => cb(val), 0);
-      return () => {};
+      if (!self._docSubs[key]) self._docSubs[key] = new Set();
+      self._docSubs[key].add(cb);
+      const val = self._readDoc(pathSegments);
+      setTimeout(() => { if (self.active && self._docSubs[key]?.has(cb)) cb(val); }, 0);
+      return () => { self._docSubs[key]?.delete(cb); };
     };
 
     FB.watchCollection = (colName, constraints, cb) => {
       if (!self.active) return self._orig.watchCollection(colName, constraints, cb);
+      if (!self._colSubs[colName]) self._colSubs[colName] = new Set();
+      self._colSubs[colName].add(cb);
       const list = cloneObj(self.store.collections[colName] || []);
-      setTimeout(() => cb(list), 0);
-      return () => {};
+      setTimeout(() => { if (self.active && self._colSubs[colName]?.has(cb)) cb(list); }, 0);
+      return () => { self._colSubs[colName]?.delete(cb); };
     };
 
     FB.saveDocMerge = async (pathSegments, payload) => {
@@ -398,34 +458,53 @@ export const SANDBOX = {
         self.store.medBuckets[bKey] = self.store.medBuckets[bKey] || {};
         if (payload.items) {
           Object.keys(payload.items).forEach(sid => {
-            self.store.medBuckets[bKey][sid] = { ...(self.store.medBuckets[bKey][sid] || {}), ...cloneObj(payload.items[sid]) };
+            self.store.medBuckets[bKey][sid] = deepMergeInto(self.store.medBuckets[bKey][sid] || {}, payload.items[sid]);
           });
         }
+        self._notifyDoc(key);
         return;
       }
-      const prev = self.store.docs[key] || {};
-      const merged = { ...prev, ...cloneObj(payload) };
-      ['statuses', 'morningTemps', 'morningMoods', 'morningNotes', 'eveningTemps', 'eveningNotes', 'overnightFollowUp', 'dorms', 'records', 'ackIds', 'appointments', 'belongings', 'wallets'].forEach(k => {
-        if (payload[k] && typeof payload[k] === 'object') {
-          merged[k] = { ...(prev[k] || {}), ...cloneObj(payload[k]) };
-        }
-      });
-      if (payload.medLogs && typeof payload.medLogs === 'object') {
-        merged.medLogs = cloneObj(prev.medLogs || {});
-        Object.keys(payload.medLogs).forEach(meal => {
-          merged.medLogs[meal] = { ...(merged.medLogs[meal] || {}), ...cloneObj(payload.medLogs[meal]) };
-        });
-      }
-      self.store.docs[key] = merged;
+      self.store.docs[key] = deepMergeInto(self.store.docs[key] || {}, payload);
+      self._notifyDoc(key);
     };
 
     FB.saveInfirmaryCase = async (caseId, data) => {
       if (!self.active) return self._orig.saveInfirmaryCase(caseId, data);
       const id = caseId || ('SBX_C_' + Date.now());
       const rec = { id, ...cloneObj(data), sheetSyncStatus: 'SYNCED' };
-      const idx = self.store.collections.infirmaryCases.findIndex(x => x.id === id);
-      if (idx >= 0) self.store.collections.infirmaryCases[idx] = rec;
-      else self.store.collections.infirmaryCases.unshift(rec);
+      const list = self.store.collections.infirmaryCases;
+      const idx = list.findIndex(x => x.id === id);
+      if (idx >= 0) list[idx] = rec;
+      else list.unshift(rec);
+
+      // เชื่อมผลตรวจโรคติดต่อเข้า pathogenLogs ใน Sandbox สดๆ
+      const pId = `case_${id}`;
+      const combinedDis = [
+        ...(rec.atkResult === 'POSITIVE' && Array.isArray(rec.atkDiseases) ? rec.atkDiseases : []),
+        ...(Array.isArray(rec.contagiousDiseases) ? rec.contagiousDiseases : []),
+        ...(rec.otherDisease && String(rec.otherDisease).trim() ? [String(rec.otherDisease).trim()] : [])
+      ];
+      const pList = self.store.collections.pathogenLogs;
+      const pIdx = pList.findIndex(x => x.id === pId);
+      if (combinedDis.length > 0) {
+        const pRec = {
+          id: pId, date: rec.date || localToday(), caseId: id,
+          studentId: rec.studentId || '',
+          studentName: `${rec.studentNameNoTitle || ''} (${rec.className || '-'})`,
+          dormId: rec.dormId || '', className: rec.className || '',
+          diseases: [...new Set(combinedDis)], source: 'เรือนพยาบาล (จำลอง)'
+        };
+        if (pIdx >= 0) pList[pIdx] = pRec;
+        else pList.unshift(pRec);
+      } else if (pIdx >= 0) {
+        pList.splice(pIdx, 1);
+      }
+
+      self._notifyCol('infirmaryCases');
+      self._notifyCol('pathogenLogs');
+      if (rec.date && /^\d{4}-\d{2}/.test(rec.date)) {
+        self._recomputeSandboxStatsForYM(rec.date.slice(0, 7));
+      }
       return { id, sheetOk: true, sandbox: true };
     };
 
@@ -433,6 +512,12 @@ export const SANDBOX = {
       if (!self.active) return self._orig.deleteInfirmaryCase(caseDoc);
       const cid = caseDoc?.id;
       self.store.collections.infirmaryCases = self.store.collections.infirmaryCases.filter(x => x.id !== cid);
+      self.store.collections.pathogenLogs = self.store.collections.pathogenLogs.filter(x => x.id !== `case_${cid}`);
+      self._notifyCol('infirmaryCases');
+      self._notifyCol('pathogenLogs');
+      if (caseDoc?.date && /^\d{4}-\d{2}/.test(caseDoc.date)) {
+        self._recomputeSandboxStatsForYM(caseDoc.date.slice(0, 7));
+      }
       return { sheetDeleted: true, sheetNote: 'ลบในโหมดทดลองเรียบร้อย (ไม่กระทบชีตจริง)' };
     };
 
@@ -443,7 +528,7 @@ export const SANDBOX = {
 
     FB.getStudentIllnessHistoryCached = async (studentId) => {
       if (!self.active) return self._orig.getStudentIllnessHistoryCached(studentId);
-      return self.store.collections.infirmaryCases.filter(c => c.studentId === studentId);
+      return cloneObj(self.store.collections.infirmaryCases.filter(c => c.studentId === studentId));
     };
 
     FB.getMonthlyStatsCached = async (ym) => {
@@ -453,7 +538,7 @@ export const SANDBOX = {
 
     FB.recomputeMonthlyStatsForMonth = async (ym) => {
       if (!self.active) return self._orig.recomputeMonthlyStatsForMonth(ym);
-      return cloneObj(self.store.docs[`infirmaryMonthlyStats/${ym}`] || null);
+      return cloneObj(self._recomputeSandboxStatsForYM(ym));
     };
 
     FB.logAudit = async () => {

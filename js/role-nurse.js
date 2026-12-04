@@ -89,8 +89,8 @@ export const NurseRole = {
     const yesterday = addDaysISO(today, -1);
     this.yesterdayDormPubMap = {};
     DORMS.forEach(dm => {
-      getDoc(doc(FB.db, 'dailyDormPublic', `${yesterday}_${dm.id}`)).then((snap) => {
-        this.yesterdayDormPubMap[dm.id] = snap.exists() ? snap.data() : {};
+      FB.getDocOnce(['dailyDormPublic', `${yesterday}_${dm.id}`]).then((data) => {
+        this.yesterdayDormPubMap[dm.id] = data || {};
         if (this.tab === 'triage') this.app.render();
       }).catch(() => {});
 
@@ -172,8 +172,8 @@ export const NurseRole = {
     const bKey = st.dormId || (st.studentType === 'เรียนตามบ้าน' ? 'homeschool' : 'day');
     if (!this.medBucketCache[bKey]) {
       try {
-        const snap = await getDoc(doc(FB.db, 'studentMedical', bKey));
-        this.medBucketCache[bKey] = snap.exists() ? (snap.data().items || {}) : {};
+        const data = await FB.getDocOnce(['studentMedical', bKey]);
+        this.medBucketCache[bKey] = data?.items || {};
       } catch (err) {
         console.warn('Load studentMedical warning:', err);
         this.medBucketCache[bKey] = {};
@@ -188,8 +188,8 @@ export const NurseRole = {
     const bKey = st.dormId || (st.studentType === 'เรียนตามบ้าน' ? 'homeschool' : 'day');
     if (!this.medBucketCache[bKey]) {
       try {
-        const snap = await getDoc(doc(FB.db, 'studentMedical', bKey));
-        this.medBucketCache[bKey] = snap.exists() ? (snap.data().items || {}) : {};
+        const data = await FB.getDocOnce(['studentMedical', bKey]);
+        this.medBucketCache[bKey] = data?.items || {};
       } catch (_) {
         this.medBucketCache[bKey] = {};
       }
@@ -197,8 +197,8 @@ export const NurseRole = {
     let curAppt = {};
     if (st.dormId) {
       try {
-        const dSnap = await getDoc(doc(FB.db, 'dormCurrentStatus', st.dormId));
-        curAppt = (dSnap.exists() && dSnap.data().appointments?.[sid]) || {};
+        const dData = await FB.getDocOnce(['dormCurrentStatus', st.dormId]);
+        curAppt = dData?.appointments?.[sid] || {};
       } catch (_) {}
     }
     const oldText = this.medBucketCache[bKey][sid]?.appointment || '';
@@ -1721,10 +1721,10 @@ export const NurseRole = {
   async submitPathogen() {
     const st = this.getStu(this.pathogenDraft.sid);
     if (!st) return;
-    await addDoc(collection(FB.db, 'pathogenLogs'), {
+    await FB.addCollectionDoc('pathogenLogs', {
       date: todayISO(), studentId: st.id, studentName: `${st.nickname} · ${st.fullNameNoTitle} (${st.className})`,
       dormId: st.dormId || '', className: st.className || '', diseases: [...this.pathogenDraft.diseases],
-      source: 'ตรวจที่เรือนพยาบาล', createdAt: serverTimestamp()
+      source: 'ตรวจที่เรือนพยาบาล'
     });
     this.app.closeSheet(true);
     this.app.toast('บันทึกพบเชื้อเรียบร้อยแล้วค่ะ', 'error');
@@ -1795,9 +1795,13 @@ export const NurseRole = {
       if (!doc || doc._empty) return;
       totalVisits += (doc.totalVisits || 0);
       uniqueSum += (doc.uniqueCount || 0);
-      symTotal += (doc.symTotal || 0);
       dormIds.forEach(id => { dormCnt[id] += (doc.dormCnt?.[id] || 0); });
-      Object.entries(doc.symCnt || {}).forEach(([k, v]) => { symCnt[k] = (symCnt[k] || 0) + v; });
+      Object.entries(doc.symCnt || {}).forEach(([k, v]) => {
+        const ck = String(k || '').replace(/[\[\]"'“”‘’\x60´]/g, '').replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '').trim();
+        if (!ck || ck === '-') return;
+        symCnt[ck] = (symCnt[ck] || 0) + v;
+        symTotal += v;
+      });
       Object.entries(doc.diseaseCounts || {}).forEach(([k, v]) => { diseaseCounts[k] = (diseaseCounts[k] || 0) + v; });
       Object.keys(peakHours).forEach(k => { peakHours[k] += (doc.peakHours?.[k] || 0); });
 

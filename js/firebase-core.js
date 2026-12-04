@@ -184,6 +184,18 @@ export const FB = {
     return unsub;
   },
 
+  async getDocOnce(pathSegments) {
+    const snap = await getDoc(doc(db, ...pathSegments));
+    return snap.exists() ? snap.data() : null;
+  },
+
+  async addCollectionDoc(colName, payload) {
+    return addDoc(collection(db, colName), {
+      ...payload,
+      createdAt: serverTimestamp()
+    });
+  },
+
   /* ========================================================================
    * Optimize 1: แคชรายชื่อนักเรียน (students/*) ลง localStorage ตาม syncVersion (0 Reads)
    * ======================================================================== */
@@ -238,11 +250,14 @@ export const FB = {
     const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [], referDurationTotalMins: 0, referDurationCount: 0 };
     let totalVisits = 0, symTotal = 0;
 
-    const cleanSym = (v) => String(v ?? '')
-      .replace(/[\[\]"'“”‘’]/g, '')
-      .replace(/^[\s,]+|[\s,]+$/g, '')
-      .replace(/\s{2,}/g, ' ')
-      .trim();
+    const cleanSym = (v) => {
+      const s = String(v ?? '')
+        .replace(/[\[\]"'“”‘’\x60´]/g, '')
+        .replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+      return (!s || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') ? '' : s;
+    };
 
     const parseSyms = (raw) => {
       if (Array.isArray(raw)) return raw.map(cleanSym).filter(Boolean);
