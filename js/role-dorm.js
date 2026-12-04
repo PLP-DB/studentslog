@@ -1591,8 +1591,7 @@ export const DormRole = {
           <div class="space-y-0.5 min-w-0">
             ${editable ? `
               <p class="font-semibold text-ink/80">ครูเวร${esc(team.teamNo)}</p>
-              ${(team.namesText || '-').split(/[,·
-]+/).map(n => n.trim()).filter(Boolean).map(n => `<p class="text-muted">${esc(n)}</p>`).join('') || '<p>-</p>'}
+              ${(team.namesText || '-').split(/[,·\n]+/).map(n => n.trim()).filter(Boolean).map(n => `<p class="text-muted">${esc(n)}</p>`).join('') || '<p>-</p>'}
             ` : '<p class="text-rose-600 font-semibold">อ่านอย่างเดียว (ย้อนหลังเกิน 1 วัน)</p>'}
           </div>
           <button type="button" onclick="window.ROLE_DORM.openBaselineSetupSheet()" class="shrink-0 px-3 py-1.5 rounded-full bg-[#F3F2EE] font-semibold text-ink/80 hover:text-ink">ตั้งต้นสถานะ</button>
