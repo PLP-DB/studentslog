@@ -13,7 +13,7 @@ import { FB } from './firebase-core.js';
 import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, ATK_DISEASES, DEFAULT_SYMPTOMS,
-  esc, getDorm, todayISO, nowHHMM, addDaysISO, isWeekendISO, isHolidayISO,
+  esc, getDorm, todayISO, nowHHMM, addDaysISO, isWeekendISO,
   formatThaiDate, getWeekId, calcParacetamolDose, avatarHTML, exportCardAsPng,
   parseKnownMultiSelect, rebuildDormSummaryFromCases, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet
@@ -706,11 +706,16 @@ export const NurseRole = {
   /* ========================================================================
    * Auto-tag การดูแลและส่งต่อ (แนะนำให้อัตโนมัติ แต่กางชิปให้เลือกแก้เองได้เสมอ)
    * ======================================================================== */
+  isHolidayDateISO(dateISO, holidays = []) {
+    if (!dateISO || !Array.isArray(holidays)) return false;
+    return holidays.some(h => h && h.date === dateISO);
+  },
+
   computeSuggestedCareActions(d, prevStatus = '') {
     const set = new Set(Array.isArray(d.careActions) ? d.careActions : []);
     const st = d.status || 'รอตรวจ';
     const hhmm = d.time || nowHHMM();
-    const isNightOrHoliday = hhmm < '08:00' || hhmm >= '16:30' || isWeekendISO(this.dateISO) || isHolidayISO(this.dateISO, this.app.getCfg().holidays);
+    const isNightOrHoliday = hhmm < '08:00' || hhmm >= '16:30' || isWeekendISO(this.dateISO) || this.isHolidayDateISO(this.dateISO, this.app?.getCfg()?.holidays);
 
     if (st === 'พักสังเกตอาการ') {
       set.add('นอนเรือนพยาบาล');
