@@ -228,6 +228,7 @@
   <script type="module">
     import { FB } from './js/firebase-core.js';
     import { SANDBOX } from './js/sandbox-mode.js';
+    import { buildRoleManualHTML } from './js/user-manuals.js';
     import { doc, setDoc, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
@@ -905,6 +906,10 @@
             ` : ''}
 
             <div class="space-y-2 pt-1">
+              <button onclick="APP.openRoleManualSheet(APP.viewRole || 'general')" class="w-full h-10 rounded-2xl bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-200 font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="book-open" class="w-4 h-4 text-sky-700"></i>
+                <span>คู่มือการใช้งานตามบทบาท (พิมพ์ PDF ได้)</span>
+              </button>
               ${this.renderPwaInstallBtnHTML()}
               <button onclick="APP.closeSheet(true);SANDBOX.enter(APP.viewRole === 'admin' ? 'nurse' : APP.viewRole);" class="w-full h-10 rounded-2xl bg-amber-50 text-amber-900 border border-amber-300 font-display font-bold text-xs flex items-center justify-center gap-1.5">
                 <i data-lucide="flask-conical" class="w-4 h-4 text-amber-700"></i>
@@ -2838,7 +2843,7 @@
         return `
           <div class="space-y-4 text-xs text-ink leading-relaxed">
             <div class="manual-break p-4 rounded-2xl border border-slate-300 bg-slate-50 space-y-1">
-              <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.3)</p>
+              <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.4)</p>
               <h1 class="font-display font-bold text-lg text-ink">ระบบดูแลหอนอนและสุขภาพนักเรียน</h1>
               <p class="text-slate-700">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
               <p class="text-[11px] text-slate-500">จัดพิมพ์เมื่อ: ${formatThaiDate(todayISO(), true)} · ผู้ดูแลระบบปัจจุบัน: ${esc(adminNames)}</p>
@@ -2851,8 +2856,8 @@
               <div class="grid grid-cols-1 gap-1.5 bg-canvas p-3 rounded-xl border border-line">
                 <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
                 <p>• <b>2) ฐานข้อมูลและล็อกอิน (Firebase):</b> จัดการการล็อกอิน Google และเก็บข้อมูลประจำวัน — Project ID: <b>${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</b></p>
-                <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code> (นักเรียน+ยา+น้ำหนัก), <code>StaffData</code> (ครู) และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code>)</p>
-                <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs):</b> เป็นสะพานรับ–ส่งข้อมูลระหว่างเว็บกับชีต — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
+                <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code> (53 คอลัมน์ A–BA: นักเรียน รูป ยา น้ำหนัก ส่วนสูง วันนัด), <code>StaffData</code> (ครู) และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code> เฝ้าระวัง 10+ โรค)</p>
+                <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs v4.4.1):</b> สะพานรับ–ส่งข้อมูล Exact-Match 53 คอลัมน์, แยกกลุ่มจาก <code>Dormitory</code> (เรียนบ้าน → ไป-กลับ → หอนอน), เขียนทับวันนัดหมอลง <code>Appointment</code> — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
                 <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (นักเรียนทั้งหมด ${sum.total || 0} คน)</p>
               </div>
             </section>
@@ -2861,11 +2866,11 @@
             <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
               <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">2. ปฏิทินงานดูแลระบบ (Maintenance Schedule)</h2>
               <ul class="space-y-1.5 pl-4 list-disc">
-                <li><b>งานรายวัน / ตามคำขอ:</b> ตรวจสอบกล่องสีเหลือง "คำขอแก้ไขข้อมูลรออนุมัติ" ในแท็บ <b>บุคลากร</b>, มอบหมาย "ครูนอนหอแทน" เมื่อครูลา, และปลดล็อกแก้ย้อนหลังเกิน 1 วันเมื่อจำเป็น</li>
+                <li><b>งานรายวัน / ตามคำขอ:</b> ตรวจสอบกล่องสีเหลือง "คำขอแก้ไขข้อมูลรออนุมัติ" ในแท็บ <b>บุคลากร</b>, มอบหมาย "ครูนอนหอแทน" เมื่อครูลา, ปลดล็อกแก้ย้อนหลังเกิน 1 วัน และใช้ <b>โหมดทดลอง (Sandbox)</b> ในหน้าบัญชีผู้ใช้เพื่ออบรมครูใหม่โดยไม่กระทบข้อมูลจริง</li>
                 <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b>
-                  (1) เปลี่ยนภาคเรียนในแท็บ <b>เวลาและเกณฑ์</b> →
-                  (2) อัปเดตรายชื่อ/ห้อง/หอ/น้ำหนัก/ยาในชีต <code>StudentData</code> แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b> →
-                  (3) ตั้งชุดเวรครูและกดสร้างรอบเวรทั้งเทอมในแท็บ <b>ตารางเวรหอ</b></li>
+                  (1) เปลี่ยนภาคเรียนและเพิ่ม <b>ปฏิทินวันหยุดโรงเรียน/ราชการ</b> ในแท็บ <b>เวลาและเกณฑ์</b> (ใช้แยกค่าเฉลี่ยวันทำการ–วันหยุดใน SAR) →
+                  (2) อัปเดตข้อมูลในชีต <code>StudentData</code> แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b> →
+                  (3) ตั้งชุดเวรครูและสร้างรอบเวรทั้งเทอมในแท็บ <b>ตารางเวรหอ</b></li>
                 <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ให้พยาบาลและธุรการกดส่งออกไฟล์ Excel เก็บสำรองก่อน แล้วแอดมินใช้ <b>เครื่องมือปิดปีการศึกษา (Year-End Archive)</b> ล้างข้อมูลรายวันปีเก่าออก เพื่อคุมให้ Firebase อยู่ในโควตาฟรี (50,000 Reads/วัน) ตลอดไป</li>
               </ul>
             </section>
@@ -2907,6 +2912,16 @@
                       <td class="border border-line p-1.5 font-semibold">รูปถ่ายนักเรียนไม่ขึ้น</td>
                       <td class="border border-line p-1.5">โฟลเดอร์รูปใน Google Drive ยังไม่ได้แชร์สาธารณะ</td>
                       <td class="border border-line p-1.5">ตั้งแชร์โฟลเดอร์รูปใน Drive เป็น <b>"ทุกคนที่มีลิงก์ → ผู้มีสิทธิ์อ่าน (Viewer)"</b></td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">ยอดไป-กลับ / เรียนบ้าน ไม่ตรงกับชีต</td>
+                      <td class="border border-line p-1.5">ข้อมูลในคอลัมน์ <code>Dormitory</code> มีหลายคำปนกัน</td>
+                      <td class="border border-line p-1.5">ระบบยึดคอลัมน์ <code>Dormitory</code> ตามลำดับ <b>เรียนบ้าน → ไป-กลับ → หอนอน</b> ตรวจสอบคำในช่องแล้วกดซิงก์ใหม่</td>
+                    </tr>
+                    <tr>
+                      <td class="border border-line p-1.5 font-semibold">อัปเดตวันนัดหมอแล้วไม่ลงชีต</td>
+                      <td class="border border-line p-1.5">ยังไม่ได้ Deploy <code>Code.gs</code> v4.4.1 เป็นเวอร์ชันใหม่</td>
+                      <td class="border border-line p-1.5">Deploy <code>Code.gs</code> v4.4.1 แบบ New version และตรวจชื่อหัวคอลัมน์ <code>Appointment</code> ใน <code>StudentData</code></td>
                     </tr>
                   </tbody>
                 </table>
@@ -2965,6 +2980,62 @@
         const area = document.getElementById('manualPrintArea');
         if (!area) return;
         area.innerHTML = this.buildAdminManualHTML();
+        document.body.classList.add('printing-manual');
+        const cleanup = () => {
+          document.body.classList.remove('printing-manual');
+          window.removeEventListener('afterprint', cleanup);
+        };
+        window.addEventListener('afterprint', cleanup);
+        setTimeout(() => {
+          window.print();
+          setTimeout(cleanup, 1500);
+        }, 120);
+      },
+
+      openRoleManualSheet(roleId = null) {
+        const isAdmin = userHasRole(this.profile, 'admin');
+        const allowedRoles = isAdmin ? ROLES.map(r => r.id) : getEffectiveRoles(this.profile);
+        const activeRole = (roleId && allowedRoles.includes(roleId))
+          ? roleId
+          : (allowedRoles.includes(this.viewRole) ? this.viewRole : (allowedRoles[0] || 'general'));
+        this._manualRoleId = activeRole;
+
+        const html = buildRoleManualHTML(activeRole, this.getCfg(), () => this.buildAdminManualHTML());
+        const showTabs = allowedRoles.length > 1;
+        const canTrySandbox = activeRole !== 'admin';
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.4)</h3>
+              <p class="text-xs text-muted">อ่านง่ายตามบทบาท · สั่งพิมพ์หรือบันทึกเป็น PDF ได้ทันที</p>
+            </div>
+            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          ${showTabs ? `
+            <div class="px-4 py-2 bg-white border-b border-line/70 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              ${allowedRoles.map(rid => {
+                const rm = getRoleMeta(rid);
+                const on = rid === activeRole;
+                return `<button type="button" onclick="APP.openRoleManualSheet('${rid}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-display font-bold border transition ${on ? 'text-white border-transparent shadow-2xs' : 'bg-canvas text-ink border-line'}" style="${on ? `background:${rm.color};` : ''}">${rm.label}</button>`;
+              }).join('')}
+            </div>
+          ` : ''}
+          <div class="p-4 bg-canvas overflow-y-auto flex-1">${html}</div>
+          <div class="p-3.5 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
+            ${canTrySandbox ? `<button type="button" onclick="APP.closeSheet(true);SANDBOX.enter('${activeRole}');" class="px-3.5 h-11 rounded-2xl bg-amber-50 border border-amber-300 text-amber-900 font-display font-bold text-xs flex items-center gap-1 shrink-0"><i data-lucide="flask-conical" class="w-4 h-4"></i> ทดลองใช้</button>` : ''}
+            <button type="button" onclick="APP.printRoleManual('${activeRole}')" class="flex-1 h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm active:scale-[0.98] transition">
+              <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
+            </button>
+          </div>
+        `, false, true);
+      },
+
+      printRoleManual(roleId) {
+        const area = document.getElementById('manualPrintArea');
+        if (!area) return;
+        const targetRole = roleId || this._manualRoleId || this.viewRole || 'general';
+        area.innerHTML = buildRoleManualHTML(targetRole, this.getCfg(), () => this.buildAdminManualHTML());
         document.body.classList.add('printing-manual');
         const cleanup = () => {
           document.body.classList.remove('printing-manual');
