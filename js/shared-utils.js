@@ -775,3 +775,93 @@ export function sortStudentsMap(itemsMap) {
     .filter(st => st && st.active !== false)
     .sort((a, b) => (a.className || '').localeCompare(b.className || '', 'th') || (a.nickname || '').localeCompare(b.nickname || '', 'th'));
 }
+
+export async function exportCardAsPng(htmlContent, filename, toastFn, width = 460) {
+  if (isLineBrowser()) {
+    toastFn('กรุณาเปิดเว็บใน Chrome หรือ Safari เพื่อบันทึกภาพลงเครื่องค่ะ', 'error');
+    return false;
+  }
+  try {
+    const cap = document.getElementById('captureArea');
+    if (!cap) throw new Error('ไม่พบพื้นที่สร้างภาพ');
+    cap.style.width = `${width}px`;
+    cap.innerHTML = htmlContent;
+    if (document.fonts && document.fonts.ready) await document.fonts.ready;
+    const canvas = await window.html2canvas(cap, {
+      scale: 2, useCORS: true, backgroundColor: '#ffffff', width, windowWidth: width
+    });
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = filename;
+    a.click();
+    cap.innerHTML = '';
+    toastFn('บันทึกภาพลงเครื่องเรียบร้อยแล้วค่ะ', 'success');
+    return true;
+  } catch (err) {
+    console.error('PNG export error:', err);
+    toastFn('ไม่สามารถบันทึกภาพได้ในขณะนี้', 'error');
+    return false;
+  }
+}
+
+export async function updateDailySummaryDorm(dateISO, dormId, countsObj) {
+  await FB.saveDocMerge(['dailySummary', dateISO], {
+    date: dateISO,
+    dorms: { [dormId]: countsObj }
+  });
+}
+
+export async function updateMonthlyRollupDay(dateISO, dormId, studentsList, statusMap, tempMap, feverThreshold = 37.5) {
+  const ym = dateISO.slice(0, 7);
+  const dayNum = String(Number(dateISO.slice(8, 10)));
+  const rows = {};
+
+  (studentsList || []).forEach(st => {
+    const status = statusMap?.[st.id] || 'IN_SCHOOL';
+    const temp = parseFloat(tempMap?.[st.id]);
+    let sym = '●';
+    if (status === 'AT_HOME') sym = 'ก';
+    else if (status === 'HOSPITAL') sym = 'ร';
+    else if (status === 'INFIRMARY') sym = 'พ';
+    else if (!isNaN(temp) && temp >= feverThreshold) sym = 'ข';
+    else if (status === 'IN_SCHOOL' || status === 'IN_DORM') sym = '●';
+
+    rows[st.id] = {
+      id: st.id,
+      nickname: st.nickname || st.firstName || '',
+      fullName: st.fullName || `${st.title || ''}${st.firstName || ''} ${st.lastName || ''}`.trim(),
+      className: st.className || '',
+      days: { [dayNum]: sym }
+    };
+  });
+
+  await FB.saveDocMerge(['monthlyRollup', `${ym}_${dormId}`], {
+    ym,
+    dormId,
+    students: rows
+  });
+}
+
+export async function updateMonthlyRollupCase(dateISO, dormId, studentId, studentNameNoTitle, className, status, temp, feverThreshold = 37.5) {
+  if (!dateISO || !dormId || !studentId) return;
+  const ym = dateISO.slice(0, 7);
+  const dayNum = String(Number(dateISO.slice(8, 10)));
+  const t = parseFloat(temp);
+  const sym = (status === 'รอส่งต่อ รพ.') ? 'ร'
+    : (status === 'พักสังเกตอาการ') ? 'พ'
+    : (!isNaN(t) && t >= feverThreshold) ? 'ข'
+    : 'พ';
+
+  await FB.saveDocMerge(['monthlyRollup', `${ym}_${dormId}`], {
+    ym,
+    dormId,
+    students: {
+      [studentId]: {
+        id: studentId,
+        fullName: studentNameNoTitle || '',
+        className: className || '',
+        days: { [dayNum]: sym }
+      }
+    }
+  });
+}
