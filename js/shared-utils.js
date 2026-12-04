@@ -216,11 +216,23 @@ export function calcParacetamolDose(weightRaw) {
   const minMg = Math.round(w * 10);
   const maxMg = Math.round(w * 15);
   if (w < 22) {
+    // ขวดมาตรฐานเรือนพยาบาล 250 มก./5 ซีซี (50 มก./1 ซีซี)
+    const minMl = Math.round((minMg / 50) * 2) / 2;
+    const maxMl = Math.round((maxMg / 50) * 2) / 2;
+    const midMl = (minMl + maxMl) / 2;
+    const tspVal = Math.round((midMl / 5) * 4) / 4;
+    const tspLabel = tspVal === 0.25 ? '¼ ช้อนชา'
+      : tspVal === 0.5 ? '½ ช้อนชา'
+      : tspVal === 0.75 ? '¾ ช้อนชา'
+      : tspVal === 1 ? '1 ช้อนชา'
+      : tspVal === 1.25 ? '1¼ ช้อนชา'
+      : tspVal === 1.5 ? '1½ ช้อนชา'
+      : `${tspVal} ช้อนชา`;
     return {
       valid: true, weight: w, minMg, maxMg, isLiquid: true,
-      primary: `แนะนำยาน้ำลดไข้ (${minMg}–${maxMg} มก./ครั้ง)`,
-      alt: 'ควรปรึกษาครูพยาบาลก่อนให้ยาเม็ด',
-      note: 'ไม่ควรหักยาเม็ด 500 มก. ให้เด็กน้ำหนักน้อยกว่า 22 กก.'
+      primary: `ยาน้ำพาราฯ (250 มก./5 ซีซี): ${minMl}–${maxMl} ซีซี (ประมาณ ${tspLabel})`,
+      alt: `ขนาดตามน้ำหนัก ${minMg}–${maxMg} มก./ครั้ง · แนะนำใช้ไซริงค์ดูดยา`,
+      note: 'ห้ามให้ซ้ำก่อนครบ 4 ชม. (ไม่ควรหักยาเม็ด 500 มก. ให้เด็กน้ำหนักน้อยกว่า 22 กก.)'
     };
   }
   if (w <= 33) {

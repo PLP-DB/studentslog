@@ -657,6 +657,20 @@ export const FB = {
     this.clearStudentLocalCache();
   },
 
+  async updateStudentAppointmentToSheet(studentId, appointmentText) {
+    if (!this.bridgeConfig.url) return { sheetOk: false, skipped: true };
+    try {
+      const res = await this.callBridgePost({
+        action: 'updateStudentAppointment',
+        studentId: String(studentId || '').trim(),
+        appointmentText: String(appointmentText || '').trim()
+      });
+      return { sheetOk: Boolean(res.updated), row: res.row };
+    } catch (err) {
+      return { sheetOk: false, error: err.message || 'ส่งลงชีตไม่สำเร็จ' };
+    }
+  },
+
   async importInfirmaryHistoryBatch(casesList) {
     const chunkSize = 400;
     for (let i = 0; i < casesList.length; i += chunkSize) {

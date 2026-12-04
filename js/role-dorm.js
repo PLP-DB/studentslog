@@ -2460,14 +2460,22 @@ export const DormRole = {
     const d = this.apptDraft;
     if (!d.date || !d.doctor.trim()) return this.app.toast('กรุณาเลือกวันที่และระบุแพทย์ที่พบค่ะ', 'error');
     const st = this.students.find(x => x.id === d.sid);
+    const apptText = `${formatThaiDate(d.date)} · ${d.doctor.trim()} · ${d.hospital || '-'}`;
+
     await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
       appointments: {
-        [d.sid]: { date: d.date, doctor: d.doctor.trim(), hospital: d.hospital || '-', updatedAt: todayISO() }
+        [d.sid]: { date: d.date, doctor: d.doctor.trim(), hospital: d.hospital || '-', text: apptText, updatedAt: todayISO() }
       }
     });
-    await FB.logAudit(`อัปเดตวันนัดพบแพทย์: ${st?.nickname || d.sid} (${formatThaiDate(d.date)} · ${d.doctor.trim()})`);
+    await FB.saveDocMerge(['studentMedical', this.dormId], {
+      items: { [d.sid]: { appointment: apptText } }
+    }).catch(() => {});
+    if (this.medicalMap[d.sid]) this.medicalMap[d.sid].appointment = apptText;
+
+    const sheetRes = await FB.updateStudentAppointmentToSheet(d.sid, apptText);
+    await FB.logAudit(`อัปเดตวันนัดพบแพทย์: ${st?.nickname || d.sid} (${apptText})`);
     this.app.closeSheet(true);
-    this.app.toast('บันทึกวันนัดพบแพทย์เรียบร้อยแล้วค่ะ', 'success');
+    this.app.toast(sheetRes.sheetOk ? 'บันทึกวันนัดและเขียนทับลง StudentData เรียบร้อยแล้วค่ะ' : 'บันทึกวันนัดในระบบแล้วค่ะ', 'success');
   },
 
   /* ========================================================================
