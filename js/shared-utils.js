@@ -29,6 +29,17 @@ export const ROLES = [
 
 export const ATK_DISEASES = ['COVID-19', 'Flu A', 'Flu B', 'RSV'];
 
+export const CONTAGIOUS_DISEASES = [
+  'ไข้เลือดออก',
+  'มือเท้าปาก',
+  'สุกใส',
+  'อุจจาระร่วง/อาหารเป็นพิษ',
+  'ตาแดง',
+  'หิด/เหา'
+];
+
+export const ALL_SURVEILLANCE_DISEASES = [...ATK_DISEASES, ...CONTAGIOUS_DISEASES];
+
 export const MOOD_CRITERIA = [
   { key: 'ปกติ', desc: 'ยิ้มแย้ม ทำกิจวัตรประจำวันเองได้ สื่อสารและตอบสนองตามปกติ', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
   { key: 'อ่อนเพลีย', desc: 'ลุกช้า เดินช้า หาวบ่อย ฟุบหลับ หรือดูไม่มีแรง', badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' },
@@ -112,7 +123,8 @@ export const DEFAULT_CONFIG = {
   hospitals: ['รพ.พุทธชินราช พิษณุโลก', 'รพ.มหาวิทยาลัยนเรศวร', 'รพ.สต.มะขามสูง'],
   gasBridgeUrl: '',
   gasBridgeSecret: 'PLP-BRIDGE-2569',
-  symptomsList: DEFAULT_SYMPTOMS
+  symptomsList: DEFAULT_SYMPTOMS,
+  holidays: []
 };
 
 export const THAI_MONTHS_FULL = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
@@ -141,6 +153,52 @@ export function addMinutesHHMM(hhmm, addMins) {
   if (isNaN(h) || isNaN(m)) return '-';
   const total = ((h * 60 + m + addMins) % (24 * 60) + (24 * 60)) % (24 * 60);
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export function calcDurationMinutes(startHHMM, endHHMM) {
+  if (!startHHMM || !endHHMM || !startHHMM.includes(':') || !endHHMM.includes(':')) return null;
+  const [sh, sm] = startHHMM.split(':').map(Number);
+  const [eh, em] = endHHMM.split(':').map(Number);
+  if ([sh, sm, eh, em].some(isNaN)) return null;
+  let diff = (eh * 60 + em) - (sh * 60 + sm);
+  if (diff < 0) diff += 24 * 60;
+  return diff;
+}
+
+export function formatDurationThai(mins) {
+  if (mins === null || mins === undefined || isNaN(mins) || mins <= 0) return '-';
+  const m = Math.round(mins);
+  if (m < 60) return `${m} นาที`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h} ชม. ${rem} น. (${m} นาที)` : `${h} ชม. (${m} นาที)`;
+}
+
+export function isHolidayOrWeekend(iso, holidays = []) {
+  if (isWeekendISO(iso)) return true;
+  if (!Array.isArray(holidays) || !holidays.length) return false;
+  return holidays.some(h => (typeof h === 'string' ? h : h?.date) === iso);
+}
+
+export function getThaiPublicHolidays(yearCE) {
+  const y = Number(yearCE) || new Date().getFullYear();
+  return [
+    { date: `${y}-01-01`, label: 'วันขึ้นปีใหม่' },
+    { date: `${y}-04-06`, label: 'วันจักรี' },
+    { date: `${y}-04-13`, label: 'วันสงกรานต์' },
+    { date: `${y}-04-14`, label: 'วันสงกรานต์' },
+    { date: `${y}-04-15`, label: 'วันสงกรานต์' },
+    { date: `${y}-05-01`, label: 'วันแรงงานแห่งชาติ' },
+    { date: `${y}-05-04`, label: 'วันฉัตรมงคล' },
+    { date: `${y}-06-03`, label: 'วันเฉลิมพระชนมพรรษาพระราชินี' },
+    { date: `${y}-07-28`, label: 'วันเฉลิมพระชนมพรรษา ร.10' },
+    { date: `${y}-08-12`, label: 'วันแม่แห่งชาติ' },
+    { date: `${y}-10-13`, label: 'วันนวมินทรมหาราช' },
+    { date: `${y}-10-23`, label: 'วันปิยมหาราช' },
+    { date: `${y}-12-05`, label: 'วันพ่อแห่งชาติ' },
+    { date: `${y}-12-10`, label: 'วันรัฐธรรมนูญ' },
+    { date: `${y}-12-31`, label: 'วันสิ้นปี' }
+  ];
 }
 
 export function calcParacetamolDose(weightRaw) {
@@ -237,12 +295,20 @@ export function normalizeDrivePhotoUrl(raw) {
 }
 
 export function parseKnownMultiSelect(rawInput, dictionary) {
-  if (Array.isArray(rawInput)) return rawInput.filter(Boolean);
-  let remaining = String(rawInput || '').trim();
+  const cleanPiece = (val) => String(val ?? '')
+    .replace(/[\[\]"'“”‘’]/g, '')
+    .replace(/^[\s,]+|[\s,]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  if (Array.isArray(rawInput)) {
+    return rawInput.map(cleanPiece).filter(Boolean);
+  }
+  let remaining = cleanPiece(rawInput);
   if (!remaining) return [];
 
   const found = [];
-  const sortedDict = [...(dictionary || [])].sort((a, b) => b.length - a.length);
+  const sortedDict = [...(dictionary || [])].map(cleanPiece).filter(Boolean).sort((a, b) => b.length - a.length);
 
   for (const term of sortedDict) {
     if (remaining.includes(term)) {
@@ -253,7 +319,7 @@ export function parseKnownMultiSelect(rawInput, dictionary) {
 
   const leftovers = remaining
     .split(',')
-    .map(s => s.replace(/^[\s,]+|[\s,]+$/g, '').trim())
+    .map(cleanPiece)
     .filter(Boolean);
 
   return [...found, ...leftovers];
@@ -363,13 +429,13 @@ export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subt
       <button type="button" onclick="${onDeltaCall}(-1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center shrink-0 active:scale-95 transition">
         <i data-lucide="chevron-left" class="w-4 h-4"></i>
       </button>
-      <div class="relative flex-1 text-center min-w-0 px-1">
-        <div class="inline-flex items-center justify-center gap-1.5 font-display font-bold text-sm text-ink">
+      <div onclick="const inp=this.querySelector('input[type=date]');if(inp){try{if(inp.showPicker)inp.showPicker();else inp.focus();}catch(_){inp.focus();}}" class="relative flex-1 text-center min-w-0 px-1 cursor-pointer select-none rounded-xl hover:bg-canvas/70 py-0.5 transition">
+        <div class="inline-flex items-center justify-center gap-1.5 font-display font-bold text-sm text-ink pointer-events-none">
           <i data-lucide="calendar" class="w-3.5 h-3.5 text-muted shrink-0"></i>
           <span class="truncate">${formatThaiDate(dateISO, true)}</span>
         </div>
-        ${subtitle ? `<p class="text-[11px] truncate ${subtitleClass}">${subtitle}</p>` : ''}
-        <input type="date" value="${esc(dateISO)}" onchange="if(this.value) ${onPickCall}(this.value)" aria-label="เลือกวันที่" class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
+        ${subtitle ? `<p class="text-[11px] truncate pointer-events-none ${subtitleClass}">${subtitle}</p>` : ''}
+        <input type="date" value="${esc(dateISO)}" onclick="try{if(this.showPicker)this.showPicker();}catch(_){}" onchange="if(this.value) ${onPickCall}(this.value)" aria-label="เลือกวันที่" class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
       </div>
       <div class="flex items-center gap-1 shrink-0">
         ${!isToday ? `<button type="button" onclick="${onPickCall}('${todayISO()}')" class="px-2.5 h-8 rounded-xl text-white text-[11px] font-bold active:scale-95 transition" style="background:${accentColor};">วันนี้</button>` : ''}
@@ -428,17 +494,29 @@ export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรี
     return `• <b>${esc(m.name)}</b>: ${esc(parts.join(' / ') || '-')} (${esc(m.timingLabel || '')})`;
   });
 
+  const cid = st.citizenId || med?.citizenId || med?.idCard || '-';
+  const bDate = st.birthDate || med?.birthDate || '-';
+  const ageTxt = st.age ? `${st.age} ปี` : '-';
+  const wt = st.weight || med?.weight || '';
+  const ht = st.height || med?.height || '';
+  const wtTxt = wt ? `${wt} กก.` : '-';
+  const htTxt = ht ? `${ht} ซม.` : '-';
+
   return `
     <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#1E2530;width:100%;box-sizing:border-box;">
       <div style="background:linear-gradient(145deg,#B84343,#8E2E2E);color:#fff;padding:16px 18px;">
         <div style="font-size:11px;opacity:.92;">บัตรข้อมูลสุขภาพฉุกเฉินส่งต่อโรงพยาบาล · ${esc(schoolName)}</div>
         <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(st.fullName || st.fullNameNoTitle)} (${esc(st.nickname)})</div>
-        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')} ${st.age ? `· อายุ ${st.age} ปี` : ''} ${(st.weight || med?.weight) ? `· นน. ${st.weight || med?.weight} กก.` : ''}</div>
+        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')}</div>
       </div>
       <div style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">HN ศอ.2</div><b style="font-size:13px;">${esc(med?.hn || '-')}</b></div>
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">สิทธิการรักษา</div><b style="font-size:13px;">${esc(med?.coverage || '-')}</b></div>
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">เลขบัตรประจำตัวประชาชน</div><b style="font-size:12px;">${esc(cid)}</b></div>
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">วันเกิด / อายุ</div><b style="font-size:12px;">${esc(bDate)} (${esc(ageTxt)})</b></div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">น้ำหนัก / ส่วนสูง</div><b style="font-size:12px;">${esc(wtTxt)} · ${esc(htTxt)}</b></div>
+          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">HN ศอ.2 / สิทธิ</div><b style="font-size:12px;">${esc(med?.hn || '-')} · ${esc(med?.coverage || '-')}</b></div>
         </div>
         <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:9px 11px;">
           <div style="color:#991B1B;font-weight:700;">ประวัติการแพ้</div>
@@ -471,10 +549,16 @@ export function openEmergencyCardSheet(app, st, med) {
   const cardHtml = buildEmergencyCardHTML(st, med, schoolName);
   const telDigits = String(med?.emergencyTel || med?.guardianPhone || '').replace(/[^0-9+]/g, '');
   const activeMeds = med?.activeMeds || [];
+  const cidPlain = st.citizenId || med?.citizenId || med?.idCard || '-';
+  const bdPlain = st.birthDate || med?.birthDate || '-';
+  const wtPlain = st.weight || med?.weight || '-';
+  const htPlain = st.height || med?.height || '-';
   const plainText = [
     `[ข้อมูลฉุกเฉินส่งต่อโรงพยาบาล]`,
     `ชื่อ: ${st.fullName || st.fullNameNoTitle} (${st.nickname})`,
     `ห้อง: ${st.className || '-'} · ${st.dormitory || '-'}`,
+    `เลขบัตร ปชช.: ${cidPlain} · วันเกิด: ${bdPlain}${st.age ? ` (อายุ ${st.age} ปี)` : ''}`,
+    `น้ำหนัก: ${wtPlain}${wtPlain !== '-' ? ' กก.' : ''} · ส่วนสูง: ${htPlain}${htPlain !== '-' ? ' ซม.' : ''}`,
     `HN ศอ.2: ${med?.hn || '-'} · สิทธิ: ${med?.coverage || '-'}`,
     `แพ้ยา: ${med?.drugAllergy || 'ไม่มี'} · แพ้อาหาร: ${st.foodAllergy || 'ไม่มี'}`,
     `โรคประจำตัว: ${med?.medicalCondition || med?.chronicDisease || '-'}`,

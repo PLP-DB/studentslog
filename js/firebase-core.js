@@ -227,34 +227,84 @@ export const FB = {
     const dormIds = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day'];
     const dormCnt = {};
     const dailyStack = {};
+    const dailyTotal = Array(daysInMonth).fill(0);
     dormIds.forEach(id => { dormCnt[id] = 0; dailyStack[id] = Array(daysInMonth).fill(0); });
 
     const uniq = new Set();
     const symCnt = {};
-    const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [] };
+    const diseaseCounts = {};
+    const studentVisitCounts = {};
+    const peakHours = { morning: 0, lateMorning: 0, noon: 0, afternoon: 0, afterHours: 0 };
+    const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [], referDurationTotalMins: 0, referDurationCount: 0 };
     let totalVisits = 0, symTotal = 0;
 
+    const cleanSym = (v) => String(v ?? '')
+      .replace(/[\[\]"'“”‘’]/g, '')
+      .replace(/^[\s,]+|[\s,]+$/g, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+
     const parseSyms = (raw) => {
-      if (Array.isArray(raw)) return raw.filter(Boolean);
-      let rem = String(raw || '').trim();
+      if (Array.isArray(raw)) return raw.map(cleanSym).filter(Boolean);
+      let rem = cleanSym(raw);
       if (!rem) return [];
       const found = [];
-      const sorted = [...(symMaster || [])].sort((a, b) => b.length - a.length);
+      const sorted = [...(symMaster || [])].map(cleanSym).filter(Boolean).sort((a, b) => b.length - a.length);
       for (const term of sorted) {
         if (rem.includes(term)) { found.push(term); rem = rem.split(term).join(' '); }
       }
-      rem.split(',').map(s => s.replace(/^[\s,]+|[\s,]+$/g, '').trim()).filter(Boolean).forEach(x => found.push(x));
+      rem.split(',').map(cleanSym).filter(Boolean).forEach(x => found.push(x));
       return found;
     };
 
     (casesList || []).forEach(c => {
       if (!c || !c.date || !c.date.startsWith(ym)) return;
       totalVisits++;
-      uniq.add(c.studentId || c.studentNameNoTitle || c.id);
+      const stuKey = c.studentId || c.studentNameNoTitle || c.id;
+      uniq.add(stuKey);
+
+      // นับความถี่รายบุคคล (สำหรับกลุ่มเสี่ยงป่วยซ้ำ SAR)
+      if (!studentVisitCounts[stuKey]) {
+        studentVisitCounts[stuKey] = {
+          id: c.studentId || '',
+          name: c.studentNameNoTitle || stuKey,
+          className: c.className || '',
+          dormitory: c.dormitory || '-',
+          count: 0
+        };
+      }
+      studentVisitCounts[stuKey].count++;
+
       const dk = (c.dormId && dormCnt[c.dormId] !== undefined) ? c.dormId : 'day';
       dormCnt[dk]++;
       const dayIdx = Number(c.date.slice(8, 10)) - 1;
-      if (dayIdx >= 0 && dayIdx < daysInMonth) dailyStack[dk][dayIdx]++;
+      if (dayIdx >= 0 && dayIdx < daysInMonth) {
+        dailyStack[dk][dayIdx]++;
+        dailyTotal[dayIdx]++;
+      }
+
+      // ช่วงเวลาที่เคสหนาแน่น (Peak Hours)
+      const hhmm = String(c.time || '').trim();
+      if (hhmm.includes(':')) {
+        const hh = parseInt(hhmm.split(':')[0], 10);
+        if (!isNaN(hh)) {
+          if (hh >= 6 && hh < 9) peakHours.morning++;
+          else if (hh >= 9 && hh < 12) peakHours.lateMorning++;
+          else if (hh >= 12 && hh < 14) peakHours.noon++;
+          else if (hh >= 14 && hh < 17) peakHours.afternoon++;
+          else peakHours.afterHours++;
+        }
+      }
+
+      // โรคระบาด / โรคติดต่อ (10 โรค + ระบุเอง)
+      const allDis = [
+        ...(Array.isArray(c.atkDiseases) ? c.atkDiseases : []),
+        ...(Array.isArray(c.contagiousDiseases) ? c.contagiousDiseases : []),
+        ...(c.otherDisease ? [String(c.otherDisease).trim()] : [])
+      ].filter(Boolean);
+      allDis.forEach(dName => {
+        diseaseCounts[dName] = (diseaseCounts[dName] || 0) + 1;
+      });
 
       const refStr = Array.isArray(c.referral) ? c.referral.join(', ') : String(c.referral || '');
       if (refStr.includes('ไป-กลับเรือนพยาบาล')) refStats.opd++;
@@ -263,19 +313,33 @@ export const FB = {
       if (refStr.includes('ส่งกลับบ้าน')) refStats.home++;
       if (refStr.includes('ส่งต่อโรงพยาบาล')) {
         refStats.refer++;
+        const durMins = Number(c.referDurationMins);
+        if (!isNaN(durMins) && durMins > 0) {
+          refStats.referDurationTotalMins += durMins;
+          refStats.referDurationCount++;
+        }
         if (refStats.referCases.length < 60) {
           refStats.referCases.push({
             date: c.date,
             studentNameNoTitle: c.studentNameNoTitle || '',
             hospital: c.hospital || 'โรงพยาบาล',
             dormitory: c.dormitory || '-',
-            symptoms: parseSyms(c.symptoms)
+            symptoms: parseSyms(c.symptoms),
+            referOutTime: c.referOutTime || '',
+            referBackTime: c.referBackTime || '',
+            referDurationMins: (!isNaN(durMins) && durMins > 0) ? durMins : null
           });
         }
       }
 
       parseSyms(c.symptoms).forEach(s => { symCnt[s] = (symCnt[s] || 0) + 1; symTotal++; });
     });
+
+    // เก็บเฉพาะกลุ่มเสี่ยงป่วยซ้ำ (>= 2 ครั้ง/เดือน) เพื่อไม่ให้เอกสารบวม
+    const frequentVisitors = Object.values(studentVisitCounts)
+      .filter(x => x.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 30);
 
     return {
       ym,
@@ -284,8 +348,12 @@ export const FB = {
       uniqueCount: uniq.size,
       dormCnt,
       dailyStack,
+      dailyTotal,
       symCnt,
       symTotal,
+      diseaseCounts,
+      peakHours,
+      frequentVisitors,
       refStats
     };
   },
@@ -627,9 +695,14 @@ export const FB = {
       this.recomputeMonthlyStatsForMonth(basePayload.date.slice(0, 7)).catch(() => {});
     }
 
-    // เชื่อมผลตรวจ ATK 4 โรคเข้า pathogenLogs อัตโนมัติ (ใช้ ID ผูกกับเคสเพื่อไม่ให้ซ้ำเมื่อแก้ไข)
+    // เชื่อมผลตรวจ ATK 4 โรค + โรคติดต่อเฝ้าระวัง 6 โรค + ระบุเอง เข้า pathogenLogs อัตโนมัติ
     const pathogenDocId = `case_${id}`;
-    if (basePayload.atkResult === 'POSITIVE' && Array.isArray(basePayload.atkDiseases) && basePayload.atkDiseases.length > 0) {
+    const combinedDiseases = [
+      ...(basePayload.atkResult === 'POSITIVE' && Array.isArray(basePayload.atkDiseases) ? basePayload.atkDiseases : []),
+      ...(Array.isArray(basePayload.contagiousDiseases) ? basePayload.contagiousDiseases : []),
+      ...(basePayload.otherDisease && String(basePayload.otherDisease).trim() ? [String(basePayload.otherDisease).trim()] : [])
+    ];
+    if (combinedDiseases.length > 0) {
       await setDoc(doc(db, 'pathogenLogs', pathogenDocId), {
         date: basePayload.date || localTodayISO(),
         caseId: id,
@@ -637,12 +710,12 @@ export const FB = {
         studentName: `${basePayload.studentNameNoTitle || ''} (${basePayload.className || '-'})`,
         dormId: basePayload.dormId || '',
         className: basePayload.className || '',
-        diseases: basePayload.atkDiseases,
-        source: 'ตรวจที่เรือนพยาบาล (จากเคส)',
+        diseases: [...new Set(combinedDiseases)],
+        source: 'เรือนพยาบาล (จากเคส)',
         createdAt: serverTimestamp(),
         updatedBy: actor
       }, { merge: true }).catch(() => {});
-    } else if (basePayload.atkResult !== undefined) {
+    } else if (basePayload.atkResult !== undefined || basePayload.contagiousDiseases !== undefined) {
       await deleteDoc(doc(db, 'pathogenLogs', pathogenDocId)).catch(() => {});
     }
 
