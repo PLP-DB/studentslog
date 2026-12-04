@@ -163,6 +163,9 @@
   <div id="appShell" class="hidden">
     <!-- ส่วนหัวแอป -->
     <header class="no-print sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-line/80 safe-pt">
+      <div id="sandboxBanner" class="hidden bg-amber-600 text-white px-4 py-2 text-xs shadow-2xs">
+        <div id="sandboxBannerInner" class="max-w-lg mx-auto"></div>
+      </div>
       <!-- แถบแจ้งเตือนเมื่อไม่มีสัญญาณอินเทอร์เน็ต (Offline Banner) -->
       <div id="offlineBanner" class="hidden bg-amber-500 text-white text-[11.5px] font-semibold px-3 py-1.5 text-center flex items-center justify-center gap-1.5">
         <i data-lucide="wifi-off" class="w-3.5 h-3.5 shrink-0"></i>
@@ -224,6 +227,7 @@
   <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules) -->
   <script type="module">
     import { FB } from './js/firebase-core.js';
+    import { SANDBOX } from './js/sandbox-mode.js';
     import { doc, setDoc, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
@@ -313,6 +317,7 @@
       deferredInstallPrompt: null,
 
       init() {
+        SANDBOX.init(this);
         if (window.lucide) lucide.createIcons();
 
         // ลงทะเบียน Service Worker สำหรับ PWA
@@ -794,6 +799,7 @@
 
       render() {
         if (!this.profile) return;
+        if (SANDBOX.active) SANDBOX.renderBanner();
         this.refreshChrome();
         const root = document.getElementById('viewRoot');
         const mod = this.getActiveModule();
@@ -899,6 +905,10 @@
             ` : ''}
 
             ${this.renderPwaInstallBtnHTML()}
+            <button onclick="APP.closeSheet(true);SANDBOX.enter(APP.viewRole === 'admin' ? 'nurse' : APP.viewRole);" class="w-full h-11 rounded-2xl bg-amber-50 text-amber-900 border border-amber-300 font-display font-bold text-xs flex items-center justify-center gap-1.5">
+              <i data-lucide="flask-conical" class="w-4 h-4 text-amber-700"></i>
+              <span>เปิดโหมดทดลองใช้งาน (Sandbox — ไม่กระทบข้อมูลจริง)</span>
+            </button>
             <button onclick="APP.doLogout()" class="w-full h-11 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-display font-bold text-sm">ออกจากระบบ</button>
           </div>
         `, false);
