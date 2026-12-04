@@ -250,11 +250,11 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
-    } from './js/shared-utils.js?v=4.8.3';
-    import { DormRole } from './js/role-dorm.js?v=4.8.3';
+    } from './js/shared-utils.js';
+    import { DormRole } from './js/role-dorm.js?v=4.7';
     import { DutyRole } from './js/role-duty.js';
     import { HomeroomRole } from './js/role-homeroom.js';
-    import { NurseRole } from './js/role-nurse.js?v=4.8.3';
+    import { NurseRole } from './js/role-nurse.js';
     import { GovRole } from './js/role-gov.js';
 
     window.ROLE_DORM = DormRole;
@@ -933,7 +933,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.8.3</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.7</p>
           </div>
         `, false);
       },
@@ -1170,52 +1170,6 @@
         this.render();
       },
 
-      openRenameHospitalSheet(idx) {
-        const oldName = (this.settingsDraft.hospitals || [])[idx] || '';
-        this._renameHospIdx = idx;
-        this._renameHospOld = oldName;
-        this.openSheet(`
-          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-            <div>
-              <h3 class="font-bold text-base text-ink">แก้ไขชื่อสถานพยาบาล</h3>
-              <p class="text-xs text-muted">อัปเดตชื่อในระบบและเคสเรือนพยาบาลที่ชื่อตรงกัน</p>
-            </div>
-            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
-          <div class="p-4 space-y-3 text-xs">
-            <div>
-              <label class="text-muted block mb-1">ชื่อสถานพยาบาลใหม่</label>
-              <input id="inpRenameHospital" type="text" value="${esc(oldName)}" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3.5 text-sm font-semibold text-ink outline-none" />
-            </div>
-          </div>
-          <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-            <button type="button" onclick="APP.confirmRenameHospital()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกและอัปเดตเคส</button>
-          </div>
-        `, false);
-      },
-
-      async confirmRenameHospital() {
-        const newName = (document.getElementById('inpRenameHospital')?.value || '').trim();
-        const oldName = (this._renameHospOld || '').trim();
-        const idx = this._renameHospIdx;
-        if (!newName) return this.toast('กรุณากรอกชื่อสถานพยาบาลค่ะ', 'error');
-        const list = [...(this.settingsDraft.hospitals || [])];
-        list[idx] = newName;
-        this.settingsDraft.hospitals = [...new Set(list)];
-        this.settingsDirty = true;
-        this.closeSheet(true);
-        this.render();
-
-        if (oldName && oldName !== newName && typeof FB.renameHospitalInCases === 'function') {
-          try {
-            const cnt = await FB.renameHospitalInCases(oldName, newName);
-            this.toast(`อัปเดตชื่อโรงพยาบาลในเคสเดิมแล้ว ${cnt} รายการค่ะ`, 'success');
-          } catch (e) {
-            this.toast('อัปเดตรายชื่อโรงพยาบาลแล้วค่ะ', 'success');
-          }
-        }
-      },
-
       async saveSettings() {
         if (this.saving) return;
         this.saving = true;
@@ -1341,8 +1295,8 @@
                 <h2 class="font-display font-bold text-sm text-ink">รายชื่อโรงพยาบาลปลายทาง</h2>
                 ${this.renderHelpBtn('hosp')}
               </div>
-              ${h.hosp ? `<p class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950">ใช้เป็นตัวเลือกตอนครูพยาบาลส่งต่อ รพ. และหากแก้ชื่อ รพ. ระบบจะอัปเดตเคสที่ชื่อตรงกันย้อนหลังให้ด้วยค่ะ</p>` : ''}
-              ${(d.hospitals || []).map((hItem, i) => `<div class="flex justify-between items-center gap-2 bg-canvas rounded-xl px-3 py-2 border border-line"><span class="truncate">${esc(hItem)}</span><div class="flex items-center gap-2 shrink-0"><button type="button" onclick="APP.openRenameHospitalSheet(${i})" class="text-sky-700 font-semibold">แก้ชื่อ</button><button type="button" onclick="APP.removeListItem('hospitals',${i})" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div></div>`).join('')}
+              ${h.hosp ? `<p class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950">รายชื่อนี้จะไปขึ้นเป็นตัวเลือกในช่อง "สถานพยาบาล" ตอนครูพยาบาลส่งต่อนักเรียนไปโรงพยาบาลค่ะ</p>` : ''}
+              ${(d.hospitals || []).map((hItem, i) => `<div class="flex justify-between items-center bg-canvas rounded-xl px-3 py-2 border border-line"><span>${esc(hItem)}</span><button onclick="APP.removeListItem('hospitals',${i})" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`).join('')}
               <div class="flex gap-2"><input id="newHospInp" type="text" placeholder="เพิ่มโรงพยาบาล..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /><button onclick="APP.addListItem('hospitals','newHospInp')" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button></div>
             </section>
 
@@ -1370,7 +1324,7 @@
               </button>
               <div class="grid grid-cols-5 gap-1.5">
                 <input id="newHolDate" type="date" class="col-span-2 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                <input id="newHolLabel" type="text" placeholder="เช่น ปิดภาคเรียน / วันหยุดพิเศษ" class="col-span-2 h-10 bg-canvas border border-line rounded-xl px-2.5 text-xs outline-none" />
+                <input id="newHolLabel" type="text" placeholder="เช่น ปิดเทอม / วันหยุดพิเศษ" class="col-span-2 h-10 bg-canvas border border-line rounded-xl px-2.5 text-xs outline-none" />
                 <button type="button" onclick="APP.addHolidayItem()" class="h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button>
               </div>
               <div class="space-y-1.5 max-h-44 overflow-y-auto">
@@ -1694,10 +1648,10 @@
               </div>
             </section>
 
-            <!-- 3. สร้างตารางเวรทั้งภาคเรียน (วนตามจำนวนชุดจริงของหอ) -->
+            <!-- 3. สร้างตารางเวรทั้งเทอม (วนตามจำนวนชุดจริงของหอ) -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div>
-                <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งภาคเรียนอัตโนมัติ (วน ${teamKeys.length} ชุด)</h2>
+                <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งเทอมอัตโนมัติ (วน ${teamKeys.length} ชุด)</h2>
                 <p class="text-muted mt-0.5">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร ${cut} น.)</p>
               </div>
               <div class="grid grid-cols-2 gap-2">
@@ -1706,7 +1660,7 @@
                 <div><label class="text-muted block mb-1">ชุดเริ่มต้น</label><select id="genFirstTeam" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none">${teamKeys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
                 <div><label class="text-muted block mb-1">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" value="2" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 outline-none" /></div>
               </div>
-              <button onclick="APP.requestGenerateFullTermRoster()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">สร้างตารางเวรทั้งภาคเรียน</button>
+              <button onclick="APP.requestGenerateFullTermRoster()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">สร้างตารางเวรทั้งเทอม</button>
             </section>
 
             <section class="bg-indigo-50/70 border border-indigo-200 rounded-3xl p-4 space-y-2.5">
@@ -2318,11 +2272,11 @@
                 </div>
               </section>
 
-              <!-- 🔵 โซน 2: งานที่ทำเป็นประจำ / เปิดภาคเรียน -->
+              <!-- 🔵 โซน 2: งานที่ทำเป็นประจำ / เปิดเทอม -->
               <section class="bg-white rounded-3xl border border-sky-200/80 p-4 shadow-card space-y-3.5">
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
-                  <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดภาคเรียน</h2>
+                  <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดเทอม</h2>
                 </div>
 
                 <!-- 2.1 นักเรียน -->
@@ -2820,7 +2774,7 @@
               <ol class="list-decimal pl-4 space-y-1 leading-relaxed">
                 <li>ไปที่แท็บ <b>เวลาและเกณฑ์</b> → เปลี่ยนปีการศึกษาและภาคเรียนเป็นภาคเรียนที่ 1 แล้วกดบันทึก</li>
                 <li>อัปเดตรายชื่อนักเรียนรุ่นใหม่ใน Google Sheets (<code>StudentData</code>) แล้วกดปุ่ม <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b></li>
-                <li>ไปที่แท็บ <b>ตารางเวรหอ</b> → ปรับชุดเวรครูและสร้างรอบเวรภาคเรียนใหม่</li>
+                <li>ไปที่แท็บ <b>ตารางเวรหอ</b> → ปรับชุดเวรครูและสร้างรอบเวรเทอมใหม่</li>
                 <li>กดปุ่มด้านล่างเพื่อรีเซ็ตสถานะหอนอนทั้ง 6 หอ ให้ครูหอตั้งต้นสถานะนักเรียนรุ่นใหม่ได้สะอาดๆ</li>
               </ol>
               <button onclick="APP.resetDormStatusForNewYear()" class="w-full h-10 rounded-xl bg-sky-700 text-white font-display font-bold text-xs">รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอ (เตรียมขึ้นปีใหม่)</button>
@@ -2928,7 +2882,7 @@
                 <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b>
                   (1) เปลี่ยนภาคเรียนและเพิ่ม <b>ปฏิทินวันหยุดโรงเรียน/ราชการ</b> ในแท็บ <b>เวลาและเกณฑ์</b> (ใช้แยกค่าเฉลี่ยวันทำการ–วันหยุดใน SAR) →
                   (2) อัปเดตข้อมูลในชีต <code>StudentData</code> แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b> →
-                  (3) ตั้งชุดเวรครูและสร้างรอบเวรทั้งภาคเรียนในแท็บ <b>ตารางเวรหอ</b></li>
+                  (3) ตั้งชุดเวรครูและสร้างรอบเวรทั้งเทอมในแท็บ <b>ตารางเวรหอ</b></li>
                 <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ให้พยาบาลและธุรการกดส่งออกไฟล์ Excel เก็บสำรองก่อน แล้วแอดมินใช้ <b>เครื่องมือปิดปีการศึกษา (Year-End Archive)</b> ล้างข้อมูลรายวันปีเก่าออก เพื่อคุมให้ Firebase อยู่ในโควตาฟรี (50,000 Reads/วัน) ตลอดไป</li>
               </ul>
             </section>
