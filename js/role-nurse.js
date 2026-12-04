@@ -15,7 +15,7 @@ import {
   DORMS, ATK_DISEASES, DEFAULT_SYMPTOMS,
   esc, getDorm, todayISO, nowHHMM, addDaysISO, isWeekendISO,
   formatThaiDate, getWeekId, calcParacetamolDose, avatarHTML, exportCardAsPng,
-  parseKnownMultiSelect, rebuildDormSummaryFromCases, updateMonthlyRollupCase,
+  parseKnownMultiSelect, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet
 } from './shared-utils.js';
 
@@ -737,6 +737,28 @@ export const NurseRole = {
     return Array.from(set);
   },
 
+  async refreshDormSummaryForDate(dateISO, dormId) {
+    if (!dateISO || !dormId) return;
+    try {
+      const snap = await getDocs(query(collection(FB.db, 'infirmaryCases'), where('date', '==', dateISO), where('dormId', '==', dormId)));
+      let sick = 0, hospital = 0, fever = 0;
+      const feverTh = Number(this.app?.getCfg()?.feverThreshold) || 37.5;
+      snap.forEach(d => {
+        const v = d.data() || {};
+        if (!CLOSED_STATUSES.includes(v.status)) {
+          if (v.status === 'รอส่งต่อ รพ.') hospital++;
+          else sick++;
+        }
+        const t = parseFloat(v.temp);
+        if (!isNaN(t) && t >= feverTh) fever++;
+      });
+      await setDoc(doc(FB.db, 'dailySummary', dateISO), {
+        date: dateISO,
+        dorms: { [dormId]: { sick, hospital, fever } }
+      }, { merge: true });
+    } catch (_) {}
+  },
+
   async transitionCaseStatus(caseId, nextStatus) {
     const c = this.cases.find(x => x.id === caseId);
     if (!c) return;
@@ -756,7 +778,7 @@ export const NurseRole = {
       FB.syncInfirmaryCaseToSheet({ ...c, ...payload, id: caseId }).catch(() => {});
     }
     const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    await rebuildDormSummaryFromCases(this.dateISO, c.dormId, feverTh => feverTh);
+    await this.refreshDormSummaryForDate(this.dateISO, c.dormId, feverTh => feverTh).catch(() => {});
     await updateMonthlyRollupCase(this.dateISO, c.dormId, c.studentId, c.studentNameNoTitle, c.className, nextStatus, c.temp, Number(this.app.getCfg().feverThreshold) || 37.5);
     await FB.recomputeMonthlyStatsForMonth(this.dateISO.slice(0, 7), symMaster).catch(() => {});
     this.app.toast(`เปลี่ยนสถานะเป็น "${nextStatus}" แล้วค่ะ`, 'success');
@@ -779,7 +801,7 @@ export const NurseRole = {
     if (!c) return;
     await deleteDoc(doc(FB.db, 'infirmaryCases', caseId));
     const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    await rebuildDormSummaryFromCases(this.dateISO, c.dormId).catch(() => {});
+    await this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
     await FB.recomputeMonthlyStatsForMonth(this.dateISO.slice(0, 7), symMaster).catch(() => {});
     this.app.toast('ลบเคสเรียบร้อยแล้วค่ะ', 'info');
   },
@@ -1154,7 +1176,7 @@ export const NurseRole = {
       });
 
     const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    await rebuildDormSummaryFromCases(record.date, record.dormId).catch(() => {});
+    await this.refreshDormSummaryForDate(record.date, record.dormId).catch(() => {});
     await updateMonthlyRollupCase(record.date, record.dormId, record.studentId, record.studentNameNoTitle, record.className, record.status, record.temp, Number(this.app.getCfg().feverThreshold) || 37.5).catch(() => {});
     await FB.recomputeMonthlyStatsForMonth(record.date.slice(0, 7), symMaster).catch(() => {});
 
