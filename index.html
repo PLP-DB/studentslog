@@ -229,7 +229,7 @@
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
-      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng
+      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
     } from './js/shared-utils.js';
     import { DormRole } from './js/role-dorm.js';
     import { DutyRole } from './js/role-duty.js';
@@ -833,7 +833,10 @@
                   <p class="font-display font-bold text-sm text-ink truncate">${esc(p.name || '-')}</p>
                   <p class="text-muted truncate">${esc(p.email)}</p>
                 </div>
-                <button onclick="APP.openProfileRequestSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-white border border-line font-semibold text-ink active:scale-95 transition">ขอแก้ไขข้อมูล</button>
+                ${isAdmin
+                  ? `<button onclick="APP.openStaffSheet('${esc(p.email)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-brand text-white font-semibold active:scale-95 transition">แก้ไขสิทธิ์ตัวเอง</button>`
+                  : `<button onclick="APP.openProfileRequestSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-white border border-line font-semibold text-ink active:scale-95 transition">ขอแก้ไขข้อมูล</button>`
+                }
               </div>
               <p class="text-emerald-700 font-semibold pt-0.5">ตำแหน่งของคุณ: ${esc(roleLabels)}</p>
               ${p.dormId ? `<p class="text-muted">หอนอนประจำ: หอ${getDorm(p.dormId).full}</p>` : ''}
@@ -1096,6 +1099,43 @@
         this.render();
       },
 
+      addHolidayItem() {
+        const dt = document.getElementById('newHolDate')?.value;
+        const lbl = (document.getElementById('newHolLabel')?.value || '').trim() || 'วันหยุดโรงเรียน';
+        if (!dt) return this.toast('กรุณาเลือกวันที่หยุดก่อนค่ะ', 'error');
+        const list = [...(this.settingsDraft.holidays || [])];
+        if (list.some(h => h.date === dt)) return this.toast('มีวันที่นี้ในปฏิทินวันหยุดแล้วค่ะ', 'info');
+        list.push({ date: dt, label: lbl });
+        list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        this.settingsDraft.holidays = list;
+        this.settingsDirty = true;
+        this.render();
+      },
+
+      addThaiHolidaysAuto() {
+        const yCE = new Date().getFullYear();
+        const preset = getThaiPublicHolidays(yCE);
+        const cur = [...(this.settingsDraft.holidays || [])];
+        const existSet = new Set(cur.map(h => h.date));
+        let added = 0;
+        preset.forEach(p => {
+          if (!existSet.has(p.date)) { cur.push(p); added++; }
+        });
+        cur.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+        this.settingsDraft.holidays = cur;
+        this.settingsDirty = true;
+        this.toast(added ? `เพิ่มวันหยุดราชการปี ${yCE + 543} แล้ว ${added} วัน (อย่าลืมกดบันทึกค่ะ)` : `มีวันหยุดราชการปี ${yCE + 543} ครบแล้วค่ะ`, 'info');
+        this.render();
+      },
+
+      removeHolidayItem(idx) {
+        const list = [...(this.settingsDraft.holidays || [])];
+        list.splice(idx, 1);
+        this.settingsDraft.holidays = list;
+        this.settingsDirty = true;
+        this.render();
+      },
+
       async saveSettings() {
         if (this.saving) return;
         this.saving = true;
@@ -1236,6 +1276,31 @@
                 ${(d.symptomsList || DEFAULT_SYMPTOMS).map((sym, i) => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-canvas border border-line">${esc(sym)}<button onclick="APP.removeListItem('symptomsList',${i})" class="text-muted hover:text-rose-600">×</button></span>`).join('')}
               </div>
               <div class="flex gap-2"><input id="newSymInp" type="text" placeholder="เพิ่มกลุ่มอาการใหม่..." class="flex-1 h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" /><button onclick="APP.addListItem('symptomsList','newSymInp')" class="px-4 h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button></div>
+            </section>
+
+            <!-- ปฏิทินวันหยุดโรงเรียน/ราชการ (ใช้แยกค่าเฉลี่ยวันทำการกับวันหยุดใน SAR) -->
+            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-display font-bold text-sm text-ink">ปฏิทินวันหยุดโรงเรียนและราชการ (${(d.holidays || []).length} วัน)</h2>
+                ${this.renderHelpBtn('holidays')}
+              </div>
+              ${h.holidays ? `<p class="p-2.5 rounded-2xl bg-sky-50/70 border border-sky-200 text-sky-950 leading-relaxed">ระบบจะรวมวันเสาร์–อาทิตย์และวันที่ในรายการนี้เป็น <b>"วันหยุด"</b> เพื่อคำนวณค่าเฉลี่ยจำนวนนักเรียนที่เข้ารับบริการแยกวันทำการ/วันหยุดในหน้าสถิติ SAR ได้แม่นยำค่ะ</p>` : ''}
+              <button type="button" onclick="APP.addThaiHolidaysAuto()" class="w-full h-10 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="calendar-plus" class="w-4 h-4"></i> เพิ่มวันหยุดราชการไทยปีนี้ (อัตโนมัติ)
+              </button>
+              <div class="grid grid-cols-5 gap-1.5">
+                <input id="newHolDate" type="date" class="col-span-2 h-10 bg-canvas border border-line rounded-xl px-2 outline-none" />
+                <input id="newHolLabel" type="text" placeholder="เช่น ปิดเทอม / วันหยุดพิเศษ" class="col-span-2 h-10 bg-canvas border border-line rounded-xl px-2.5 text-xs outline-none" />
+                <button type="button" onclick="APP.addHolidayItem()" class="h-10 rounded-xl bg-brand text-white font-semibold">เพิ่ม</button>
+              </div>
+              <div class="space-y-1.5 max-h-44 overflow-y-auto">
+                ${(d.holidays || []).map((hol, i) => `
+                  <div class="flex justify-between items-center bg-canvas rounded-xl px-3 py-2 border border-line">
+                    <span class="truncate"><b>${formatThaiDate(hol.date)}</b> · ${esc(hol.label || 'วันหยุด')}</span>
+                    <button type="button" onclick="APP.removeHolidayItem(${i})" class="text-rose-500 shrink-0 ml-2"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                  </div>
+                `).join('') || '<p class="text-center text-muted py-2">ยังไม่ได้เพิ่มวันหยุดพิเศษ (นับเสาร์–อาทิตย์ให้อัตโนมัติอยู่แล้ว)</p>'}
+              </div>
             </section>
           </div>
         `;
