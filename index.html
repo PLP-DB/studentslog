@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#2C3E50" />
+  <meta name="theme-color" content="#203A3C" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="ดูแลหอนอน" />
@@ -29,15 +29,21 @@
             hero: ['"Playpen Sans Thai"', '"Google Sans"', 'sans-serif']
           },
           colors: {
-            canvas: '#F7F6F2',
-            ink: '#1E2530',
-            muted: '#647082',
-            line: '#E6E3DC',
+            canvas: '#F2F7FD',
+            ink: '#203A3C',
+            muted: '#5E7275',
+            line: '#DCE7F0',
+            ubol: '#203A3C',
+            patum: '#3F8897',
+            chatra: '#F2F7FD',
+            sattabutra: '#CDE59F',
+            pinvaree: '#FAD564',
+            chalong: '#CABAEE',
             brand: {
-              DEFAULT: '#2C3E50',
-              dark: '#1A2633',
-              soft: '#EEF2F6',
-              border: '#CBD5E1'
+              DEFAULT: '#203A3C',
+              dark: '#152729',
+              soft: '#E6F1F4',
+              border: '#C3DCE2'
             }
           },
           boxShadow: {
@@ -66,8 +72,8 @@
 
     body {
       font-family: 'Google Sans', 'Sarabun', sans-serif;
-      background-color: #F7F6F2;
-      color: #1E2530;
+      background-color: #F2F7FD;
+      color: #203A3C;
       font-size: 15px;
       line-height: 1.5;
       overscroll-behavior-y: contain;
@@ -84,12 +90,12 @@
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
     .safe-pt { padding-top: env(safe-area-inset-top); }
-    .safe-pb { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-    .safe-pb-bar { padding-bottom: calc(168px + env(safe-area-inset-bottom)); }
+    .safe-pb { padding-bottom: calc(108px + env(safe-area-inset-bottom)); }
+    .safe-pb-bar { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
     .safe-pb-none { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
     .nav-safe-pb { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
     .sheet-safe-pb { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
-    .above-nav { bottom: calc(64px + env(safe-area-inset-bottom)); }
+    .above-nav { bottom: calc(82px + env(safe-area-inset-bottom)); }
 
     /* แก้ปัญหาขอบบนของหน้าต่างป๊อปอัปโดนแถบสถานะมือถือบัง */
     .sheet-backdrop-safe {
@@ -118,7 +124,7 @@
       55% { transform: scale(1.03); }
       100% { transform: scale(1); }
     }
-    .anim-pop { animation: checkPop 0.24s cubic-bezier(0.22, 1, 0.36, 1); }
+    .anim-pop { }
     .soft-card {
       background: #ffffff;
       border-radius: 24px;
@@ -212,15 +218,14 @@
       <div id="viewRoot"></div>
     </main>
 
-    <!-- แถบปุ่มบันทึกตรึงตำแหน่ง (พร้อม Linear Progress Bar) -->
-    <div id="fixedActionBar" class="no-print hidden fixed left-0 right-0 above-nav z-30 bg-white/96 backdrop-blur-md border-t border-line/80 shadow-[0_-4px_16px_rgba(30,37,48,0.05)]">
-      <div id="fixedActionProgress" class="hidden w-full h-[3px] bg-line/60 overflow-hidden"><div id="fixedActionProgressFill" class="h-full transition-all duration-300"></div></div>
-      <div id="fixedActionInner" class="max-w-lg mx-auto px-4 py-2.5"></div>
+    <!-- แถบปุ่มบันทึกตรึงตำแหน่ง (ลอยเหนือ Dock) -->
+    <div id="fixedActionBar" class="no-print hidden fixed left-0 right-0 above-nav z-30 px-4 pointer-events-none">
+      <div id="fixedActionInner" class="max-w-md mx-auto bg-white rounded-full px-4 py-2 shadow-[0_6px_24px_rgba(32,58,60,0.14)] border border-line pointer-events-auto"></div>
     </div>
 
-    <!-- แถบเมนูด้านล่าง -->
-    <nav id="bottomNav" class="no-print fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-line shadow-nav nav-safe-pb">
-      <div id="bottomNavInner" class="max-w-lg mx-auto px-2 pt-2 grid grid-cols-4 gap-1"></div>
+    <!-- แถบเมนูด้านล่าง: Solid Dark Pill Dock (#203A3C) -->
+    <nav id="bottomNav" class="no-print fixed bottom-0 left-0 right-0 z-40 px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-1 pointer-events-none">
+      <div id="bottomNavInner" class="max-w-md mx-auto bg-[#203A3C] rounded-[28px] px-2 py-1.5 shadow-[0_10px_30px_rgba(32,58,60,0.28)] grid grid-cols-4 gap-1 pointer-events-auto"></div>
     </nav>
   </div>
 
@@ -246,7 +251,7 @@
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
     } from './js/shared-utils.js';
-    import { DormRole } from './js/role-dorm.js?v=4.6.1';
+    import { DormRole } from './js/role-dorm.js?v=4.7';
     import { DutyRole } from './js/role-duty.js';
     import { HomeroomRole } from './js/role-homeroom.js';
     import { NurseRole } from './js/role-nurse.js';
@@ -720,30 +725,13 @@
         document.getElementById('appContainer').className = `max-w-lg mx-auto px-4 pt-4 ${showBar ? 'safe-pb-bar' : showNav ? 'safe-pb' : 'safe-pb-none'}`;
 
         if (showBar) {
-          const progWrap = document.getElementById('fixedActionProgress');
-          const progFill = document.getElementById('fixedActionProgressFill');
-          if (progWrap && progFill) {
-            const hasProg = typeof barCfg.progress === 'number';
-            progWrap.classList.toggle('hidden', !hasProg);
-            if (hasProg) {
-              progFill.style.width = `${Math.max(0, Math.min(100, barCfg.progress))}%`;
-              progFill.style.backgroundColor = theme.main;
-            }
-          }
           document.getElementById('fixedActionInner').innerHTML = `
             <div class="flex items-center justify-between gap-3">
-              <div class="min-w-0 flex items-center gap-2">
+              <div class="min-w-0 flex items-center gap-2 pl-1">
                 ${barCfg.dirty ? '<span class="w-2 h-2 rounded-full bg-amber-500 shrink-0"></span>' : ''}
-                <div class="min-w-0">
-                  ${barCfg.compact ? `
-                    <p class="font-display font-bold text-[13px] text-ink truncate tnums">${esc(barCfg.title)}</p>
-                  ` : `
-                    <p class="text-[11px] ${barCfg.dirty ? 'text-amber-700 font-semibold' : 'text-muted'} truncate">${esc(barCfg.sub)}</p>
-                    <p class="font-display font-bold text-sm text-ink truncate">${esc(barCfg.title)}</p>
-                  `}
-                </div>
+                <p class="font-bold text-[13px] text-ink truncate">${esc(barCfg.title)}</p>
               </div>
-              <button onclick="${barCfg.onClick}" class="shrink-0 h-10 px-4 rounded-2xl text-white font-display font-bold text-xs flex items-center gap-1.5 shadow-2xs active:scale-95 transition" style="background:${barCfg.dirty ? '#059669' : theme.main};">
+              <button onclick="${barCfg.onClick}" class="shrink-0 h-9 px-4 rounded-full text-white font-bold text-xs flex items-center gap-1.5 active:scale-95 transition" style="background:${barCfg.dirty ? '#059669' : '#203A3C'};">
                 <i data-lucide="save" class="w-3.5 h-3.5"></i><span>${esc(barCfg.btnLabel)}</span>
               </button>
             </div>
@@ -753,17 +741,16 @@
         if (showNav) {
           const curTab = mod ? mod.tab : this.adminTab;
           const navInner = document.getElementById('bottomNavInner');
-          navInner.className = `max-w-lg mx-auto px-2 pt-1.5 grid gap-1 ${navItems.length === 1 ? 'grid-cols-1' : navItems.length === 2 ? 'grid-cols-2' : navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`;
+          navInner.className = `max-w-md mx-auto bg-[#203A3C] rounded-[28px] px-2 py-1.5 shadow-[0_10px_30px_rgba(32,58,60,0.28)] grid gap-1 pointer-events-auto ${navItems.length === 1 ? 'grid-cols-1' : navItems.length === 2 ? 'grid-cols-2' : navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`;
           navInner.innerHTML = navItems.map(it => {
             const on = curTab === it.id;
             return `
-              <button onclick="APP.selectNavTab('${it.id}')" class="relative flex flex-col items-center justify-center py-1.5 rounded-xl transition ${on ? 'font-bold' : 'text-muted hover:text-ink'}" style="${on ? `color:${theme.main};` : ''}">
-                ${on ? `<span class="absolute top-0 left-1/2 -translate-x-1/2 w-6 h-[3px] rounded-full" style="background:${theme.main};"></span>` : ''}
-                <div class="relative mt-0.5">
+              <button onclick="APP.selectNavTab('${it.id}')" class="relative flex flex-col items-center justify-center py-1.5 rounded-[20px] transition ${on ? 'bg-white/12 text-[#CDE59F] font-bold' : 'text-white/65 hover:text-white'}">
+                <div class="relative">
                   <i data-lucide="${it.icon}" class="w-5 h-5" style="${on ? 'stroke-width:2.3;' : 'stroke-width:1.8;'}"></i>
-                  ${it.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[10px] font-bold flex items-center justify-center tnums" style="background:${it.red ? '#DC2626' : theme.main};">${it.badge}</span>` : ''}
+                  ${it.badge ? `<span class="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-[10px] font-bold flex items-center justify-center tnums ${it.red ? 'bg-rose-500 text-white' : 'bg-[#FAD564] text-[#203A3C]'}">${it.badge}</span>` : ''}
                 </div>
-                <span class="text-[11px] mt-0.5 leading-tight">${it.label}</span>
+                <span class="text-[10.5px] mt-0.5 leading-tight">${it.label}</span>
               </button>
             `;
           }).join('');
@@ -876,7 +863,19 @@
         const p = this.profile;
         const isAdmin = userHasRole(p, 'admin');
         const cfg = this.getCfg();
-        const latestReq = this.myProfileRequests[0] || null;
+        const rawReq = this.myProfileRequests[0] || null;
+        let latestReq = null;
+        if (rawReq) {
+          if (rawReq.status === 'PENDING') {
+            latestReq = rawReq;
+          } else {
+            const seenKey = `plp_seen_req_${rawReq.id}`;
+            if (!localStorage.getItem(seenKey)) {
+              latestReq = rawReq;
+              localStorage.setItem(seenKey, '1');
+            }
+          }
+        }
         const showInstall = !this.isRunningStandalone();
 
         this.openSheet(`
@@ -934,7 +933,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.6.1</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.7</p>
           </div>
         `, false);
       },
