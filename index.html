@@ -246,7 +246,7 @@
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
     } from './js/shared-utils.js';
-    import { DormRole } from './js/role-dorm.js';
+    import { DormRole } from './js/role-dorm.js?v=4.6.1';
     import { DutyRole } from './js/role-duty.js';
     import { HomeroomRole } from './js/role-homeroom.js';
     import { NurseRole } from './js/role-nurse.js';
@@ -934,7 +934,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.6</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.6.1</p>
           </div>
         `, false);
       },
