@@ -372,19 +372,10 @@ export const DormRole = {
   getFixedBarConfig() {
     if (!this.canEditDate() || this.tab !== 'daily') return null;
     if (this.dailyView !== 'wizard' || !this.dirty) return null;
-    const isMorning = this.period === 'morning';
-    const isNoon = this.period === 'noon';
-    const step = isMorning ? this.morningStep : isNoon ? 1 : this.eveningStep;
-    const progress = isNoon ? 100 : Math.round((step / 3) * 100);
-    const title = isNoon
-      ? 'ยังไม่บันทึก · ยากลางวัน'
-      : `ยังไม่บันทึก · ขั้น ${step}/3`;
     return {
       dirty: true,
       compact: true,
-      progress,
-      sub: '',
-      title,
+      title: 'ยังไม่บันทึก',
       btnLabel: 'บันทึก',
       onClick: 'window.ROLE_DORM.saveDaily(false, false)'
     };
@@ -1358,48 +1349,44 @@ export const DormRole = {
   },
 
   renderTimeHeroCardHTML(counts) {
-    const dm = getDorm(this.dormId);
     const isMorning = this.period === 'morning';
     const isNoon = this.period === 'noon';
     const done = isMorning ? Boolean(this.draftPub.confirmedMorning) : isNoon ? false : Boolean(this.draftPub.confirmedEvening);
 
     const heroTheme = isMorning
       ? {
-          bg: 'linear-gradient(135deg, #E0F2FE 0%, #BAE6FD 100%)',
-          textCls: 'text-sky-950', subCls: 'text-sky-900/80', pillBg: 'bg-white/75 text-sky-900',
+          bg: '#CDE59F',
           label: 'รอบเช้า',
           title: done ? `ส่งยอดเช้าแล้ว (${this.draftPub.confirmedAt || '-'} น.)` : 'บันทึกงานรอบเช้า',
           cta: done ? 'ดู / แก้ไขรอบเช้า' : 'เริ่มกรอกรอบเช้า',
-          svg: `<svg class="w-24 h-24 opacity-80" viewBox="0 0 100 100" fill="none"><circle cx="62" cy="54" r="22" fill="#FBBF24"/><path d="M12 68H88" stroke="#38BDF8" stroke-width="4" stroke-linecap="round"/><path d="M62 20V26M34 32L39 37M88 32L83 37" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/></svg>`
+          svg: `<svg class="w-24 h-24 opacity-25" viewBox="0 0 100 100" fill="none"><circle cx="62" cy="54" r="20" stroke="#203A3C" stroke-width="3.5"/><path d="M16 68H86M62 20V28M34 32L40 38M88 32L82 38" stroke="#203A3C" stroke-width="3.5" stroke-linecap="round"/></svg>`
         }
       : isNoon
         ? {
-            bg: 'linear-gradient(135deg, #FEF3C7 0%, #FDE68A 100%)',
-            textCls: 'text-amber-950', subCls: 'text-amber-900/80', pillBg: 'bg-white/75 text-amber-900',
+            bg: '#FAD564',
             label: 'รอบกลางวัน',
             title: 'ตรวจยามื้อกลางวัน',
             cta: 'เช็กยามื้อกลางวัน',
-            svg: `<svg class="w-24 h-24 opacity-80" viewBox="0 0 100 100" fill="none"><circle cx="58" cy="48" r="20" fill="#F59E0B"/><path d="M58 14V22M58 74V82M24 48H32M84 48H92M34 24L40 30M76 66L82 72M82 24L76 30M40 66L34 72" stroke="#D97706" stroke-width="3.5" stroke-linecap="round"/></svg>`
+            svg: `<svg class="w-24 h-24 opacity-25" viewBox="0 0 100 100" fill="none"><circle cx="58" cy="48" r="18" stroke="#203A3C" stroke-width="3.5"/><path d="M58 14V22M58 74V82M24 48H32M84 48H92M34 24L40 30M76 66L82 72M82 24L76 30M40 66L34 72" stroke="#203A3C" stroke-width="3.5" stroke-linecap="round"/></svg>`
           }
         : {
-            bg: 'linear-gradient(135deg, #1E293B 0%, #312E81 100%)',
-            textCls: 'text-white', subCls: 'text-indigo-100/85', pillBg: 'bg-white/15 text-white',
-            label: 'รอบเย็นและก่อนนอน',
+            bg: '#CABAEE',
+            label: 'รอบเย็น',
             title: done ? `ส่งยอดเย็นแล้ว (${this.draftPub.confirmedEveningAt || '-'} น.)` : 'บันทึกงานรอบเย็น',
             cta: done ? 'ดู / แก้ไขรอบเย็น' : 'เริ่มกรอกรอบเย็น',
-            svg: `<svg class="w-24 h-24 opacity-85" viewBox="0 0 100 100" fill="none"><path d="M68 58A22 22 0 1 1 52 24a18 18 0 0 0 16 34z" fill="#FDE68A"/><circle cx="34" cy="30" r="2.5" fill="#E0E7FF"/><circle cx="78" cy="26" r="2" fill="#E0E7FF"/><circle cx="80" cy="42" r="1.5" fill="#E0E7FF"/></svg>`
+            svg: `<svg class="w-24 h-24 opacity-25" viewBox="0 0 100 100" fill="none"><path d="M68 58A20 20 0 1 1 52 24a16 16 0 0 0 16 34z" stroke="#203A3C" stroke-width="3.5" stroke-linejoin="round"/><circle cx="34" cy="30" r="2.5" fill="#203A3C"/><circle cx="78" cy="26" r="2" fill="#203A3C"/></svg>`
           };
 
     return `
-      <section class="relative overflow-hidden rounded-[28px] p-5 shadow-card space-y-4" style="background:${heroTheme.bg};">
+      <section class="relative overflow-hidden rounded-[28px] p-5 shadow-card space-y-4 text-[#203A3C]" style="background:${heroTheme.bg};">
         <div class="absolute -right-2 -top-2 pointer-events-none">${heroTheme.svg}</div>
-        <div class="relative z-10 space-y-1.5 pr-16">
-          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${heroTheme.pillBg}">
-            ${done ? '<i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-600"></i>' : ''}
+        <div class="relative z-10 space-y-1.5 pr-14">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/75 text-[#203A3C]">
+            ${done ? '<i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-emerald-700"></i>' : ''}
             <span>${heroTheme.label} · ${formatThaiDate(this.dateISO)}</span>
           </span>
-          <h2 class="font-hero font-bold text-xl leading-snug ${heroTheme.textCls}">${heroTheme.title}</h2>
-          <div class="flex items-center gap-3 text-xs font-semibold tnums ${heroTheme.subCls} pt-0.5">
+          <h2 class="font-hero font-bold text-xl leading-snug text-[#203A3C]">${heroTheme.title}</h2>
+          <div class="flex items-center gap-3 text-xs font-semibold tnums text-[#203A3C]/80 pt-0.5">
             <span>อยู่หอ ${counts.inSchool}/${counts.total}</span>
             <span>·</span>
             <span>ไข้ ${counts.fever}</span>
@@ -1409,11 +1396,11 @@ export const DormRole = {
         </div>
 
         <div class="relative z-10 flex items-center gap-2">
-          <button type="button" onclick="window.ROLE_DORM.openWizard('${this.period}', 1)" class="flex-1 h-11 rounded-2xl text-white font-display font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition" style="background:${dm.main};">
+          <button type="button" onclick="window.ROLE_DORM.openWizard('${this.period}', 1)" class="flex-1 h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm flex items-center justify-center gap-1.5 shadow-sm active:scale-[0.98] transition">
             <span>${heroTheme.cta}</span>
             <i data-lucide="arrow-right" class="w-4 h-4"></i>
           </button>
-          <button type="button" onclick="window.ROLE_DORM.reportPeriod='${isMorning ? 'morning' : 'evening'}';window.ROLE_DORM.tab='report';window.APP.render();" class="h-11 px-3.5 rounded-2xl ${isMorning || isNoon ? 'bg-white/85 text-ink' : 'bg-white/15 text-white'} font-display font-bold text-xs flex items-center gap-1 active:scale-95 transition shrink-0">
+          <button type="button" onclick="window.ROLE_DORM.reportPeriod='${isMorning ? 'morning' : 'evening'}';window.ROLE_DORM.tab='report';window.APP.render();" class="h-11 px-3.5 rounded-2xl bg-white/85 text-[#203A3C] font-bold text-xs flex items-center gap-1 active:scale-95 transition shrink-0">
             <i data-lucide="image" class="w-4 h-4"></i>
             <span>LINE</span>
           </button>
@@ -1586,15 +1573,10 @@ export const DormRole = {
           </section>
         `}
 
-        <!-- ข้อมูลครูเวรหอนอน (ขึ้นบรรทัดแยกทีละคน) และปุ่มตั้งต้นสถานะ -->
-        <div class="soft-card p-3.5 flex items-start justify-between gap-3 text-xs text-muted">
-          <div class="space-y-0.5 min-w-0">
-            ${editable ? `
-              <p class="font-semibold text-ink/80">ครูเวร${esc(team.teamNo)}</p>
-              ${(team.namesText || '-').split(/[,·\n]+/).map(n => n.trim()).filter(Boolean).map(n => `<p class="text-muted">${esc(n)}</p>`).join('') || '<p>-</p>'}
-            ` : '<p class="text-rose-600 font-semibold">อ่านอย่างเดียว (ย้อนหลังเกิน 1 วัน)</p>'}
-          </div>
-          <button type="button" onclick="window.ROLE_DORM.openBaselineSetupSheet()" class="shrink-0 px-3 py-1.5 rounded-full bg-[#F3F2EE] font-semibold text-ink/80 hover:text-ink">ตั้งต้นสถานะ</button>
+        <!-- ข้อมูลครูเวรและปุ่มตั้งต้นสถานะ -->
+        <div class="flex items-center justify-between gap-2 px-1 text-[11.5px] text-muted">
+          <span class="truncate">${editable ? `ครูเวร${esc(team.teamNo)}: ${esc(team.namesText)}` : 'อ่านอย่างเดียว (ย้อนหลังเกิน 1 วัน)'}</span>
+          <button type="button" onclick="window.ROLE_DORM.openBaselineSetupSheet()" class="shrink-0 font-semibold text-ink/80 hover:text-ink">ตั้งต้นสถานะ</button>
         </div>
       </div>
     `;
@@ -1711,9 +1693,9 @@ export const DormRole = {
             <input id="morningStep1SearchInp" type="text" value="${esc(this.search)}" oninput="window.ROLE_DORM.filterMorningStep1Dom(this.value)" placeholder="ค้นหาชื่อเด็กที่ไม่มาหรือหาย เพื่อแก้สถานะ..." class="w-full h-11 bg-[#F3F2EE] rounded-2xl pl-10 pr-4 text-sm outline-none" />
           </div>
 
-          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAttendanceStep('morning')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${this.attConfirmedMorning ? 'bg-emerald-50 text-emerald-700 anim-pop' : 'bg-emerald-600 text-white shadow-2xs'}">
+          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAttendanceStep('morning')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${this.attConfirmedMorning ? 'bg-emerald-50 text-emerald-700' : 'bg-emerald-600 text-white'}">
             <i data-lucide="${this.attConfirmedMorning ? 'check-circle-2' : 'check'}" class="w-4 h-4"></i>
-            <span>${this.attConfirmedMorning ? 'ยืนยันยอดเช้าครบแล้ว ✓ (แตะเพื่อยกเลิก)' : 'ยืนยันยอดเช้าครบตามนี้'}</span>
+            <span>${this.attConfirmedMorning ? 'ยืนยันยอดเช้าแล้ว ✓' : 'ยืนยันยอดเช้า'}</span>
           </button>
 
           ${showList ? `
@@ -1731,7 +1713,8 @@ export const DormRole = {
                       <div class="flex items-center gap-2.5 min-w-0">
                         ${avatarHTML(st, 'sm')}
                         <div class="min-w-0">
-                          <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)}</span> <span class="text-muted">›</span></p>
+                          <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+                          <p class="text-[11.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
                           <div class="flex flex-wrap items-center gap-1 mt-0.5">
                             ${nearAppt ? `<span class="px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">นัดหมอ ${formatThaiDate(appt.date)}</span>` : ''}
                             ${st.foodAllergy ? `<span class="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 text-[10px] font-semibold">แพ้: ${esc(st.foodAllergy)}</span>` : ''}
@@ -1755,9 +1738,9 @@ export const DormRole = {
         <section class="soft-card p-4 space-y-3">
           <h3 class="font-bold text-sm text-ink tnums">ยามื้อเช้า (${medDone}/${morningMeds.length} คน)</h3>
           ${morningMeds.length ? `
-            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAllMedsStep('morning')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${allMedsTaken ? 'bg-emerald-50 text-emerald-700 anim-pop' : 'bg-emerald-600 text-white shadow-2xs'}">
+            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAllMedsStep('morning')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${allMedsTaken ? 'bg-emerald-50 text-emerald-700' : 'bg-emerald-600 text-white'}">
               <i data-lucide="${allMedsTaken ? 'check-circle-2' : 'check'}" class="w-4 h-4"></i>
-              <span>${allMedsTaken ? 'ยืนยันยาเช้าครบทุกคนแล้ว ✓ (แตะเพื่อยกเลิก)' : 'ยืนยันกินยาเช้าครบทุกคน'}</span>
+              <span>${allMedsTaken ? 'ยืนยันยาเช้าแล้ว ✓' : 'ยืนยันยาเช้า'}</span>
             </button>
           ` : ''}
           <div class="divide-y divide-line/60">
@@ -1787,6 +1770,7 @@ export const DormRole = {
       <div class="py-3 flex items-center justify-between gap-3">
         <button type="button" onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="flex-1 min-w-0 text-left">
           <p class="font-semibold text-sm ${isTaken ? 'text-muted' : 'text-ink'} truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+          <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
           <div class="text-xs text-muted mt-0.5 space-y-0.5">
             ${meds.map(m => `<p class="truncate">${esc(m.name)} · ${esc(m.doses[meal])} (${esc(m.timingLabel)})</p>`).join('')}
             ${prns.map(m => `<p class="text-purple-800 truncate">PRN · ${esc(m.name)}: ${esc(m.doses.prn)}</p>`).join('')}
@@ -1796,7 +1780,7 @@ export const DormRole = {
           ${allowWaitingBedtime ? `
             <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('${meal}','${esc(st.id)}','รอกินก่อนนอน')" class="h-8 px-2.5 rounded-full text-[11px] font-bold transition ${isWait ? 'bg-indigo-600 text-white' : 'bg-[#F3F2EE] text-muted'}">รอกิน</button>
           ` : ''}
-          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('${meal}','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${isTaken ? 'bg-emerald-600 text-white anim-pop' : 'bg-[#F3F2EE] border-2 border-line text-transparent hover:border-emerald-400'}" title="${isTaken ? 'กินแล้ว (แตะเพื่อยกเลิก)' : 'แตะเมื่อกินแล้ว'}">
+          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('${meal}','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center transition ${isTaken ? 'bg-emerald-600 text-white' : 'bg-[#E9EFF5] text-slate-400/75'}" title="${isTaken ? 'กินแล้ว (แตะเพื่อยกเลิก)' : 'แตะเมื่อกินแล้ว'}">
             <i data-lucide="check" class="w-4 h-4"></i>
           </button>
         </div>
@@ -1886,7 +1870,8 @@ export const DormRole = {
                   <button type="button" onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="flex items-center gap-2.5 min-w-0 text-left">
                     ${avatarHTML(st, 'sm', isFever || Boolean(ov))}
                     <div class="min-w-0">
-                      <p class="font-display font-bold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-sans font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+                      <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+                      <p class="text-[11.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
                     </div>
                   </button>
 
@@ -2078,9 +2063,9 @@ export const DormRole = {
         <section class="soft-card p-4 space-y-3">
           <h3 class="font-bold text-sm text-ink tnums">ยามื้อกลางวัน (${done}/${list.length} คน)</h3>
           ${list.length ? `
-            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAllMedsStep('afternoon')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${allDone ? 'bg-emerald-50 text-emerald-700 anim-pop' : 'bg-emerald-600 text-white shadow-2xs'}">
+            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAllMedsStep('afternoon')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${allDone ? 'bg-emerald-50 text-emerald-700' : 'bg-emerald-600 text-white'}">
               <i data-lucide="${allDone ? 'check-circle-2' : 'check'}" class="w-4 h-4"></i>
-              <span>${allDone ? 'ยืนยันยากลางวันครบแล้ว ✓ (แตะเพื่อยกเลิก)' : 'ยืนยันกินยากลางวันครบทุกคน'}</span>
+              <span>${allDone ? 'ยืนยันยากลางวันแล้ว ✓' : 'ยืนยันยากลางวัน'}</span>
             </button>
           ` : ''}
           <div class="divide-y divide-line/60">
@@ -2158,9 +2143,9 @@ export const DormRole = {
             <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
             <input id="eveningStep1SearchInp" type="text" value="${esc(this.eveningSearch)}" oninput="window.ROLE_DORM.filterEveningStep1Dom(this.value)" placeholder="ค้นหาชื่อเด็กเพื่อแก้สถานะช่วงเย็น..." class="w-full h-11 bg-[#F3F2EE] rounded-2xl pl-10 pr-4 text-sm outline-none" />
           </div>
-          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAttendanceStep('evening')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition active:scale-[0.98] ${this.attConfirmedEvening ? 'bg-emerald-50 text-emerald-700 anim-pop' : 'bg-emerald-600 text-white shadow-2xs'}">
+          <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.confirmAttendanceStep('evening')" class="w-full h-11 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${this.attConfirmedEvening ? 'bg-emerald-50 text-emerald-700' : 'bg-emerald-600 text-white'}">
             <i data-lucide="${this.attConfirmedEvening ? 'check-circle-2' : 'check'}" class="w-4 h-4"></i>
-            <span>${this.attConfirmedEvening ? 'ยืนยันยอดเย็นครบแล้ว ✓ (แตะเพื่อยกเลิก)' : 'ยืนยันยอดเย็นครบตามนี้'}</span>
+            <span>${this.attConfirmedEvening ? 'ยืนยันยอดเย็นแล้ว ✓' : 'ยืนยันยอดเย็น'}</span>
           </button>
 
           ${showList ? `
@@ -2172,7 +2157,8 @@ export const DormRole = {
                 return `
                   <div data-stu-row data-hay="${esc(hay)}" ${hide} class="py-2.5 space-y-2">
                     <button type="button" onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="w-full text-left">
-                      <span class="font-semibold text-sm text-ink">${esc(st.nickname)} <span class="text-muted font-normal text-xs">${esc(st.className)} ›</span></span>
+                      <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="text-muted font-normal text-xs">${esc(st.className)} ›</span></p>
+                      <p class="text-[11.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
                     </button>
                     <div class="grid grid-cols-4 gap-1.5">
                       ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','กลับบ้าน'],['INFIRMARY','พยบ.'],['HOSPITAL','รพ.']].map(([k, lbl]) => `
@@ -2191,11 +2177,11 @@ export const DormRole = {
           <h3 class="font-bold text-sm text-ink tnums">ยามื้อเย็น & ก่อนนอน (${combinedMedStudents.length} คน)</h3>
           ${(eveningMeds.length || bedtimeMeds.length) ? `
             <div class="grid grid-cols-2 gap-2">
-              <button type="button" onclick="window.ROLE_DORM.confirmAllMedsStep('evening')" ${eveningMeds.length ? '' : 'disabled'} class="h-11 rounded-2xl font-bold text-xs transition active:scale-[0.98] ${allEveTaken ? 'bg-emerald-50 text-emerald-700 anim-pop' : eveningMeds.length ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-canvas text-muted'}">
-                ${allEveTaken ? '✓ ยาเย็นครบแล้ว' : `ยืนยันยาเย็น (${eveningMeds.length})`}
+              <button type="button" onclick="window.ROLE_DORM.confirmAllMedsStep('evening')" ${eveningMeds.length ? '' : 'disabled'} class="h-11 rounded-2xl font-bold text-xs transition ${allEveTaken ? 'bg-emerald-50 text-emerald-700' : eveningMeds.length ? 'bg-emerald-600 text-white' : 'bg-canvas text-muted'}">
+                ${allEveTaken ? 'ยืนยันยาเย็นแล้ว ✓' : 'ยืนยันยาเย็น'}
               </button>
-              <button type="button" onclick="window.ROLE_DORM.confirmAllMedsStep('bedtime')" ${bedtimeMeds.length ? '' : 'disabled'} class="h-11 rounded-2xl font-bold text-xs transition active:scale-[0.98] ${allBedTaken ? 'bg-emerald-50 text-emerald-700 anim-pop' : bedtimeMeds.length ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-canvas text-muted'}">
-                ${allBedTaken ? '✓ ก่อนนอนครบแล้ว' : `ยืนยันก่อนนอน (${bedtimeMeds.length})`}
+              <button type="button" onclick="window.ROLE_DORM.confirmAllMedsStep('bedtime')" ${bedtimeMeds.length ? '' : 'disabled'} class="h-11 rounded-2xl font-bold text-xs transition ${allBedTaken ? 'bg-emerald-50 text-emerald-700' : bedtimeMeds.length ? 'bg-emerald-600 text-white' : 'bg-canvas text-muted'}">
+                ${allBedTaken ? 'ยืนยันก่อนนอนแล้ว ✓' : 'ยืนยันก่อนนอน'}
               </button>
             </div>
           ` : ''}
@@ -2231,12 +2217,13 @@ export const DormRole = {
     return `
       <div class="py-3 space-y-2">
         <button type="button" onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="w-full text-left">
-          <p class="font-semibold text-sm text-ink">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+          <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+          <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
         </button>
         ${hasEve ? `
           <div class="flex items-center justify-between gap-2">
             <p class="text-xs text-muted truncate"><b class="text-emerald-800">เย็น:</b> ${eveMeds.map(m => `${esc(m.name)} (${esc(m.doses.evening)})`).join(', ')}</p>
-            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition active:scale-90 ${eveTaken ? 'bg-emerald-600 text-white anim-pop' : 'bg-[#F3F2EE] border-2 border-line text-transparent'}">
+            <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition ${eveTaken ? 'bg-emerald-600 text-white' : 'bg-[#E9EFF5] text-slate-400/75'}">
               <i data-lucide="check" class="w-4 h-4"></i>
             </button>
           </div>
@@ -2246,7 +2233,7 @@ export const DormRole = {
             <p class="text-xs text-muted truncate"><b class="text-indigo-800">ก่อนนอน:</b> ${[...bedMeds.map(m => `${esc(m.name)} (${esc(m.doses.bedtime)})`), ...prns.map(m => `PRN ${esc(m.name)}`)].join(', ')}</p>
             <div class="flex items-center gap-1.5 shrink-0">
               <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','รอกินก่อนนอน')" class="h-8 px-2.5 rounded-full text-[11px] font-bold transition ${bedWait ? 'bg-indigo-600 text-white' : 'bg-[#F3F2EE] text-muted'}">รอกิน</button>
-              <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center transition active:scale-90 ${bedTaken ? 'bg-emerald-600 text-white anim-pop' : 'bg-[#F3F2EE] border-2 border-line text-transparent'}">
+              <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','กินแล้ว')" class="w-9 h-9 rounded-full flex items-center justify-center transition ${bedTaken ? 'bg-emerald-600 text-white' : 'bg-[#E9EFF5] text-slate-400/75'}">
                 <i data-lucide="check" class="w-4 h-4"></i>
               </button>
             </div>
@@ -2333,7 +2320,8 @@ export const DormRole = {
                   <button type="button" onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="flex items-center gap-2.5 min-w-0 text-left">
                     ${avatarHTML(st, 'sm', isFever || hadMorningFever)}
                     <div class="min-w-0">
-                      <p class="font-display font-bold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-sans font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+                      <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)} ›</span></p>
+                      <p class="text-[11.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
                       <div class="flex flex-wrap gap-1 mt-0.5">
                         ${nurseAlert ? `<span class="px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">เฝ้าระวัง: ${esc(nurseAlert.continuousCare || nurseAlert.status)}</span>` : ''}
                         ${hadMorningFever ? `<span class="px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 text-[10px] font-bold tnums">เช้ามีไข้ ${esc(mT)}°</span>` : ''}
@@ -2477,15 +2465,15 @@ export const DormRole = {
           </button>
         </div>
 
-        <div class="bg-purple-50/70 rounded-2xl p-3.5 space-y-2">
+        <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <p class="font-display font-bold text-sm text-purple-950">วันนัดพบแพทย์</p>
-            <button type="button" onclick="window.ROLE_DORM.openAppointmentSheet('${esc(st.id)}')" class="px-3 py-1 rounded-full bg-purple-700 text-white font-display font-bold text-xs">อัปเดตวันนัด</button>
+            <p class="font-bold text-sm text-ink flex items-center gap-1.5"><i data-lucide="calendar" class="w-4 h-4 text-muted"></i> วันนัดพบแพทย์</p>
+            <button type="button" onclick="window.ROLE_DORM.openAppointmentSheet('${esc(st.id)}')" class="px-3 py-1 rounded-full bg-white text-ink font-bold text-xs shadow-2xs">อัปเดตวันนัด</button>
           </div>
           ${this.currentStatusDoc?.appointments?.[sid]?.date ? `
             <div class="bg-white rounded-xl p-2.5 text-ink">
-              <p class="font-bold text-purple-900">นัดล่าสุด: ${formatThaiDate(this.currentStatusDoc.appointments[sid].date, true)}</p>
-              <p>${esc(this.currentStatusDoc.appointments[sid].doctor || '-')} · ${esc(this.currentStatusDoc.appointments[sid].hospital || '-')}</p>
+              <p class="font-bold text-ink">นัดล่าสุด: ${formatThaiDate(this.currentStatusDoc.appointments[sid].date, true)}</p>
+              <p class="text-muted">${esc(this.currentStatusDoc.appointments[sid].doctor || '-')} · ${esc(this.currentStatusDoc.appointments[sid].hospital || '-')}</p>
             </div>
           ` : ''}
           ${(med.appointment || med.nextAppointment || st.appointment) ? `<p class="text-[11px] text-muted">ข้อมูลเดิมจาก StudentData: ${esc(med.appointment || med.nextAppointment || st.appointment)}</p>` : (!this.currentStatusDoc?.appointments?.[sid]?.date ? '<p class="text-muted">ยังไม่มีข้อมูลวันนัดพบแพทย์</p>' : '')}
@@ -3237,8 +3225,9 @@ export const DormRole = {
               }).join('')}
             </div>
           ` : ''}
-          <div style="border-top:1px solid #E6E3DC;padding-top:8px;font-size:11px;color:#647082;">
-            ครูเวร${team.teamNo}: ${esc(team.namesText)}
+          <div style="border-top:1px solid #DCE7F0;padding-top:8px;font-size:11px;color:#5E7275;line-height:1.5;">
+            <div style="font-weight:700;color:#203A3C;margin-bottom:2px;">ครูเวร${esc(team.teamNo)}</div>
+            ${(team.namesText || '-').split(/[,·\n]+/).map(n => n.trim()).filter(Boolean).map(n => `<div>${esc(n)}</div>`).join('') || '<div>-</div>'}
           </div>
         </div>
       </div>
