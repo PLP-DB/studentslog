@@ -250,11 +250,11 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
-    } from './js/shared-utils.js';
-    import { DormRole } from './js/role-dorm.js?v=4.8';
+    } from './js/shared-utils.js?v=4.8.3';
+    import { DormRole } from './js/role-dorm.js?v=4.8.3';
     import { DutyRole } from './js/role-duty.js';
     import { HomeroomRole } from './js/role-homeroom.js';
-    import { NurseRole } from './js/role-nurse.js?v=4.8.2';
+    import { NurseRole } from './js/role-nurse.js?v=4.8.3';
     import { GovRole } from './js/role-gov.js';
 
     window.ROLE_DORM = DormRole;
@@ -933,7 +933,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.8.2</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.8.3</p>
           </div>
         `, false);
       },
