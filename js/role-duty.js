@@ -16,6 +16,7 @@ export const DutyRole = {
   dateISO: todayISO(),
   tab: 'dorms',   // ค่าเริ่มต้นครูเวรประจำวันคือ "รับส่ง 6 หอ"
   gateMode: 'in',
+  onlyUnfilledGate: false,
   search: '',
   dayStudents: [],
   dormStudentsMap: {},
@@ -212,7 +213,11 @@ export const DutyRole = {
       return r && (r.dismissed || r.earlyLeave);
     });
 
-    const baseList = this.gateMode === 'out' ? waitingOut : this.dayStudents;
+    const baseList = this.gateMode === 'out'
+      ? waitingOut
+      : (this.onlyUnfilledGate
+        ? this.dayStudents.filter(st => !recs[st.id]?.status)
+        : this.dayStudents);
 
     root.innerHTML = `
       <div class="space-y-4">
@@ -231,9 +236,21 @@ export const DutyRole = {
           </div>
         </section>
 
-        <div class="relative">
-          <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-          <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DUTY.filterGateDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+        <div class="space-y-2">
+          <div class="relative">
+            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DUTY.filterGateDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+          </div>
+          ${this.gateMode === 'in' ? `
+            <div class="grid grid-cols-2 gap-2 text-xs">
+              <button type="button" onclick="window.ROLE_DUTY.onlyUnfilledGate=!window.ROLE_DUTY.onlyUnfilledGate;window.APP.render();" class="h-9 rounded-xl font-semibold border transition ${this.onlyUnfilledGate ? 'bg-amber-600 text-white border-transparent' : 'bg-white text-ink border-line'}">
+                ${this.onlyUnfilledGate ? 'กำลังดูเฉพาะยังไม่กรอก ✓' : 'ดูเฉพาะคนที่ยังไม่กรอก'}
+              </button>
+              <button type="button" onclick="window.ROLE_DUTY.copyGateSummaryLine()" class="h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold flex items-center justify-center gap-1">
+                <i data-lucide="copy" class="w-3.5 h-3.5"></i> คัดลอกสรุปสาย/ยังไม่มา
+              </button>
+            </div>
+          ` : ''}
         </div>
 
         <section id="dutyGateList" class="space-y-2.5">
@@ -436,6 +453,35 @@ export const DutyRole = {
       records: { [sid]: { dismissed: false, dismissedAt: '', earlyLeave: false, earlyLeaveAt: '' } }
     });
     this.app.toast('ดึงรายชื่อกลับเข้าคิวรอรับกลับแล้วค่ะ', 'info');
+  },
+
+  copyGateSummaryLine() {
+    const recs = this.gateDoc?.records || {};
+    const lateList = this.dayStudents.filter(st => recs[st.id]?.status === 'LATE');
+    const notArrived = this.dayStudents.filter(st => !recs[st.id]?.status);
+    const presentCnt = this.dayStudents.filter(st => ['PRESENT', 'LATE'].includes(recs[st.id]?.status)).length;
+    const particle = this.app.profile?.particle || 'ค่ะ';
+
+    const lines = [
+      `เรียนผู้บริหาร ครูประจำชั้น และคณะครูทุกท่าน`,
+      '',
+      `ป้อมยาม (ครูเวรประจำวัน) ขออนุญาตแจ้งสรุปยอดนักเรียนไป-กลับ`,
+      `วันที่ ${formatThaiDate(this.dateISO, true)}`,
+      `มาเรียนแล้ว ${presentCnt}/${this.dayStudents.length} คน (มาสาย ${lateList.length} คน · ยังไม่มา ${notArrived.length} คน)`,
+      ''
+    ];
+    if (lateList.length) {
+      lines.push(`• นักเรียนมาสาย (${lateList.length} คน):`);
+      lateList.forEach((st, i) => lines.push(`  ${i + 1}. ${st.nickname} · ${st.fullNameNoTitle} (${st.className}) เข้า ${recs[st.id]?.arrivedAt || '-'} น.`));
+      lines.push('');
+    }
+    if (notArrived.length) {
+      lines.push(`• ยังไม่เข้าโรงเรียน (${notArrived.length} คน):`);
+      notArrived.forEach((st, i) => lines.push(`  ${i + 1}. ${st.nickname} · ${st.fullNameNoTitle} (${st.className})`));
+      lines.push('');
+    }
+    lines.push(`ขอบคุณ${particle} 🙏🏻`);
+    this.app.copyText(lines.join('\n'));
   },
 
   async syncDaySummary(records) {

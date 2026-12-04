@@ -5,7 +5,7 @@
 import { FB } from './firebase-core.js';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, esc, todayISO, nowHHMM, addDaysISO, formatThaiDate, avatarHTML, dormTagHTML,
+  DORMS, esc, todayISO, nowHHMM, addDaysISO, daysBetweenISO, formatThaiDate, avatarHTML, dormTagHTML,
   updateDailySummaryDay, sortStudentsMap, renderDatePickerBarHTML, showUndoToast
 } from './shared-utils.js';
 
@@ -17,6 +17,7 @@ export const HomeroomRole = {
   search: '',
   allBuckets: {},
   dormPubMap: {},
+  dormStatusMap: {},
   gateDoc: null,
   clinicAlerts: [],
 
@@ -42,6 +43,10 @@ export const HomeroomRole = {
     DORMS.forEach(dm => {
       this.app.addRoleUnsub(FB.watchDoc(['dailyDormPublic', `${this.dateISO}_${dm.id}`], (data) => {
         this.dormPubMap[dm.id] = data || {};
+        this.app.render();
+      }));
+      this.app.addRoleUnsub(FB.watchDoc(['dormCurrentStatus', dm.id], (data) => {
+        this.dormStatusMap[dm.id] = data || {};
         this.app.render();
       }));
     });
@@ -137,6 +142,9 @@ export const HomeroomRole = {
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${boarderPresent}/${boarderList.length}</p><p class="text-[10.5px] text-white/85 mt-1">ประจำ</p></div>
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${homeList.length}</p><p class="text-[10.5px] text-white/85 mt-1">เรียนบ้าน</p></div>
           </div>
+          <button type="button" onclick="window.ROLE_HOMEROOM.copyClassCheckSummary()" class="w-full h-10 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5">
+            <i data-lucide="copy" class="w-3.5 h-3.5"></i> คัดลอกสรุปเช็คชื่อห้องส่ง LINE
+          </button>
         </section>
 
         ${dayList.length > 5 ? `
@@ -228,6 +236,33 @@ export const HomeroomRole = {
     });
   },
 
+  copyClassCheckSummary() {
+    const myStudents = this.getMyStudents();
+    const dayList = myStudents.filter(s => s.studentType === 'ไป-กลับ');
+    const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
+    const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
+    const recs = this.gateDoc?.records || {};
+    const dayPresent = dayList.filter(st => ['PRESENT', 'LATE'].includes(recs[st.id]?.status)).length;
+    const boarderPresent = boarderList.filter(st => (this.dormPubMap[st.dormId]?.statuses?.[st.id] || 'IN_SCHOOL') === 'IN_SCHOOL').length;
+    const leaveSick = dayList.filter(st => recs[st.id]?.status === 'LEAVE_SICK');
+    const leavePers = dayList.filter(st => recs[st.id]?.status === 'LEAVE_PERSONAL');
+    const particle = this.app.profile?.particle || 'ค่ะ';
+
+    const lines = [
+      `เรียนผู้บริหาร และคณะครูทุกท่าน`,
+      '',
+      `ครูประจำชั้นห้อง ${this.className} ขออนุญาตแจ้งสรุปการมาเรียน`,
+      `วันที่ ${formatThaiDate(this.dateISO, true)}`,
+      `• มาเรียนรวม: ${dayPresent + boarderPresent}/${dayList.length + boarderList.length} คน (ประจำ ${boarderPresent}/${boarderList.length} · ไป-กลับ ${dayPresent}/${dayList.length})`,
+      homeList.length ? `• เรียนตามบ้าน: ${homeList.length} คน` : null,
+      leaveSick.length ? `• ลาป่วย: ${leaveSick.map(s => s.nickname).join(', ')} (${leaveSick.length} คน)` : null,
+      leavePers.length ? `• ลากิจ: ${leavePers.map(s => s.nickname).join(', ')} (${leavePers.length} คน)` : null,
+      '',
+      `ขอบคุณ${particle} 🙏🏻`
+    ].filter(x => x !== null);
+    this.app.copyText(lines.join('\n'));
+  },
+
   renderBoardersTab(root, boarderList) {
     const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
     root.innerHTML = `
@@ -239,11 +274,15 @@ export const HomeroomRole = {
 
         ${boarderList.map(st => {
           const pub = this.dormPubMap[st.dormId] || {};
+          const submitted = Boolean(pub.confirmedMorning);
           const s = pub.statuses?.[st.id] || 'IN_SCHOOL';
           const temp = pub.morningTemps?.[st.id] || '';
           const mood = pub.morningMoods?.[st.id] || 'ปกติ';
           const lowSleep = pub.lowSleepMap?.[st.id];
-          const isFever = !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
+          const isFever = submitted && !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
+          const appt = this.dormStatusMap[st.dormId]?.appointments?.[st.id];
+          const nearAppt = appt?.date && daysBetweenISO(this.dateISO, appt.date) >= 0 && daysBetweenISO(this.dateISO, appt.date) <= 7;
+
           return `
             <div class="bg-white rounded-3xl border ${isFever ? 'border-rose-300 bg-rose-50/15' : 'border-line'} p-3.5 shadow-card flex items-center justify-between gap-2">
               <div class="flex items-center gap-2.5 min-w-0">
@@ -252,14 +291,18 @@ export const HomeroomRole = {
                   <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
                   <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
                     ${dormTagHTML(st)}
-                    <span class="px-2 py-0.5 rounded-lg bg-canvas text-ink font-semibold">อารมณ์: ${esc(mood)}</span>
-                    ${lowSleep ? `<span class="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-800 font-semibold">นอน ${lowSleep} ชม.</span>` : ''}
+                    ${submitted
+                      ? `<span class="px-2 py-0.5 rounded-lg bg-canvas text-ink font-semibold">อารมณ์: ${esc(mood)}</span>`
+                      : `<span class="px-2 py-0.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-semibold">รอครูหอนอนส่งยอดเช้า</span>`
+                    }
+                    ${submitted && lowSleep ? `<span class="px-2 py-0.5 rounded-lg bg-purple-50 text-purple-800 font-semibold">นอน ${lowSleep} ชม.</span>` : ''}
+                    ${nearAppt ? `<span class="px-2 py-0.5 rounded-lg bg-purple-100 text-purple-800 font-bold text-[10.5px]">นัดหมอ ${formatThaiDate(appt.date)}</span>` : ''}
                   </div>
                 </div>
               </div>
               <div class="text-right shrink-0">
-                ${temp ? `<span class="px-2.5 py-1 rounded-xl font-bold ${isFever?'bg-rose-600 text-white':'bg-canvas text-ink'}">${esc(temp)}°C</span>` : ''}
-                <p class="text-[11px] text-muted mt-1">${s==='AT_HOME'?'กลับบ้าน':s==='HOSPITAL'?'ส่งต่อ รพ.':s==='INFIRMARY'?'เรือนพยบ.':'มาเรียน'}</p>
+                ${submitted ? (temp ? `<span class="px-2.5 py-1 rounded-xl font-bold ${isFever?'bg-rose-600 text-white':'bg-canvas text-ink'}">${esc(temp)}°C</span>` : '') : ''}
+                <p class="text-[11px] text-muted mt-1">${submitted ? (s==='AT_HOME'?'กลับบ้าน':s==='HOSPITAL'?'ส่งต่อ รพ.':s==='INFIRMARY'?'เรือนพยบ.':'มาเรียน') : 'ยังไม่ส่งยอด'}</p>
               </div>
             </div>
           `;

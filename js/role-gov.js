@@ -24,6 +24,7 @@ export const GovRole = {
   studentBuckets: {},
   monthStatsDoc: null,
   dormPrivMap: {},
+  dormStatusMap: {},
   charts: {},
 
   mount(app, mode) {
@@ -57,6 +58,10 @@ export const GovRole = {
       DORMS.forEach(dm => {
         this.app.addRoleUnsub(FB.watchDoc(['dailyDormPrivate', `${this.dateISO}_${dm.id}`], (data) => {
           this.dormPrivMap[dm.id] = data || {};
+          this.app.render();
+        }));
+        this.app.addRoleUnsub(FB.watchDoc(['dormCurrentStatus', dm.id], (data) => {
+          this.dormStatusMap[dm.id] = data || {};
           this.app.render();
         }));
       });
@@ -183,6 +188,34 @@ export const GovRole = {
           </div>
         </section>
 
+        <button type="button" onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="w-full h-11 rounded-2xl bg-white border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition">
+          <i data-lucide="copy" class="w-4 h-4 text-emerald-700"></i> คัดลอกสรุปยอดนักเรียนทั้งโรงเรียนส่ง LINE
+        </button>
+
+        <!-- ยอดนักเรียนไป-กลับ และ เรียนตามบ้าน (เฉพาะตัวเลข PDPA-Safe) -->
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-1.5" style="border-top:4px solid #3B5B8C;">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-display font-bold text-sm text-ink">ไป-กลับ</span>
+              <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-slate-100 text-slate-700">ป้อมยาม</span>
+            </div>
+            <div class="flex items-baseline justify-between pt-1">
+              <div><span class="font-display font-bold text-2xl text-slate-800">${(t.day.present||0)+(t.day.late||0)}</span><span class="text-muted">/${t.day.total}</span></div>
+              <span class="text-muted text-[11px]">สาย ${t.day.late||0}</span>
+            </div>
+          </div>
+          <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-1.5" style="border-top:4px solid #D97706;">
+            <div class="flex items-center justify-between gap-1">
+              <span class="font-display font-bold text-sm text-ink">เรียนตามบ้าน</span>
+              <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-amber-50 text-amber-800">ทั้งหมด</span>
+            </div>
+            <div class="flex items-baseline justify-between pt-1">
+              <div><span class="font-display font-bold text-2xl text-amber-700">${t.hsTot}</span><span class="text-muted"> คน</span></div>
+              <span class="text-muted text-[11px]">ในทะเบียน</span>
+            </div>
+          </div>
+        </div>
+
         <div class="grid grid-cols-2 gap-2.5">
           ${DORMS.map(dm => {
             const x = t.dorms[dm.id];
@@ -226,8 +259,37 @@ export const GovRole = {
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-white/85 mt-1">ไป-กลับ</p></div>
             <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.hsTot}</p><p class="text-[10.5px] text-white/85 mt-1">เรียนบ้าน</p></div>
           </div>
-          ${t.confCnt < 6 ? `<button onclick="window.ROLE_GOV.copyFollowUpDormMsg()" class="w-full h-10 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-3.5 h-3.5"></i> คัดลอกข้อความตามยอดหอนอน (ค้าง ${6 - t.confCnt} หอ)</button>` : ''}
+          <div class="grid ${t.confCnt < 6 ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
+            <button onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="h-10 rounded-2xl bg-white text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-3.5 h-3.5 text-emerald-700"></i> คัดลอกยอดทั้ง รร.</button>
+            ${t.confCnt < 6 ? `<button onclick="window.ROLE_GOV.copyFollowUpDormMsg()" class="h-10 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="bell" class="w-3.5 h-3.5"></i> ตามยอด (${6 - t.confCnt} หอ)</button>` : ''}
+          </div>
         </section>
+
+        ${(() => {
+          const openReps = [];
+          DORMS.forEach(dm => {
+            (this.dormStatusMap[dm.id]?.repairs || []).forEach(r => {
+              if (r.status !== 'ซ่อมเสร็จแล้ว') openReps.push({ dormShort: dm.short, dormFull: dm.full, ...r });
+            });
+          });
+          if (!openReps.length) return '';
+          return `
+            <section class="bg-amber-50/80 border border-amber-200 rounded-3xl p-4 shadow-card space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="font-display font-bold text-sm text-amber-950">รายการแจ้งซ่อมอาคารหอนอน (${openReps.length})</h3>
+                <button onclick="window.ROLE_GOV.copyAllDormRepairsMsg()" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-amber-900 font-semibold">คัดลอกส่งฝ่ายอาคาร</button>
+              </div>
+              <div class="space-y-1.5">
+                ${openReps.slice(0, 6).map(r => `
+                  <div class="p-2.5 rounded-xl bg-white border border-amber-200/70 flex items-center justify-between gap-2">
+                    <span class="truncate"><b>หอ${esc(r.dormShort)}</b> [${esc(r.category)}] ${esc(r.detail)}${r.urgent ? ' <b class="text-rose-600">(ด่วน)</b>' : ''}</span>
+                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10.5px] font-bold shrink-0">${esc(r.status)}</span>
+                  </div>
+                `).join('')}
+              </div>
+            </section>
+          `;
+        })()}
 
         ${DORMS.map(dm => {
           const x = t.dorms[dm.id] || {};
@@ -346,8 +408,55 @@ export const GovRole = {
     const dorms = this.summaryDoc?.dorms || {};
     const pending = DORMS.filter(dm => !dorms[dm.id]?.confirmed).map(dm => `หอ${dm.full}`);
     if (!pending.length) return this.app.toast('ทุกหอนอนยืนยันยอดเช้าครบแล้วค่ะ', 'success');
-    const msg = `ขออนุญาตติดตามยอดนักเรียนช่วงเช้า (${formatThaiDate(this.dateISO)})\nหอนอนที่ยังไม่ได้กดยืนยันยอด: ${pending.join(', ')}\nขอบคุณค่ะ`;
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const msg = `เรียนครูหอนอน และครูเวรประจำวันทุกท่าน\n\nขออนุญาตติดตามการยืนยันยอดนักเรียนช่วงเช้า ประจำวันที่ ${formatThaiDate(this.dateISO, true)}\nหอนอนที่ยังไม่ได้กดยืนยันยอด: ${pending.join(', ')}\n\nขอบคุณ${particle} 🙏🏻`;
     this.app.copyText(msg);
+  },
+
+  copySchoolSummaryMsg() {
+    const t = this.getTotals();
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const dormLines = DORMS.map(dm => {
+      const x = t.dorms[dm.id];
+      return x?.confirmed
+        ? `• หอ${dm.short}: มาเรียน ${x.inSchool}/${x.total} คน (กลับบ้าน ${x.atHome || 0})`
+        : `• หอ${dm.short}: รอยืนยันยอดเช้า`;
+    });
+    const lines = [
+      `เรียนผู้บริหาร และคณะครูทุกท่าน`,
+      '',
+      `ขออนุญาตแจ้งสรุปยอดนักเรียนประจำวันที่ ${formatThaiDate(this.dateISO, true)}`,
+      `ยอดมาเรียนรวมทั้งโรงเรียน: ${t.presentTotal}/${t.grandTotal} คน`,
+      `- นักเรียนประจำ: ${t.bIn}/${t.bTot} คน`,
+      `- นักเรียนไป-กลับ: ${(t.day.present || 0) + (t.day.late || 0)}/${t.day.total} คน (มาสาย ${t.day.late || 0})`,
+      `- นักเรียนเรียนตามบ้าน: ${t.hsTot} คน`,
+      '',
+      ...dormLines,
+      '',
+      `ขอบคุณ${particle} 🙏🏻`
+    ];
+    this.app.copyText(lines.join('\n'));
+  },
+
+  copyAllDormRepairsMsg() {
+    const openReps = [];
+    DORMS.forEach(dm => {
+      (this.dormStatusMap[dm.id]?.repairs || []).forEach(r => {
+        if (r.status !== 'ซ่อมเสร็จแล้ว') openReps.push({ dormFull: dm.full, ...r });
+      });
+    });
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const lines = [
+      `เรียนผู้บริหาร และฝ่ายอาคารสถานที่`,
+      '',
+      `ขออนุญาตแจ้งสรุปรายการซ่อมบำรุงอาคารหอนอนทั้ง 6 หอ (${formatThaiDate(todayISO(), true)})`,
+      `จำนวน ${openReps.length} รายการ`,
+      '',
+      ...openReps.map((r, i) => `${i + 1}. หอ${r.dormFull} [${r.category}] ${r.detail}${r.urgent ? ' (ด่วน)' : ''} — ${r.status}`),
+      '',
+      `ขอบคุณ${particle} 🙏🏻`
+    ];
+    this.app.copyText(lines.join('\n'));
   },
 
   exportMonthlyA4Excel() {
