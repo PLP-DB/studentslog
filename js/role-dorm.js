@@ -22,6 +22,14 @@ import {
 
 const HK_LEVELS = ['ดีมาก', 'ดี', 'ควรปรับปรุง'];
 const QUICK_TEMPS = ['36.5', '37.5', '38.0', '38.5'];
+const BELONGING_KEYS = [
+  { key: 'med', label: 'ยาประจำตัว' },
+  { key: 'idCard', label: 'บัตรประชาชน' },
+  { key: 'disCard', label: 'บัตรคนพิการ' },
+  { key: 'items', label: 'ของใช้ส่วนตัว' }
+];
+const REPAIR_CATS = ['ไฟฟ้า/พัดลม', 'ประปา/ห้องน้ำ', 'ประตู/หน้าต่าง/มุ้งลวด', 'เตียง/ตู้/ครุภัณฑ์', 'อื่นๆ'];
+const DOCTOR_SPECS = ['แพทย์พัฒนาการ', 'จิตเวช', 'ลมชัก/ระบบประสาท', 'ไทรอยด์/ต่อมไร้ท่อ', 'โรคหัวใจ', 'ตา/หูคอจมูก'];
 
 export const DormRole = {
   app: null,
@@ -30,9 +38,16 @@ export const DormRole = {
   tab: 'daily',            // 'daily' | 'inout' | 'report'
   period: 'morning',       // 'morning' | 'noon' | 'evening'
   morningStep: 1,          // 1 | 2 | 3
-  morningStep1Sub: 'status', // 'status' | 'meds'
+  morningShowStatusList: false, // พับรายชื่อเด็กตอนเช้าไว้ก่อน (Fold by default)
   eveningStep: 1,          // 1 | 2 | 3
   eveningShowStatus: false,
+  reportPeriod: 'morning', // 'morning' | 'evening'
+  walletSubTab: 'belongings', // 'belongings' | 'repairs'
+  walletSearch: '',
+  walletExportPeriod: 'month', // 'week' | 'month' | 'term'
+  walletTxDraft: null,
+  apptDraft: null,
+  repairDraft: null,
   statusFilter: 'all',
   search: '',
   eveningSearch: '',
@@ -76,7 +91,7 @@ export const DormRole = {
     const hh = nowHHMM();
     this.period = hh < '11:30' ? 'morning' : hh < '15:30' ? 'noon' : 'evening';
     this.morningStep = 1;
-    this.morningStep1Sub = 'status';
+    this.morningShowStatusList = false;
     this.eveningStep = 1;
     this.dirty = false;
     this.loadStaticDormData();
@@ -209,6 +224,8 @@ export const DormRole = {
     this.draftPub = {
       confirmedMorning: Boolean(p.confirmedMorning),
       confirmedAt: p.confirmedAt || '',
+      confirmedEvening: Boolean(p.confirmedEvening),
+      confirmedEveningAt: p.confirmedEveningAt || '',
       statuses: baseStatuses,
       morningTemps: { ...(p.morningTemps || {}) },
       morningMoods: { ...(p.morningMoods || {}) },
@@ -275,9 +292,11 @@ export const DormRole = {
 
   getNavItems() {
     const pendingCnt = Object.keys(this.draftPriv?.pendingItems || {}).length;
+    const openRepairs = (this.currentStatusDoc?.repairs || []).filter(r => r.status !== 'ซ่อมเสร็จแล้ว').length;
     return [
       { id: 'daily', label: 'งานประจำวัน', icon: 'clipboard-check', badge: this.infirmaryAlerts.length },
       { id: 'inout', label: 'รับเข้า–ออก', icon: 'arrow-left-right', badge: pendingCnt },
+      { id: 'wallet', label: 'ของใช้·เงิน', icon: 'wallet', badge: openRepairs },
       { id: 'report', label: 'ภาพส่ง LINE', icon: 'image', badge: 0 }
     ];
   },
@@ -298,8 +317,8 @@ export const DormRole = {
       title: `หอ${getDorm(this.dormId).short} · ${stepTxt}`,
       btnLabel: isMorning
         ? (this.draftPub?.confirmedMorning ? 'บันทึกอัปเดตเช้า' : 'ยืนยันส่งรายงานเช้า')
-        : (isNoon ? 'บันทึกยามื้อกลางวัน' : 'บันทึกเย็นและก่อนนอน'),
-      onClick: isMorning ? 'window.ROLE_DORM.saveDaily(true)' : 'window.ROLE_DORM.saveDaily(false)'
+        : (isNoon ? 'บันทึกยามื้อกลางวัน' : (this.draftPub?.confirmedEvening ? 'บันทึกอัปเดตเย็น' : 'ยืนยันส่งรายงานเย็น')),
+      onClick: isMorning ? 'window.ROLE_DORM.saveDaily(true, false)' : (isNoon ? 'window.ROLE_DORM.saveDaily(false, false)' : 'window.ROLE_DORM.saveDaily(false, true)')
     };
   },
 
@@ -365,8 +384,11 @@ export const DormRole = {
   copyHandoverSummary() {
     const dm = getDorm(this.dormId);
     const ho = this.getHandoverItems();
+    const particle = this.app.profile?.particle || 'ค่ะ';
     const lines = [
-      `[สรุปส่งมอบเวร หอ${dm.full}]`,
+      `เรียนผู้บริหาร ครูหอนอน และครูเวรประจำวันทุกท่าน`,
+      '',
+      `หอนอน ${dm.full} ขออนุญาตแจ้งสรุปส่งมอบเวรและรายการเฝ้าระวัง`,
       `วันที่ ${formatThaiDate(this.dateISO, true)}`,
       ''
     ];
@@ -384,7 +406,8 @@ export const DormRole = {
       lines.push(`• ของค้างที่หอ รอส่งคืนผู้ปกครอง (${ho.pendingList.length} รายการ):`);
       ho.pendingList.forEach(p => lines.push(`  - ${p.name}: ${p.itemsText}`));
     }
-    if (ho.total === 0) lines.push('ไม่มีรายการเฝ้าระวังหรือของค้างส่งมอบค่ะ');
+    if (ho.total === 0) lines.push(`ไม่มีรายการเฝ้าระวังหรือของค้างส่งมอบ${particle}`);
+    lines.push('', `ขอบคุณ${particle} 🙏🏻`);
     this.app.copyText(lines.join('\n'));
   },
 
@@ -696,32 +719,24 @@ export const DormRole = {
     const st = this.students.find(x => x.id === sid);
     if (!st) return;
     const dm = getDorm(this.dormId);
-    const med = this.medicalMap[sid] || {};
     const temp = periodType === 'morning' ? (this.draftPub.morningTemps[sid] || '-') : (this.draftPub.eveningTemps[sid] || '-');
-    const note = periodType === 'morning' ? (this.draftPub.morningNotes[sid] || '') : (this.draftPub.eveningNotes[sid] || '');
+    const note = periodType === 'morning' ? (this.draftPub.morningNotes[sid] || '').trim() : (this.draftPub.eveningNotes[sid] || '').trim();
     const care = this.getFeverCareObj(periodType, sid, true);
-    const weightVal = this.getStudentWeight(periodType, sid);
-    const dose = calcParacetamolDose(weightVal);
     const medTime = care.medTime || nowHHMM();
     const recheckTime = addMinutesHHMM(medTime, 30);
     const nextMedTime = addMinutesHHMM(medTime, 240);
-    const periodLabel = periodType === 'morning' ? 'ช่วงเช้า' : 'ช่วงเย็น/กลางคืน';
-    const actionsTxt = (care.actions || []).length ? care.actions.join(', ') : 'รอติดตามอาการ';
-    const reporter = this.app.profile?.name || 'ครูหอนอน';
+    const actionsTxt = (care.actions || []).length ? care.actions.join(', ') : 'เช็ดตัวลดไข้และเฝ้าสังเกตอาการ';
+    const particle = this.app.profile?.particle || 'ค่ะ';
 
     const lines = [
-      `แจ้งเฝ้าระวังนักเรียนมีไข้ (${periodLabel})`,
-      `หอนอน: หอ${dm.full} · วันที่ ${formatThaiDate(this.dateISO)}`,
-      `นักเรียน: ${st.fullName || st.fullNameNoTitle} (${st.nickname}) ห้อง ${st.className}`,
-      `น้ำหนัก: ${weightVal ? `${weightVal} กก.` : 'ยังไม่ระบุ'} | แพ้ยา: ${med.drugAllergy || 'ไม่มี'}`,
+      `เรียนผู้บริหาร ครูหอนอน และครูเวรประจำวันทุกท่าน`,
       '',
-      `• อาการ: ไข้ ${temp}°C${note ? ` · ${note}` : ''}`,
-      `• การดูแลที่ทำแล้ว: ${actionsTxt}`,
-      `• ขนาดยาแนะนำ: ${dose.primary}${care.actions?.includes('ให้ยาลดไข้แล้ว') ? ` (ให้เมื่อ ${medTime} น.)` : ''}`,
-      `• นัดวัดไข้ซ้ำ (+30 นาที): ${recheckTime} น.`,
-      `• ให้ยารอบถัดไปได้ตั้งแต่ (+4 ชม.): ${nextMedTime} น.`,
+      `หอนอน ${dm.full}`,
+      `${st.fullName || st.fullNameNoTitle} (${st.nickname}) ห้อง ${st.className}`,
+      `มีอาการ ${note || 'มีไข้'} วัดอุณหภูมิได้ ${temp} °C เบื้องต้นได้ดูแลโดย ${actionsTxt}`,
+      `เวลา ${medTime} น. นัดวัดไข้ซ้ำเวลา ${recheckTime} น. และสามารถรับประทานยาอีกครั้งเวลา ${nextMedTime} น. ทั้งนี้ได้ประสานผู้ปกครองเรียบร้อยแล้ว${particle}`,
       '',
-      `รายงานโดย: ${reporter} (หอ${dm.short})`
+      `ขอบคุณ${particle} 🙏🏻`
     ];
     this.app.copyText(lines.join('\n'));
   },
@@ -821,6 +836,34 @@ export const DormRole = {
     });
   },
 
+  clearAllTemps(periodType) {
+    if (!this.canEditDate()) return;
+    const map = periodType === 'morning' ? this.draftPub.morningTemps : this.draftPub.eveningTemps;
+    const prevSnapshot = { ...map };
+    const count = Object.values(map).filter(v => String(v || '').trim() !== '').length;
+    if (count === 0) return this.app.toast('ยังไม่มีค่าอุณหภูมิที่กรอกไว้ค่ะ', 'info');
+
+    if (periodType === 'morning') {
+      this.draftPub.morningTemps = {};
+    } else {
+      this.draftPub.eveningTemps = {};
+      this.draftPriv.eveningTemps = {};
+    }
+    this.dirty = true;
+    this.app.render();
+
+    showUndoToast(`เคลียร์ค่าอุณหภูมิทั้งหมดแล้ว (${count} คน)`, () => {
+      if (periodType === 'morning') {
+        this.draftPub.morningTemps = prevSnapshot;
+      } else {
+        this.draftPub.eveningTemps = prevSnapshot;
+        this.draftPriv.eveningTemps = { ...prevSnapshot };
+      }
+      this.app.render();
+      this.app.toast('นำค่าอุณหภูมิเดิมกลับมาแล้วค่ะ', 'info');
+    });
+  },
+
   renderTempQuickChips(periodType, sid, curVal) {
     const editable = this.canEditDate();
     const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
@@ -833,6 +876,7 @@ export const DormRole = {
         }).join('')}
         <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.nudgeTemp('${periodType}','${esc(sid)}',-0.1)" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-canvas border border-line text-ink">-0.1</button>
         <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.nudgeTemp('${periodType}','${esc(sid)}',0.1)" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-canvas border border-line text-ink">+0.1</button>
+        <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.setTempValueDom('${periodType}','${esc(sid)}','')" class="px-2 py-1 rounded-lg text-[11px] font-semibold bg-rose-50 border border-rose-200 text-rose-700">ล้าง</button>
       </div>
     `;
   },
@@ -852,11 +896,15 @@ export const DormRole = {
     else if (bucket === 'eTemp') { this.draftPub.eveningTemps[sid] = val; this.draftPriv.eveningTemps[sid] = val; }
     else if (bucket === 'mood') {
       this.draftPub.morningMoods[sid] = val;
+      const meta = getMoodMeta(val);
       const badge = document.getElementById(`moodBadge_${sid}`);
       if (badge) {
-        const meta = getMoodMeta(val);
         badge.className = `px-2 py-0.5 rounded-lg border text-[10.5px] font-bold ${meta.badgeCls}`;
         badge.textContent = val;
+      }
+      const box = document.getElementById(`moodBox_${sid}`);
+      if (box) {
+        box.className = `rounded-xl px-2.5 py-1.5 border transition ${meta.badgeCls}`;
       }
     }
     else if (bucket === 'note') this.draftPub.morningNotes[sid] = val;
@@ -932,7 +980,7 @@ export const DormRole = {
     });
   },
 
-  async saveDaily(confirmMorning = false) {
+  async saveDaily(confirmMorning = false, confirmEvening = false) {
     if (!this.canEditDate()) return this.app.toast('วันที่นี้ถูกล็อกการแก้ไขแล้วค่ะ', 'error');
     const dateKey = `${this.dateISO}_${this.dormId}`;
     const counts = this.computeCounts();
@@ -941,6 +989,10 @@ export const DormRole = {
     if (confirmMorning) {
       this.draftPub.confirmedMorning = true;
       this.draftPub.confirmedAt = this.draftPub.confirmedAt || now;
+    }
+    if (confirmEvening) {
+      this.draftPub.confirmedEvening = true;
+      this.draftPub.confirmedEveningAt = this.draftPub.confirmedEveningAt || now;
     }
 
     // sync eveningTemps mirror
@@ -1029,6 +1081,7 @@ export const DormRole = {
     this.ensureDrafts();
     if (this.tab === 'daily') this.renderDailyWorkspace(root);
     else if (this.tab === 'inout') this.renderInOutTab(root);
+    else if (this.tab === 'wallet') this.renderWalletTab(root);
     else this.renderReportTab(root);
   },
 
@@ -1205,6 +1258,13 @@ export const DormRole = {
   filterMorningStep1Dom(qVal) {
     this.search = qVal;
     const q = qVal.trim().toLowerCase();
+    if (q && !this.morningShowStatusList) {
+      this.morningShowStatusList = true;
+      this.app.render();
+      const inp = document.getElementById('morningStep1SearchInp');
+      if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+      return;
+    }
     const box = document.getElementById('dormStep1List');
     if (!box) return;
     box.querySelectorAll('[data-stu-row]').forEach(el => {
@@ -1221,81 +1281,96 @@ export const DormRole = {
     const f = this.statusFilter;
     const morningMeds = this.getMealStudents('morning');
     const medDone = morningMeds.filter(st => this.draftPriv.medLogs?.morning?.[st.id]).length;
+    const showList = this.morningShowStatusList || Boolean(q) || f !== 'all';
 
     body.innerHTML = `
-      <div class="space-y-3 text-xs">
-        <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
-          <button onclick="window.ROLE_DORM.morningStep1Sub='status';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.morningStep1Sub==='status'?'text-white':'text-muted'}" style="${this.morningStep1Sub==='status'?`background:${dm.main};`:''}">เช็คยอดเด็ก (${counts.inSchool}/${counts.total})</button>
-          <button onclick="window.ROLE_DORM.morningStep1Sub='meds';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.morningStep1Sub==='meds'?'text-white':'text-muted'}" style="${this.morningStep1Sub==='meds'?`background:${dm.main};`:''}">ยามื้อเช้า (${medDone}/${morningMeds.length})</button>
-        </div>
+      <div class="space-y-4 text-xs">
+        <!-- ส่วนที่ 1: สรุปยอดเด็ก (พับรายชื่อไว้ก่อน ให้เสิร์ชหรือกางเฉพาะตอนยอดไม่ครบ) -->
+        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="font-display font-bold text-sm text-ink">1. เช็คยอดนักเรียน (${counts.inSchool}/${counts.total} คน อยู่หอ)</h3>
+              <p class="text-muted mt-0.5">หากอยู่ครบปกติไม่ต้องกางรายชื่อ พิมพ์ค้นหาเฉพาะคนที่หายหรือมีปัญหาค่ะ</p>
+            </div>
+            <button type="button" onclick="window.ROLE_DORM.morningShowStatusList=!window.ROLE_DORM.morningShowStatusList;window.APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold text-ink">
+              ${showList ? 'พับรายชื่อ ▲' : 'กางรายชื่อ ▼'}
+            </button>
+          </div>
 
-        ${this.morningStep1Sub === 'status' ? `
           <div class="relative">
             <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-            <input type="text" value="${esc(this.search)}" oninput="window.ROLE_DORM.filterMorningStep1Dom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+            <input id="morningStep1SearchInp" type="text" value="${esc(this.search)}" oninput="window.ROLE_DORM.filterMorningStep1Dom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง เพื่อแก้สถานะ..." class="w-full h-11 bg-canvas border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
           </div>
 
           <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
             ${[['all','ทั้งหมด',counts.total],['present','อยู่หอ/มาเรียน',counts.inSchool],['sick','พยบ./รพ.',counts.sick+counts.hospital],['home','กลับบ้าน',counts.atHome]].map(([k,lbl,n]) => `
-              <button onclick="window.ROLE_DORM.statusFilter='${k}';window.APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border" style="${f===k?`background:${dm.main};color:#fff;border-color:transparent;`:'background:#fff;color:#1E2530;border-color:#E6E3DC;'}">${lbl} (${n})</button>
+              <button onclick="window.ROLE_DORM.statusFilter='${k}';if('${k}'!=='all')window.ROLE_DORM.morningShowStatusList=true;window.APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border" style="${f===k?`background:${dm.main};color:#fff;border-color:transparent;`:'background:#fff;color:#1E2530;border-color:#E6E3DC;'}">${lbl} (${n})</button>
             `).join('')}
           </div>
 
-          <div id="dormStep1List" class="space-y-2">
-            ${this.students.map(st => {
-              const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
-              if (f === 'present' && s !== 'IN_SCHOOL') return '';
-              if (f === 'sick' && s !== 'INFIRMARY' && s !== 'HOSPITAL') return '';
-              if (f === 'home' && s !== 'AT_HOME') return '';
+          ${showList ? `
+            <div id="dormStep1List" class="space-y-2 pt-1 max-h-96 overflow-y-auto">
+              ${this.students.map(st => {
+                const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
+                if (f === 'present' && s !== 'IN_SCHOOL') return '';
+                if (f === 'sick' && s !== 'INFIRMARY' && s !== 'HOSPITAL') return '';
+                if (f === 'home' && s !== 'AT_HOME') return '';
 
-              const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
-              const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+                const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
+                const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+                const appt = this.currentStatusDoc?.appointments?.[st.id];
+                const nearAppt = appt?.date && daysBetweenISO(this.dateISO, appt.date) >= 0 && daysBetweenISO(this.dateISO, appt.date) <= 7;
 
-              return `
-                <div data-stu-row data-hay="${esc(hay)}" ${hide} class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                      ${avatarHTML(st, 'sm')}
-                      <div class="min-w-0">
-                        <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.fullNameNoTitle)}</span></p>
-                        <div class="flex items-center gap-1.5 text-muted">
-                          <span>${esc(st.className)}</span>
-                          ${st.hasMed ? '<span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10.5px] font-semibold">มียา</span>' : ''}
-                          ${st.foodAllergy ? `<span class="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 text-[10.5px] font-semibold">แพ้: ${esc(st.foodAllergy)}</span>` : ''}
+                return `
+                  <div data-stu-row data-hay="${esc(hay)}" ${hide} class="bg-canvas/70 rounded-2xl border border-line p-3 space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <div class="flex items-center gap-2.5 min-w-0">
+                        ${avatarHTML(st, 'sm')}
+                        <div class="min-w-0">
+                          <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.fullNameNoTitle)}</span></p>
+                          <div class="flex flex-wrap items-center gap-1 text-muted">
+                            <span>${esc(st.className)}</span>
+                            ${st.hasMed ? '<span class="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 text-[10.5px] font-semibold">มียา</span>' : ''}
+                            ${nearAppt ? `<span class="px-1.5 py-0.2 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">นัดหมอ ${formatThaiDate(appt.date)}</span>` : ''}
+                            ${st.foodAllergy ? `<span class="px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 text-[10.5px] font-semibold">แพ้: ${esc(st.foodAllergy)}</span>` : ''}
+                          </div>
                         </div>
                       </div>
+                      <button onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="w-8 h-8 rounded-xl bg-white border border-line text-muted flex items-center justify-center shrink-0" title="ข้อมูลเด็ก/วันนัด/ประวัติ/ฉุกเฉิน"><i data-lucide="info" class="w-4 h-4"></i></button>
                     </div>
-                    <button onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="w-8 h-8 rounded-xl bg-canvas text-muted flex items-center justify-center shrink-0" title="ข้อมูลเด็ก/ประวัติ/ฉุกเฉิน"><i data-lucide="info" class="w-4 h-4"></i></button>
-                  </div>
 
-                  <div class="grid grid-cols-4 gap-1.5">
-                    ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','กลับบ้าน'],['INFIRMARY','เรือนพยบ.'],['HOSPITAL','ส่ง รพ.']].map(([k, lbl]) => `
-                      <button ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.setStudentField('status','${esc(st.id)}','${k}')" class="h-9 rounded-xl font-semibold border transition ${s === k ? 'text-white border-transparent' : 'bg-canvas text-ink border-line'}" style="${s === k ? `background:${k==='AT_HOME'?'#475569':k==='HOSPITAL'?'#7E22CE':k==='INFIRMARY'?'#D97706':dm.main};` : ''}">${lbl}</button>
-                    `).join('')}
+                    <div class="grid grid-cols-4 gap-1.5">
+                      ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','กลับบ้าน'],['INFIRMARY','เรือนพยบ.'],['HOSPITAL','ส่ง รพ.']].map(([k, lbl]) => `
+                        <button ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.setStudentField('status','${esc(st.id)}','${k}')" class="h-9 rounded-xl font-semibold border transition ${s === k ? 'text-white border-transparent' : 'bg-white text-ink border-line'}" style="${s === k ? `background:${k==='AT_HOME'?'#475569':k==='HOSPITAL'?'#7E22CE':k==='INFIRMARY'?'#D97706':dm.main};` : ''}">${lbl}</button>
+                      `).join('')}
+                    </div>
                   </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : `
-          <div class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </section>
+
+        <!-- ส่วนที่ 2: ยามื้อเช้า (วางต่อในหน้าเดียวกันเลย เพื่อไม่ให้เผลอข้ามไปขั้น 2) -->
+        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+          <div class="flex items-center justify-between gap-2">
             <div>
-              <h3 class="font-display font-bold text-sm text-ink">ยามื้อเช้า (${morningMeds.length} คน)</h3>
+              <h3 class="font-display font-bold text-sm text-ink">2. ยามื้อเช้า (${medDone}/${morningMeds.length} คน)</h3>
               <p class="text-muted">กดปุ่มด้านล่างหากรับประทานยาครบทุกคน แล้วแก้ไขเฉพาะคนที่ไม่ครบค่ะ</p>
             </div>
-            ${morningMeds.length ? `
-              <button onclick="window.ROLE_DORM.markAllMedsInMeal('morning')" class="w-full h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-                <i data-lucide="check-check" class="w-4 h-4"></i> กินยามื้อเช้าทั้งหมดแล้ว (${morningMeds.length} คน)
-              </button>
-            ` : ''}
-            <div class="space-y-2.5">
-              ${morningMeds.map(st => this.renderMedStudentCard(st, 'morning')).join('') || '<p class="text-center text-muted py-4">ไม่มีนักเรียนที่ต้องรับประทานยามื้อเช้าค่ะ</p>'}
-            </div>
           </div>
-        `}
+          ${morningMeds.length ? `
+            <button onclick="window.ROLE_DORM.markAllMedsInMeal('morning')" class="w-full h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
+              <i data-lucide="check-check" class="w-4 h-4"></i> กินยามื้อเช้าทั้งหมดแล้ว (${morningMeds.length} คน)
+            </button>
+          ` : ''}
+          <div class="space-y-2.5">
+            ${morningMeds.map(st => this.renderMedStudentCard(st, 'morning')).join('') || '<p class="text-center text-muted py-3">ไม่มีนักเรียนที่ต้องรับประทานยามื้อเช้าค่ะ</p>'}
+          </div>
+        </section>
 
         <button onclick="window.ROLE_DORM.morningStep=2;window.APP.render();window.scrollTo({top:0,behavior:'smooth'});" class="w-full h-12 rounded-2xl text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm" style="background:${dm.main};">
-          <span>ถัดไป: วัดไข้เช้า อารมณ์ และเช็กซ้ำอาการเมื่อคืน</span>
+          <span>ถัดไป: วัดไข้เช้า อารมณ์ และเวลานอน–ตื่น</span>
           <i data-lucide="arrow-right" class="w-4 h-4"></i>
         </button>
       </div>
@@ -1362,14 +1437,15 @@ export const DormRole = {
             </div>
           ` : ''}
 
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-1.5">
             ${editable ? `
-              <button type="button" onclick="window.ROLE_DORM.fillNormalTempAllEmpty('morning')" class="h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition">
-                <i data-lucide="thermometer" class="w-3.5 h-3.5"></i> กรอก 36.5 ที่ว่าง
+              <button type="button" onclick="window.ROLE_DORM.fillNormalTempAllEmpty('morning')" class="h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition text-[11px]">
+                <i data-lucide="thermometer" class="w-3.5 h-3.5"></i> 36.5 ที่ว่าง
               </button>
-            ` : '<div></div>'}
-            <button type="button" onclick="window.ROLE_DORM.onlyUnfilledMorning=!window.ROLE_DORM.onlyUnfilledMorning;window.APP.render();" class="h-9 rounded-xl font-semibold border transition ${this.onlyUnfilledMorning ? 'bg-amber-600 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
-              ${this.onlyUnfilledMorning ? 'กำลังดูเฉพาะยังไม่กรอก ✓' : 'ดูเฉพาะคนที่ยังไม่กรอก'}
+              <button type="button" onclick="window.ROLE_DORM.clearAllTemps('morning')" class="h-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold text-[11px]">เคลียร์ไข้</button>
+            ` : '<div></div><div></div>'}
+            <button type="button" onclick="window.ROLE_DORM.onlyUnfilledMorning=!window.ROLE_DORM.onlyUnfilledMorning;window.APP.render();" class="h-9 rounded-xl font-semibold border transition text-[11px] ${this.onlyUnfilledMorning ? 'bg-amber-600 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
+              ${this.onlyUnfilledMorning ? 'ยังไม่กรอก ✓' : 'ยังไม่กรอก'}
             </button>
           </div>
         </div>
@@ -1414,9 +1490,9 @@ export const DormRole = {
                 ` : ''}
 
                 <div class="grid grid-cols-2 gap-1.5">
-                  <div class="bg-canvas rounded-xl px-2.5 py-1.5 border border-line">
-                    <label class="text-[10px] text-muted block">อารมณ์ตอนตื่น</label>
-                    <select ${editable ? '' : 'disabled'} onchange="window.ROLE_DORM.setStudentField('mood','${esc(st.id)}',this.value)" class="w-full font-semibold bg-transparent outline-none text-ink">
+                  <div id="moodBox_${esc(st.id)}" class="rounded-xl px-2.5 py-1.5 border transition ${moodMeta.badgeCls}">
+                    <label class="text-[10px] opacity-80 block">อารมณ์ตอนตื่น</label>
+                    <select ${editable ? '' : 'disabled'} onchange="window.ROLE_DORM.setStudentField('mood','${esc(st.id)}',this.value)" class="w-full font-bold bg-transparent outline-none">
                       ${MOOD_CRITERIA.map(m => `<option value="${m.key}" ${mood === m.key ? 'selected' : ''}>${m.key}</option>`).join('')}
                     </select>
                   </div>
@@ -1436,6 +1512,8 @@ export const DormRole = {
             `;
           }).join('') || '<div class="bg-white rounded-3xl border border-line p-8 text-center text-emerald-700 font-semibold">กรอกอุณหภูมิครบทุกคนแล้วค่ะ ✓</div>'}
         </div>
+
+        ${this.renderDailySleepSectionHTML(presentStudents)}
 
         <div class="grid grid-cols-3 gap-2">
           <button onclick="window.ROLE_DORM.morningStep=1;window.APP.render();" class="h-12 rounded-2xl bg-white border border-line font-semibold text-ink">← ย้อนกลับ</button>
@@ -1463,18 +1541,18 @@ export const DormRole = {
           ${unloggedMeds > 0 ? `
             <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-amber-950">
               <span>ยังไม่ได้ติ๊กยามื้อเช้าอีก <b>${unloggedMeds} คน</b></span>
-              <button onclick="window.ROLE_DORM.morningStep=1;window.ROLE_DORM.morningStep1Sub='meds';window.APP.render();" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0">ไปติ๊กยา</button>
+              <button onclick="window.ROLE_DORM.morningStep=1;window.APP.render();" class="px-2.5 py-1 rounded-lg bg-amber-600 text-white font-semibold shrink-0">ไปติ๊กยา</button>
             </div>
           ` : '<p class="text-emerald-700 font-semibold">ยามื้อเช้าบันทึกครบแล้ว ✓</p>'}
         </section>
 
-        <!-- ประเมินแม่บ้าน (เช้า / กลางวัน) -->
+        <!-- ประเมินแม่บ้าน (เฉพาะช่วงเช้า) -->
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
           <div>
-            <h3 class="font-display font-bold text-sm text-ink">ประเมินความสะอาดแม่บ้าน (ช่วงเช้า/กลางวัน)</h3>
-            <p class="text-muted">ติ๊กไว้ก่อนหรือค่อยมาสรุปครบ 3 ช่วงตอนเย็นก็ได้ค่ะ</p>
+            <h3 class="font-display font-bold text-sm text-ink">ประเมินความสะอาดแม่บ้าน (ช่วงเช้า)</h3>
+            <p class="text-muted">รอบกลางวันและรอบเย็นจะไปรวมอยู่ในช่วงเย็นค่ะ</p>
           </div>
-          ${[['morning','ช่วงเช้า'],['noon','ช่วงกลางวัน']].map(([pk, plbl]) => `
+          ${[['morning','ช่วงเช้า']].map(([pk, plbl]) => `
             <div class="flex items-center justify-between gap-2 py-1 border-b border-line/60 last:border-b-0">
               <span class="font-semibold text-ink">${plbl}</span>
               <div class="flex gap-1">
@@ -1488,7 +1566,7 @@ export const DormRole = {
 
         <div class="grid grid-cols-3 gap-2">
           <button onclick="window.ROLE_DORM.morningStep=2;window.APP.render();" class="h-12 rounded-2xl bg-white border border-line font-semibold text-ink">← ย้อนกลับ</button>
-          <button onclick="window.ROLE_DORM.saveDaily(true)" class="col-span-2 h-12 rounded-2xl text-white font-display font-bold text-sm shadow-sm" style="background:${dm.main};">
+          <button onclick="window.ROLE_DORM.saveDaily(true, false)" class="col-span-2 h-12 rounded-2xl text-white font-display font-bold text-sm shadow-sm" style="background:${dm.main};">
             ✓ ยืนยันส่งรายงานเช้า
           </button>
         </div>
@@ -1539,7 +1617,7 @@ export const DormRole = {
     const steps = [
       { n: 1, label: '1. ยอด & ยาเย็น' },
       { n: 2, label: '2. ไข้·อาการเย็น' },
-      { n: 3, label: '3. นอน·ปิดวัน' }
+      { n: 3, label: '3. แม่บ้าน·ปิดวัน' }
     ];
 
     slot.innerHTML = `
@@ -1652,7 +1730,7 @@ export const DormRole = {
     `;
   },
 
-  /* การ์ดวางปุ่มยาเย็น (ซ้าย) และยาก่อนนอน (ขวา) คู่กันในแถวเดียว */
+  /* การ์ดยาเย็น & ยาก่อนนอน: วางบน–ล่างให้อ่านง่ายบนมือถือ และซ่อนมื้อที่ไม่มี */
   renderCombinedEveningBedtimeMedCard(st) {
     const activeMeds = this.medicalMap[st.id]?.activeMeds || [];
     const eveMeds = activeMeds.filter(m => m.doses && m.doses.evening);
@@ -1662,6 +1740,7 @@ export const DormRole = {
     const bedStatus = this.draftPriv.medLogs?.bedtime?.[st.id] || '';
     const hasEve = eveMeds.length > 0;
     const hasBed = bedMeds.length > 0 || prns.length > 0;
+    if (!hasEve && !hasBed) return '';
 
     return `
       <div class="bg-canvas/70 rounded-2xl border border-line p-3 space-y-2.5">
@@ -1676,51 +1755,42 @@ export const DormRole = {
           <button onclick="window.ROLE_DORM.openStudentDetailSheet('${esc(st.id)}')" class="w-7 h-7 rounded-lg bg-white border border-line text-muted flex items-center justify-center shrink-0"><i data-lucide="info" class="w-3.5 h-3.5"></i></button>
         </div>
 
-        <div class="grid grid-cols-2 gap-2">
-          <!-- ซ้าย: ยามื้อเย็น -->
-          <div class="bg-white rounded-xl p-2 border border-line space-y-1.5 ${hasEve ? '' : 'opacity-50'}">
-            <div class="flex items-center justify-between">
-              <span class="font-display font-bold text-[11.5px] text-emerald-800">ยาเย็น</span>
-              ${eveStatus ? `<span class="text-[10px] font-bold ${eveStatus==='กินแล้ว'?'text-emerald-700':'text-rose-700'}">${esc(eveStatus)}</span>` : ''}
-            </div>
-            <div class="text-[10.5px] text-muted space-y-0.5 min-h-[26px]">
-              ${eveMeds.map(m => `<p class="text-ink truncate">• <b>${esc(m.name)}</b> ${esc(m.doses.evening)}</p>`).join('') || '<p>ไม่มียาเย็น</p>'}
-            </div>
-            ${hasEve ? `
-              <div class="space-y-1">
-                <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','กินแล้ว')" class="w-full h-8 rounded-lg font-bold border text-[11px] transition ${eveStatus==='กินแล้ว'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">กินแล้ว</button>
-                <div class="grid grid-cols-2 gap-1">
-                  <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','ไม่ครบ')" class="h-7 rounded-lg font-semibold border text-[10.5px] ${eveStatus==='ไม่ครบ'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่ครบ</button>
-                  <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','ไม่กิน')" class="h-7 rounded-lg font-semibold border text-[10.5px] ${eveStatus==='ไม่กิน'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่กิน</button>
-                </div>
+        <div class="space-y-2">
+          ${hasEve ? `
+            <div class="bg-white rounded-xl p-2.5 border border-line space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-display font-bold text-xs text-emerald-800">ยามื้อเย็น</span>
+                ${eveStatus ? `<span class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold ${eveStatus==='กินแล้ว'?'bg-emerald-50 text-emerald-700':'bg-rose-100 text-rose-700'}">${esc(eveStatus)}</span>` : ''}
               </div>
-            ` : ''}
-          </div>
+              <div class="text-[11px] text-ink space-y-0.5">
+                ${eveMeds.map(m => `<p>• <b>${esc(m.name)}</b>: ${esc(m.doses.evening)} <span class="text-muted">(${esc(m.timingLabel)})</span></p>`).join('')}
+              </div>
+              <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','กินแล้ว')" class="h-9 rounded-xl font-bold border transition ${eveStatus==='กินแล้ว'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">กินแล้ว</button>
+                <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','ไม่ครบ')" class="h-9 rounded-xl font-semibold border transition ${eveStatus==='ไม่ครบ'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่ครบ</button>
+                <button onclick="window.ROLE_DORM.markMed('evening','${esc(st.id)}','ไม่กิน')" class="h-9 rounded-xl font-semibold border transition ${eveStatus==='ไม่กิน'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่กิน</button>
+              </div>
+            </div>
+          ` : ''}
 
-          <!-- ขวา: ยามื้อก่อนนอน -->
-          <div class="bg-white rounded-xl p-2 border border-line space-y-1.5 ${hasBed ? '' : 'opacity-50'}">
-            <div class="flex items-center justify-between">
-              <span class="font-display font-bold text-[11.5px] text-indigo-800">ก่อนนอน</span>
-              ${bedStatus ? `<span class="text-[10px] font-bold ${bedStatus==='กินแล้ว'?'text-emerald-700':bedStatus==='รอกินก่อนนอน'?'text-indigo-700':'text-rose-700'}">${esc(bedStatus)}</span>` : ''}
-            </div>
-            <div class="text-[10.5px] text-muted space-y-0.5 min-h-[26px]">
-              ${bedMeds.map(m => `<p class="text-ink truncate">• <b>${esc(m.name)}</b> ${esc(m.doses.bedtime)}</p>`).join('')}
-              ${prns.map(m => `<p class="text-purple-800 truncate">PRN: ${esc(m.name)}</p>`).join('')}
-              ${(!bedMeds.length && !prns.length) ? '<p>ไม่มียาก่อนนอน</p>' : ''}
-            </div>
-            ${hasBed ? `
-              <div class="space-y-1">
-                <div class="grid grid-cols-2 gap-1">
-                  <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','กินแล้ว')" class="h-8 rounded-lg font-bold border text-[11px] ${bedStatus==='กินแล้ว'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">กินแล้ว</button>
-                  <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','รอกินก่อนนอน')" class="h-8 rounded-lg font-bold border text-[10px] ${bedStatus==='รอกินก่อนนอน'?'bg-indigo-600 text-white border-transparent':'bg-canvas text-indigo-800 border-indigo-200'}">รอกิน</button>
-                </div>
-                <div class="grid grid-cols-2 gap-1">
-                  <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','ไม่ครบ')" class="h-7 rounded-lg font-semibold border text-[10.5px] ${bedStatus==='ไม่ครบ'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่ครบ</button>
-                  <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','ไม่กิน')" class="h-7 rounded-lg font-semibold border text-[10.5px] ${bedStatus==='ไม่กิน'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่กิน</button>
-                </div>
+          ${hasBed ? `
+            <div class="bg-white rounded-xl p-2.5 border border-line space-y-1.5">
+              <div class="flex items-center justify-between">
+                <span class="font-display font-bold text-xs text-indigo-800">ยามื้อก่อนนอน</span>
+                ${bedStatus ? `<span class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold ${bedStatus==='กินแล้ว'?'bg-emerald-50 text-emerald-700':bedStatus==='รอกินก่อนนอน'?'bg-indigo-50 text-indigo-700':'bg-rose-100 text-rose-700'}">${esc(bedStatus)}</span>` : ''}
               </div>
-            ` : ''}
-          </div>
+              <div class="text-[11px] text-ink space-y-0.5">
+                ${bedMeds.map(m => `<p>• <b>${esc(m.name)}</b>: ${esc(m.doses.bedtime)} <span class="text-muted">(${esc(m.timingLabel)})</span></p>`).join('')}
+                ${prns.map(m => `<p class="text-purple-800">PRN · <b>${esc(m.name)}</b>: ${esc(m.doses.prn)}</p>`).join('')}
+              </div>
+              <div class="grid grid-cols-2 gap-1.5 pt-0.5">
+                <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','กินแล้ว')" class="h-9 rounded-xl font-bold border transition ${bedStatus==='กินแล้ว'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">กินแล้ว</button>
+                <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','รอกินก่อนนอน')" class="h-9 rounded-xl font-bold border transition ${bedStatus==='รอกินก่อนนอน'?'bg-indigo-600 text-white border-transparent':'bg-indigo-50 text-indigo-800 border-indigo-200'}">รอกินก่อนนอน</button>
+                <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','ไม่ครบ')" class="h-8 rounded-xl font-semibold border transition ${bedStatus==='ไม่ครบ'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่ครบ</button>
+                <button onclick="window.ROLE_DORM.markMed('bedtime','${esc(st.id)}','ไม่กิน')" class="h-8 rounded-xl font-semibold border transition ${bedStatus==='ไม่กิน'?'bg-rose-600 text-white border-transparent':'bg-white text-ink border-line'}">ไม่กิน</button>
+              </div>
+            </div>
+          ` : ''}
         </div>
       </div>
     `;
@@ -1768,14 +1838,15 @@ export const DormRole = {
             <p id="tempProgress_evening" class="font-display font-bold text-sm text-ink">วัดแล้ว ${filledCnt}/${presentStudents.length} คน</p>
             <p class="text-muted">อาการผิดปกติและการดูแลตอนเย็นจะถูกส่งไปให้เช็กซ้ำตอนเช้าและแจ้งครูพยาบาลค่ะ</p>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-1.5">
             ${editable ? `
-              <button type="button" onclick="window.ROLE_DORM.fillNormalTempAllEmpty('evening')" class="h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition">
-                <i data-lucide="thermometer" class="w-3.5 h-3.5"></i> กรอก 36.5 ที่ว่าง
+              <button type="button" onclick="window.ROLE_DORM.fillNormalTempAllEmpty('evening')" class="h-9 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold flex items-center justify-center gap-1 active:scale-[0.98] transition text-[11px]">
+                <i data-lucide="thermometer" class="w-3.5 h-3.5"></i> 36.5 ที่ว่าง
               </button>
-            ` : '<div></div>'}
-            <button type="button" onclick="window.ROLE_DORM.onlyUnfilledEvening=!window.ROLE_DORM.onlyUnfilledEvening;window.APP.render();" class="h-9 rounded-xl font-semibold border transition ${this.onlyUnfilledEvening ? 'bg-amber-600 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
-              ${this.onlyUnfilledEvening ? 'กำลังดูเฉพาะยังไม่กรอก ✓' : 'ดูเฉพาะคนที่ยังไม่กรอก'}
+              <button type="button" onclick="window.ROLE_DORM.clearAllTemps('evening')" class="h-9 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold text-[11px]">เคลียร์ไข้</button>
+            ` : '<div></div><div></div>'}
+            <button type="button" onclick="window.ROLE_DORM.onlyUnfilledEvening=!window.ROLE_DORM.onlyUnfilledEvening;window.APP.render();" class="h-9 rounded-xl font-semibold border transition text-[11px] ${this.onlyUnfilledEvening ? 'bg-amber-600 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
+              ${this.onlyUnfilledEvening ? 'ยังไม่กรอก ✓' : 'ยังไม่กรอก'}
             </button>
           </div>
         </div>
@@ -1845,77 +1916,80 @@ export const DormRole = {
     });
   },
 
-  renderEveningStep3(body) {
-    const dm = getDorm(this.dormId);
+  renderDailySleepSectionHTML(presentStudents) {
     const editable = this.canEditDate();
     const def = this.getDefaultSleepTimes();
-    const presentStudents = this.students.filter(st => (this.draftPub.statuses[st.id] || 'IN_SCHOOL') !== 'AT_HOME');
-    const pendingEntries = Object.entries(this.draftPriv.pendingItems || {});
     const q = this.sleepSearch.trim().toLowerCase();
-
     const customSleepList = presentStudents.filter(st => {
       const se = this.draftPriv.sleepEntries[st.id] || def;
       const hrs = se.hours ?? calcSleepHours(se.bed, se.wake);
       return se.bed !== def.bed || se.wake !== def.wake || (hrs !== null && hrs < minSleepByAge(st.age));
     });
-
     const sleepRows = this.sleepFilterExceptions ? customSleepList : presentStudents;
+
+    return `
+      <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <h3 class="font-display font-bold text-sm text-ink">เวลานอน–ตื่นเมื่อคืน (${presentStudents.length} คน)</h3>
+            <p class="text-muted mt-0.5">ตั้งค่าเริ่มต้น <b>${def.bed} – ${def.wake} น.</b> ไว้ให้ทุกคนแล้ว แก้เฉพาะคนที่นอนดึกหรือตื่นสายค่ะ</p>
+          </div>
+          <button type="button" onclick="window.ROLE_DORM.sleepFilterExceptions=!window.ROLE_DORM.sleepFilterExceptions;window.APP.render();" class="shrink-0 px-2.5 py-1.5 rounded-xl font-semibold border ${this.sleepFilterExceptions ? 'bg-purple-700 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
+            ${this.sleepFilterExceptions ? `เฉพาะคนมีประเด็น (${customSleepList.length})` : `มีประเด็น ${customSleepList.length} คน`}
+          </button>
+        </div>
+
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input type="text" value="${esc(this.sleepSearch)}" oninput="window.ROLE_DORM.filterSleepDom(this.value)" placeholder="ค้นหาชื่อเด็กที่ต้องการแก้เวลานอน..." class="w-full h-10 bg-canvas border border-line rounded-xl pl-9 pr-3 text-sm outline-none" />
+        </div>
+
+        <div id="dormDailySleepList" class="space-y-2 max-h-64 overflow-y-auto">
+          ${sleepRows.map(st => {
+            const se = this.draftPriv.sleepEntries[st.id] || { bed: def.bed, wake: def.wake, hours: calcSleepHours(def.bed, def.wake) };
+            const hrs = se.hours ?? calcSleepHours(se.bed, se.wake);
+            const lowSleep = hrs !== null && hrs < minSleepByAge(st.age);
+            const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
+            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+            return `
+              <div data-sleep-row data-hay="${esc(hay)}" ${hide} class="p-2.5 rounded-2xl ${lowSleep ? 'bg-purple-50/70 border border-purple-200' : 'bg-canvas border border-line'} space-y-1.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-semibold text-ink truncate">${esc(st.nickname)} <span class="text-muted font-normal">${esc(st.className)}</span></span>
+                  <span id="sleepBadge_${esc(st.id)}" class="px-2 py-0.5 rounded-lg font-bold ${lowSleep ? 'bg-purple-100 text-purple-800' : 'bg-white text-muted'}">${hrs ?? '-'} ชม. ${lowSleep ? '(นอนน้อย)' : ''}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <div class="bg-white rounded-xl px-2 py-1 border border-line flex items-center justify-between">
+                    <span class="text-[10.5px] text-muted">นอน</span>
+                    <input type="time" ${editable ? '' : 'disabled'} value="${esc(se.bed)}" onchange="window.ROLE_DORM.setSleepField('${esc(st.id)}','bed',this.value)" class="font-bold bg-transparent outline-none text-ink" />
+                  </div>
+                  <div class="bg-white rounded-xl px-2 py-1 border border-line flex items-center justify-between">
+                    <span class="text-[10.5px] text-muted">ตื่น</span>
+                    <input type="time" ${editable ? '' : 'disabled'} value="${esc(se.wake)}" onchange="window.ROLE_DORM.setSleepField('${esc(st.id)}','wake',this.value)" class="font-bold bg-transparent outline-none text-ink" />
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('') || '<p class="text-center text-muted py-4">ทุกคนนอนตามเวลามาตรฐานปกติค่ะ ✓</p>'}
+        </div>
+      </section>
+    `;
+  },
+
+  renderEveningStep3(body) {
+    const dm = getDorm(this.dormId);
+    const editable = this.canEditDate();
+    const pendingEntries = Object.entries(this.draftPriv.pendingItems || {});
+    const openRepairs = (this.currentStatusDoc?.repairs || []).filter(r => r.status !== 'ซ่อมเสร็จแล้ว').length;
 
     body.innerHTML = `
       <div class="space-y-4 text-xs">
-        <!-- เวลานอน–ตื่นรายวัน (Exception-first: ค่าเริ่มต้น = เวลามาตรฐานหอ) -->
-        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-          <div class="flex items-start justify-between gap-2">
-            <div>
-              <h3 class="font-display font-bold text-sm text-ink">เวลานอน–ตื่นรายวัน (${presentStudents.length} คน)</h3>
-              <p class="text-muted mt-0.5">ตั้งค่าเริ่มต้น <b>${def.bed} – ${def.wake} น.</b> ไว้ให้ทุกคนแล้ว แก้เฉพาะคนที่นอนดึกหรือตื่นสายค่ะ</p>
-            </div>
-            <button type="button" onclick="window.ROLE_DORM.sleepFilterExceptions=!window.ROLE_DORM.sleepFilterExceptions;window.APP.render();" class="shrink-0 px-2.5 py-1.5 rounded-xl font-semibold border ${this.sleepFilterExceptions ? 'bg-purple-700 text-white border-transparent' : 'bg-canvas text-ink border-line'}">
-              ${this.sleepFilterExceptions ? `เฉพาะคนมีประเด็น (${customSleepList.length})` : `มีประเด็น ${customSleepList.length} คน`}
-            </button>
-          </div>
-
-          <div class="relative">
-            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
-            <input type="text" value="${esc(this.sleepSearch)}" oninput="window.ROLE_DORM.filterSleepDom(this.value)" placeholder="ค้นหาชื่อเด็กที่ต้องการแก้เวลานอน..." class="w-full h-10 bg-canvas border border-line rounded-xl pl-9 pr-3 text-sm outline-none" />
-          </div>
-
-          <div id="dormDailySleepList" class="space-y-2 max-h-72 overflow-y-auto">
-            ${sleepRows.map(st => {
-              const se = this.draftPriv.sleepEntries[st.id] || { bed: def.bed, wake: def.wake, hours: calcSleepHours(def.bed, def.wake) };
-              const hrs = se.hours ?? calcSleepHours(se.bed, se.wake);
-              const lowSleep = hrs !== null && hrs < minSleepByAge(st.age);
-              const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
-              const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
-              return `
-                <div data-sleep-row data-hay="${esc(hay)}" ${hide} class="p-2.5 rounded-2xl ${lowSleep ? 'bg-purple-50/70 border border-purple-200' : 'bg-canvas border border-line'} space-y-1.5">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="font-semibold text-ink truncate">${esc(st.nickname)} <span class="text-muted font-normal">${esc(st.className)}</span></span>
-                    <span id="sleepBadge_${esc(st.id)}" class="px-2 py-0.5 rounded-lg font-bold ${lowSleep ? 'bg-purple-100 text-purple-800' : 'bg-white text-muted'}">${hrs ?? '-'} ชม. ${lowSleep ? '(นอนน้อย)' : ''}</span>
-                  </div>
-                  <div class="grid grid-cols-2 gap-1.5">
-                    <div class="bg-white rounded-xl px-2 py-1 border border-line flex items-center justify-between">
-                      <span class="text-[10.5px] text-muted">นอน</span>
-                      <input type="time" ${editable ? '' : 'disabled'} value="${esc(se.bed)}" onchange="window.ROLE_DORM.setSleepField('${esc(st.id)}','bed',this.value)" class="font-bold bg-transparent outline-none text-ink" />
-                    </div>
-                    <div class="bg-white rounded-xl px-2 py-1 border border-line flex items-center justify-between">
-                      <span class="text-[10.5px] text-muted">ตื่น</span>
-                      <input type="time" ${editable ? '' : 'disabled'} value="${esc(se.wake)}" onchange="window.ROLE_DORM.setSleepField('${esc(st.id)}','wake',this.value)" class="font-bold bg-transparent outline-none text-ink" />
-                    </div>
-                  </div>
-                </div>
-              `;
-            }).join('') || '<p class="text-center text-muted py-4">ทุกคนนอนตามเวลามาตรฐานปกติค่ะ ✓</p>'}
-          </div>
-        </section>
-
-        <!-- ประเมินแม่บ้านครบ 3 ช่วง -->
+        <!-- ประเมินแม่บ้าน (ช่วงกลางวัน + ช่วงเย็น) -->
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
           <div>
-            <h3 class="font-display font-bold text-sm text-ink">ประเมินความสะอาดแม่บ้าน (สรุปครบ 3 ช่วง)</h3>
-            <p class="text-muted">ตรวจสอบและติ๊กประเมินให้ครบทั้ง เช้า · กลางวัน · เย็น</p>
+            <h3 class="font-display font-bold text-sm text-ink">ประเมินความสะอาดแม่บ้าน (กลางวัน & เย็น)</h3>
+            <p class="text-muted">รวมรอบกลางวันและรอบเย็นไว้ด้วยกันค่ะ</p>
           </div>
-          ${[['morning','ช่วงเช้า'],['noon','ช่วงกลางวัน'],['evening','ช่วงเย็น']].map(([pk, plbl]) => `
+          ${[['noon','ช่วงกลางวัน'],['evening','ช่วงเย็น']].map(([pk, plbl]) => `
             <div class="flex items-center justify-between gap-2 py-1 border-b border-line/60 last:border-b-0">
               <span class="font-semibold text-ink">${plbl}</span>
               <div class="flex gap-1">
@@ -1928,6 +2002,15 @@ export const DormRole = {
           <textarea rows="2" ${editable ? '' : 'disabled'} oninput="window.ROLE_DORM.draftPriv.dailyNote=this.value;window.ROLE_DORM.dirty=true;window.APP.refreshChrome();" placeholder="บันทึกประจำวันของหอนอน (ผู้บริหารเห็นในภาพรวม)..." class="w-full bg-canvas border border-line rounded-2xl p-3 text-sm outline-none">${esc(this.draftPriv.dailyNote)}</textarea>
         </section>
 
+        <!-- ทางลัดแจ้งซ่อมอาคารหอนอน -->
+        <section class="bg-white rounded-3xl border border-line p-3.5 shadow-card flex items-center justify-between gap-2">
+          <div>
+            <p class="font-display font-bold text-sm text-ink">แจ้งซ่อม / ความเรียบร้อยอาคารหอ</p>
+            <p class="text-muted">${openRepairs ? `มีรายการรอซ่อม ${openRepairs} รายการ` : 'พบหลอดไฟดับ ก๊อกรั่ว มุ้งลวดขาด แจ้งได้ทันที'}</p>
+          </div>
+          <button type="button" onclick="window.ROLE_DORM.openRepairSheet()" class="shrink-0 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-display font-bold">+ แจ้งซ่อม</button>
+        </section>
+
         ${pendingEntries.length ? `
           <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-amber-950">
             <span>มีของค้างที่หอรอคืนผู้ปกครอง <b>${pendingEntries.length} รายการ</b></span>
@@ -1937,10 +2020,14 @@ export const DormRole = {
 
         <div class="grid grid-cols-3 gap-2">
           <button onclick="window.ROLE_DORM.eveningStep=2;window.APP.render();" class="h-12 rounded-2xl bg-white border border-line font-semibold text-ink">← ย้อนกลับ</button>
-          <button onclick="window.ROLE_DORM.saveDaily(false)" class="col-span-2 h-12 rounded-2xl text-white font-display font-bold text-sm shadow-sm" style="background:${dm.main};">
-            ✓ บันทึกเย็นและก่อนนอน
+          <button onclick="window.ROLE_DORM.saveDaily(false, true)" class="col-span-2 h-12 rounded-2xl text-white font-display font-bold text-sm shadow-sm" style="background:${dm.main};">
+            ✓ ยืนยันส่งรายงานเย็น
           </button>
         </div>
+
+        <button onclick="window.ROLE_DORM.reportPeriod='evening';window.ROLE_DORM.tab='report';window.APP.render();" class="w-full h-11 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-display font-bold text-xs flex items-center justify-center gap-1.5">
+          <i data-lucide="image" class="w-4 h-4"></i> ไปหน้าบันทึกภาพรายงานเย็นส่ง LINE
+        </button>
       </div>
     `;
   },
@@ -2024,6 +2111,21 @@ export const DormRole = {
           <label class="font-bold text-sm text-ink block mb-1">อาการผิดปกติ / ข้อความถึงพยาบาล (เช้านี้)</label>
           <textarea rows="2" oninput="window.ROLE_DORM.setStudentField('note','${esc(sid)}',this.value)" placeholder="เช่น ไอมีเสมหะ มีแผลถลอกที่เข่า..." class="w-full bg-canvas border border-line rounded-2xl p-3 text-sm outline-none">${esc(curNote)}</textarea>
         </div>
+        <!-- วันนัดพบแพทย์ (ดึงข้อความเดิมให้อ่าน + ปุ่มอัปเดตวันนัดแบบมีโครงสร้าง) -->
+        <div class="bg-purple-50/70 rounded-2xl p-3 border border-purple-200 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-display font-bold text-purple-950">วันนัดพบแพทย์</p>
+            <button type="button" onclick="window.ROLE_DORM.openAppointmentSheet('${esc(st.id)}')" class="px-2.5 py-1 rounded-xl bg-purple-700 text-white font-semibold text-[11px]">อัปเดตวันนัด</button>
+          </div>
+          ${this.currentStatusDoc?.appointments?.[sid]?.date ? `
+            <div class="bg-white rounded-xl p-2 border border-purple-200/80 text-ink">
+              <p class="font-bold text-purple-900">นัดล่าสุด: ${formatThaiDate(this.currentStatusDoc.appointments[sid].date, true)}</p>
+              <p>${esc(this.currentStatusDoc.appointments[sid].doctor || '-')} · ${esc(this.currentStatusDoc.appointments[sid].hospital || '-')}</p>
+            </div>
+          ` : ''}
+          ${(med.appointment || med.nextAppointment || st.appointment) ? `<p class="text-[11px] text-muted">ข้อมูลเดิมจาก StudentData: ${esc(med.appointment || med.nextAppointment || st.appointment)}</p>` : (!this.currentStatusDoc?.appointments?.[sid]?.date ? '<p class="text-muted">ยังไม่มีข้อมูลวันนัดพบแพทย์</p>' : '')}
+        </div>
+
         ${(med.drugAllergy || med.medicalCondition || med.chronicDisease || med.emergencyTel || med.guardianPhone) ? `
           <div class="bg-canvas rounded-2xl p-3 border border-line space-y-1">
             <p class="font-bold text-ink">ข้อมูลสุขภาพสำคัญ</p>
@@ -2302,20 +2404,420 @@ export const DormRole = {
   },
 
   /* ========================================================================
-   * แท็บ 3: ภาพรายงานส่ง LINE
+   * อัปเดตวันนัดพบแพทย์ (3 ช่องมาตรฐาน: วันที่ · แพทย์/คลินิก · โรงพยาบาล)
+   * ======================================================================== */
+  openAppointmentSheet(sid) {
+    const st = this.students.find(x => x.id === sid);
+    if (!st) return;
+    const cur = this.currentStatusDoc?.appointments?.[sid] || {};
+    this.apptDraft = {
+      sid,
+      date: cur.date || todayISO(),
+      doctor: cur.doctor || '',
+      hospital: cur.hospital || (this.app.getCfg().hospitals?.[0] || '')
+    };
+    this.renderAppointmentSheet(st);
+  },
+
+  renderAppointmentSheet(st) {
+    const d = this.apptDraft;
+    const hospitals = this.app.getCfg().hospitals || [];
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-display font-bold text-base text-purple-900">อัปเดตวันนัดพบแพทย์</h3>
+          <p class="text-xs text-muted">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)} (${esc(st.className)})</p>
+        </div>
+        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        <div>
+          <label class="font-bold text-ink block mb-1">1. วันที่นัดพบแพทย์</label>
+          <input type="date" value="${esc(d.date)}" onchange="window.ROLE_DORM.apptDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none font-semibold" />
+        </div>
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">2. แพทย์ / คลินิกที่พบ</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${DOCTOR_SPECS.map(sp => `<button type="button" onclick="window.ROLE_DORM.apptDraft.doctor='${sp}';document.getElementById('dormApptDocInp').value='${sp}';" class="px-2.5 py-1 rounded-xl border font-semibold ${d.doctor===sp?'bg-purple-700 text-white border-transparent':'bg-canvas text-ink border-line'}">${sp}</button>`).join('')}
+          </div>
+          <input id="dormApptDocInp" type="text" value="${esc(d.doctor)}" oninput="window.ROLE_DORM.apptDraft.doctor=this.value;" placeholder="หรือพิมพ์ระบุแพทย์/คลินิกเอง..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
+        </div>
+        <div>
+          <label class="font-bold text-ink block mb-1">3. โรงพยาบาลที่พบ</label>
+          <select onchange="window.ROLE_DORM.apptDraft.hospital=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
+            ${hospitals.map(h => `<option value="${esc(h)}" ${d.hospital===h?'selected':''}>${esc(h)}</option>`).join('')}
+            <option value="อื่นๆ" ${!hospitals.includes(d.hospital) && d.hospital ? 'selected' : ''}>อื่นๆ</option>
+          </select>
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
+        <button onclick="window.ROLE_DORM.saveAppointment()" class="w-full h-12 rounded-2xl bg-purple-700 text-white font-display font-bold text-sm">บันทึกวันนัดพบแพทย์</button>
+      </div>
+    `, false);
+  },
+
+  async saveAppointment() {
+    const d = this.apptDraft;
+    if (!d.date || !d.doctor.trim()) return this.app.toast('กรุณาเลือกวันที่และระบุแพทย์ที่พบค่ะ', 'error');
+    const st = this.students.find(x => x.id === d.sid);
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+      appointments: {
+        [d.sid]: { date: d.date, doctor: d.doctor.trim(), hospital: d.hospital || '-', updatedAt: todayISO() }
+      }
+    });
+    await FB.logAudit(`อัปเดตวันนัดพบแพทย์: ${st?.nickname || d.sid} (${formatThaiDate(d.date)} · ${d.doctor.trim()})`);
+    this.app.closeSheet(true);
+    this.app.toast('บันทึกวันนัดพบแพทย์เรียบร้อยแล้วค่ะ', 'success');
+  },
+
+  /* ========================================================================
+   * แท็บ 3: ทะเบียนของใช้ ค่าขนมนักเรียน (ฝาก–ถอน + Export Excel) และแจ้งซ่อมหอนอน
+   * ======================================================================== */
+  renderWalletTab(root) {
+    const dm = getDorm(this.dormId);
+    const belongings = this.currentStatusDoc?.belongings || {};
+    const wallets = this.currentStatusDoc?.wallets || {};
+    const repairs = this.currentStatusDoc?.repairs || [];
+    const openRepairs = repairs.filter(r => r.status !== 'ซ่อมเสร็จแล้ว');
+    const totalCash = this.students.reduce((sum, st) => sum + (Number(wallets[st.id]?.balance) || 0), 0);
+    const q = this.walletSearch.trim().toLowerCase();
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
+          <button onclick="window.ROLE_DORM.walletSubTab='belongings';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.walletSubTab==='belongings'?'text-white':'text-muted'}" style="${this.walletSubTab==='belongings'?`background:${dm.main};`:''}">ของใช้ & ค่าขนม</button>
+          <button onclick="window.ROLE_DORM.walletSubTab='repairs';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.walletSubTab==='repairs'?'text-white':'text-muted'}" style="${this.walletSubTab==='repairs'?`background:${dm.main};`:''}">แจ้งซ่อมหอ (${openRepairs.length})</button>
+        </div>
+
+        ${this.walletSubTab === 'belongings' ? `
+          <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <p class="text-muted">ยอดเงินค่าขนมคงเหลือรวมทั้งหอ</p>
+                <p class="font-display font-bold text-2xl text-emerald-700 leading-tight">${totalCash.toLocaleString()} <span class="text-xs font-sans font-normal text-muted">บาท</span></p>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <select onchange="window.ROLE_DORM.walletExportPeriod=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 font-semibold outline-none">
+                  <option value="week" ${this.walletExportPeriod==='week'?'selected':''}>รายวีค</option>
+                  <option value="month" ${this.walletExportPeriod==='month'?'selected':''}>รายเดือน</option>
+                  <option value="term" ${this.walletExportPeriod==='term'?'selected':''}>รายเทอม</option>
+                </select>
+                <button onclick="window.ROLE_DORM.exportWalletExcel()" class="h-9 px-3 rounded-xl bg-emerald-600 text-white font-display font-bold flex items-center gap-1">
+                  <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+                </button>
+              </div>
+            </div>
+            <div class="relative">
+              <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+              <input type="text" value="${esc(this.walletSearch)}" oninput="window.ROLE_DORM.walletSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่นหรือห้องเรียน..." class="w-full h-10 bg-canvas border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+            </div>
+          </section>
+
+          <div class="space-y-2.5">
+            ${this.students.filter(st => !q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)).map(st => {
+              const b = belongings[st.id] || {};
+              const w = wallets[st.id] || { balance: 0, logs: [] };
+              return `
+                <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2.5">
+                  <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                      ${avatarHTML(st, 'sm')}
+                      <div class="min-w-0">
+                        <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                        <p class="text-muted">${esc(st.className)}</p>
+                      </div>
+                    </div>
+                    <div class="text-right shrink-0">
+                      <p class="font-display font-bold text-base text-emerald-700">${(Number(w.balance)||0).toLocaleString()} ฿</p>
+                      <button onclick="window.ROLE_DORM.openWalletTxSheet('${esc(st.id)}')" class="text-[11px] font-bold text-sky-700 underline">ฝาก/ถอน · ประวัติ</button>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${BELONGING_KEYS.map(bk => {
+                      const on = Boolean(b[bk.key]);
+                      return `<button type="button" onclick="window.ROLE_DORM.toggleBelonging('${esc(st.id)}','${bk.key}')" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition ${on ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-canvas border-line text-muted'}">${on ? '✓ ' : ''}${bk.label}</button>`;
+                    }).join('')}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="window.ROLE_DORM.openRepairSheet()" class="h-11 rounded-2xl text-white font-display font-bold text-xs flex items-center justify-center gap-1.5" style="background:${dm.main};">
+                <i data-lucide="wrench" class="w-4 h-4"></i> + แจ้งซ่อมใหม่
+              </button>
+              <button onclick="window.ROLE_DORM.copyRepairsSummary()" class="h-11 rounded-2xl bg-white border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5">
+                <i data-lucide="copy" class="w-4 h-4 text-emerald-700"></i> คัดลอกส่งฝ่ายอาคาร
+              </button>
+            </div>
+            <div class="space-y-2.5">
+              ${repairs.slice().reverse().map(r => {
+                const isDone = r.status === 'ซ่อมเสร็จแล้ว';
+                return `
+                  <div class="bg-white rounded-3xl border ${r.urgent && !isDone ? 'border-rose-300 bg-rose-50/20' : 'border-line'} p-3.5 shadow-card space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-2 py-0.5 rounded-lg bg-canvas border border-line font-bold text-ink">${esc(r.category)}</span>
+                          ${r.urgent ? '<span class="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-bold">ด่วน</span>' : ''}
+                          <span class="text-muted">${formatThaiDate(r.date)}</span>
+                        </div>
+                        <p class="font-semibold text-sm text-ink mt-1">${esc(r.detail)}</p>
+                        <p class="text-[11px] text-muted">ผู้แจ้ง: ${esc(r.reporter || '-')}</p>
+                      </div>
+                      <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : r.status==='กำลังดำเนินการ' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700'}">${esc(r.status)}</span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5">
+                      ${['รอซ่อม','กำลังดำเนินการ','ซ่อมเสร็จแล้ว'].map(stLbl => `
+                        <button onclick="window.ROLE_DORM.updateRepairStatus('${esc(r.id)}','${stLbl}')" class="h-8 rounded-xl font-semibold border text-[11px] ${r.status===stLbl ? 'bg-brand text-white border-transparent' : 'bg-canvas text-ink border-line'}">${stLbl}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('') || '<div class="bg-white rounded-3xl border border-line p-8 text-center text-muted">ยังไม่มีรายการแจ้งซ่อมในหอนอนนี้ค่ะ</div>'}
+            </div>
+          </div>
+        `}
+      </div>
+    `;
+  },
+
+  async toggleBelonging(sid, bKey) {
+    const cur = this.currentStatusDoc?.belongings?.[sid]?.[bKey] || false;
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+      belongings: { [sid]: { [bKey]: !cur } }
+    });
+  },
+
+  openWalletTxSheet(sid) {
+    const st = this.students.find(x => x.id === sid);
+    if (!st) return;
+    this.walletTxDraft = { sid, type: 'OUT', amount: '', note: '' };
+    this.renderWalletTxSheet(st);
+  },
+
+  renderWalletTxSheet(st) {
+    const d = this.walletTxDraft;
+    const w = this.currentStatusDoc?.wallets?.[st.id] || { balance: 0, logs: [] };
+    const logs = Array.isArray(w.logs) ? w.logs.slice().reverse() : [];
+
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-display font-bold text-base text-ink">บัญชีค่าขนม · ${esc(st.nickname)}</h3>
+          <p class="text-xs text-muted">คงเหลือปัจจุบัน: <b class="text-emerald-700">${(Number(w.balance)||0).toLocaleString()} บาท</b></p>
+        </div>
+        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='IN';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-display font-bold border ${d.type==='IN'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">+ ฝากเข้า</button>
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='OUT';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-display font-bold border ${d.type==='OUT'?'bg-rose-600 text-white border-transparent':'bg-canvas text-ink border-line'}">- ถอนใช้</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-muted block mb-1">จำนวนเงิน (บาท)</label><input type="number" min="1" inputmode="numeric" value="${esc(d.amount)}" oninput="window.ROLE_DORM.walletTxDraft.amount=this.value;" placeholder="0" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-base font-bold outline-none" /></div>
+          <div><label class="text-muted block mb-1">หมายเหตุ</label><input type="text" value="${esc(d.note)}" oninput="window.ROLE_DORM.walletTxDraft.note=this.value;" placeholder="เช่น ซื้อขนม / แม่ฝากไว้" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>
+        </div>
+        <button onclick="window.ROLE_DORM.saveWalletTx()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกรายการ${d.type==='IN'?'ฝากเงิน':'ถอนเงิน'}</button>
+
+        <div class="pt-2 border-t border-line space-y-2">
+          <div class="flex items-center justify-between">
+            <p class="font-display font-bold text-sm text-ink">ประวัติล่าสุด (${logs.length})</p>
+            <button type="button" onclick="window.ROLE_DORM.copyStudentWalletLine('${esc(st.id)}')" class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">คัดลอกแจ้งผู้ปกครอง</button>
+          </div>
+          ${logs.slice(0, 15).map(l => `
+            <div class="p-2.5 rounded-xl bg-canvas border border-line flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-semibold text-ink truncate">${esc(l.note || (l.type==='IN'?'ฝากเงิน':'ถอนเงิน'))}</p>
+                <p class="text-[10.5px] text-muted">${formatThaiDate(l.date)} · ${esc(l.by || '-')}</p>
+              </div>
+              <b class="${l.type==='IN'?'text-emerald-700':'text-rose-700'} shrink-0">${l.type==='IN'?'+':'-'}${(Number(l.amount)||0).toLocaleString()} ฿</b>
+            </div>
+          `).join('') || '<p class="text-center text-muted py-3">ยังไม่มีประวัติฝาก–ถอน</p>'}
+        </div>
+      </div>
+    `, false);
+  },
+
+  async saveWalletTx() {
+    const d = this.walletTxDraft;
+    const amt = Number(d.amount);
+    if (isNaN(amt) || amt <= 0) return this.app.toast('กรุณากรอกจำนวนเงินให้ถูกต้องค่ะ', 'error');
+    const curW = this.currentStatusDoc?.wallets?.[d.sid] || { balance: 0, logs: [] };
+    const nextBal = d.type === 'IN' ? (Number(curW.balance) || 0) + amt : Math.max(0, (Number(curW.balance) || 0) - amt);
+    const nextLogs = [...(curW.logs || []), {
+      id: 'tx_' + Date.now(), date: todayISO(), type: d.type, amount: amt,
+      note: d.note.trim() || (d.type === 'IN' ? 'ฝากเงิน' : 'ถอนใช้'),
+      by: this.app.profile?.name || 'ครูหอนอน'
+    }].slice(-120);
+
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+      wallets: { [d.sid]: { balance: nextBal, logs: nextLogs } }
+    });
+    this.app.closeSheet(true);
+    this.app.toast(`บันทึก${d.type==='IN'?'ฝากเงิน':'ถอนเงิน'} ${amt.toLocaleString()} บาท เรียบร้อยแล้วค่ะ`, 'success');
+  },
+
+  copyStudentWalletLine(sid) {
+    const st = this.students.find(x => x.id === sid);
+    if (!st) return;
+    const dm = getDorm(this.dormId);
+    const w = this.currentStatusDoc?.wallets?.[sid] || { balance: 0, logs: [] };
+    const logs = (w.logs || []).slice(-5);
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const lines = [
+      `เรียนผู้ปกครองของ ${st.fullName || st.fullNameNoTitle} (${st.nickname})`,
+      '',
+      `หอนอน ${dm.full} ขออนุญาตแจ้งสรุปยอดเงินค่าขนมประจำวันที่ ${formatThaiDate(todayISO())}`,
+      `ยอดเงินคงเหลือปัจจุบัน: ${(Number(w.balance)||0).toLocaleString()} บาท`,
+      ''
+    ];
+    if (logs.length) {
+      lines.push('รายการล่าสุด:');
+      logs.forEach(l => lines.push(`• ${formatThaiDate(l.date)} ${l.type==='IN'?'ฝาก +':'ถอน -'}${Number(l.amount).toLocaleString()} บาท (${l.note || '-'})`));
+      lines.push('');
+    }
+    lines.push(`ขอบคุณ${particle} 🙏🏻`);
+    this.app.copyText(lines.join('\n'));
+  },
+
+  exportWalletExcel() {
+    if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel กรุณาลองอีกครั้งค่ะ', 'error');
+    const dm = getDorm(this.dormId);
+    const wallets = this.currentStatusDoc?.wallets || {};
+    const today = todayISO();
+    const daysBack = this.walletExportPeriod === 'week' ? 7 : this.walletExportPeriod === 'month' ? 31 : 180;
+    const cutoffISO = addDaysISO(today, -daysBack);
+    const periodLbl = this.walletExportPeriod === 'week' ? 'รายสัปดาห์' : this.walletExportPeriod === 'month' ? 'รายเดือน' : 'รายภาคเรียน';
+
+    const summaryRows = [['ที่', 'ชื่อ–สกุล', 'ชื่อเล่น', 'ห้องเรียน', 'ฝากเข้าช่วงนี้ (บาท)', 'ถอนใช้ช่วงนี้ (บาท)', 'ยอดคงเหลือปัจจุบัน (บาท)']];
+    const logRows = [['วันที่', 'ชื่อ–สกุล', 'ชื่อเล่น', 'ประเภท', 'จำนวนเงิน (บาท)', 'หมายเหตุ', 'ผู้บันทึก']];
+
+    this.students.forEach((st, i) => {
+      const w = wallets[st.id] || { balance: 0, logs: [] };
+      const periodLogs = (w.logs || []).filter(l => (l.date || '') >= cutoffISO);
+      const sumIn = periodLogs.filter(l => l.type === 'IN').reduce((s, l) => s + (Number(l.amount) || 0), 0);
+      const sumOut = periodLogs.filter(l => l.type === 'OUT').reduce((s, l) => s + (Number(l.amount) || 0), 0);
+      summaryRows.push([i + 1, st.fullNameNoTitle || st.fullName, st.nickname, st.className, sumIn, sumOut, Number(w.balance) || 0]);
+      periodLogs.forEach(l => {
+        logRows.push([formatThaiDate(l.date), st.fullNameNoTitle || st.fullName, st.nickname, l.type === 'IN' ? 'ฝากเข้า' : 'ถอนใช้', Number(l.amount) || 0, l.note || '-', l.by || '-']);
+      });
+    });
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), `สรุปยอด_${periodLbl}`);
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(logRows), 'ประวัติฝากถอน');
+    XLSX.writeFile(wb, `บัญชีค่าขนม_${dm.sheetKey}_${this.walletExportPeriod}_${today}.xlsx`);
+    this.app.toast(`ส่งออกบัญชีค่าขนม (${periodLbl}) เรียบร้อยแล้วค่ะ`, 'success');
+  },
+
+  openRepairSheet() {
+    this.repairDraft = { category: REPAIR_CATS[0], detail: '', urgent: false };
+    this.renderRepairSheet();
+  },
+
+  renderRepairSheet() {
+    const d = this.repairDraft;
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <h3 class="font-display font-bold text-base text-ink">แจ้งซ่อมอาคารหอนอน</h3>
+        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">หมวดหมู่</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${REPAIR_CATS.map(c => `<button type="button" onclick="window.ROLE_DORM.repairDraft.category='${c}';window.ROLE_DORM.renderRepairSheet();" class="px-2.5 py-1.5 rounded-xl font-semibold border ${d.category===c?'bg-brand text-white border-transparent':'bg-canvas text-ink border-line'}">${c}</button>`).join('')}
+          </div>
+        </div>
+        <div>
+          <label class="font-bold text-ink block mb-1">รายละเอียดจุดที่ชำรุด</label>
+          <textarea rows="2" oninput="window.ROLE_DORM.repairDraft.detail=this.value;" placeholder="เช่น หลอดไฟห้องน้ำชั้น 2 ขาด, ก๊อกน้ำอ่างล้างหน้ารั่ว..." class="w-full bg-canvas border border-line rounded-2xl p-3 text-sm outline-none">${esc(d.detail)}</textarea>
+        </div>
+        <label class="flex items-center justify-between p-3 rounded-2xl bg-rose-50/70 border border-rose-200 font-semibold text-rose-900">
+          <span>เร่งด่วน (กระทบความปลอดภัยนักเรียน)</span>
+          <input type="checkbox" ${d.urgent?'checked':''} onchange="window.ROLE_DORM.repairDraft.urgent=this.checked;" class="w-5 h-5 accent-rose-600" />
+        </label>
+      </div>
+      <div class="p-4 bg-white border-t border-line sheet-safe-pb">
+        <button onclick="window.ROLE_DORM.saveRepair()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกรายการแจ้งซ่อม</button>
+      </div>
+    `, false);
+  },
+
+  async saveRepair() {
+    const d = this.repairDraft;
+    if (!d.detail.trim()) return this.app.toast('กรุณากรอกรายละเอียดจุดที่ชำรุดค่ะ', 'error');
+    const cur = [...(this.currentStatusDoc?.repairs || [])];
+    cur.push({
+      id: 'rep_' + Date.now(), date: todayISO(), category: d.category,
+      detail: d.detail.trim(), urgent: Boolean(d.urgent),
+      status: 'รอซ่อม', reporter: this.app.profile?.name || 'ครูหอนอน'
+    });
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { repairs: cur.slice(-50) });
+    this.app.closeSheet(true);
+    this.app.toast('บันทึกรายการแจ้งซ่อมเรียบร้อยแล้วค่ะ', 'success');
+  },
+
+  async updateRepairStatus(repId, nextStatus) {
+    const next = (this.currentStatusDoc?.repairs || []).map(r => r.id === repId ? { ...r, status: nextStatus } : r);
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { repairs: next });
+    this.app.toast(`อัปเดตสถานะเป็น "${nextStatus}" แล้วค่ะ`, 'success');
+  },
+
+  copyRepairsSummary() {
+    const dm = getDorm(this.dormId);
+    const open = (this.currentStatusDoc?.repairs || []).filter(r => r.status !== 'ซ่อมเสร็จแล้ว');
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const lines = [
+      `เรียนผู้บริหาร และฝ่ายอาคารสถานที่`,
+      '',
+      `หอนอน ${dm.full} ขออนุญาตแจ้งรายการซ่อมบำรุงอาคารหอนอน`,
+      `วันที่ ${formatThaiDate(todayISO(), true)} (จำนวน ${open.length} รายการ)`,
+      ''
+    ];
+    if (open.length) {
+      open.forEach((r, i) => lines.push(`${i + 1}. [${r.category}] ${r.detail}${r.urgent ? ' (ด่วน)' : ''} — สถานะ: ${r.status}`));
+    } else {
+      lines.push(`ไม่มีรายการแจ้งซ่อมค้างอยู่${particle}`);
+    }
+    lines.push('', `ขอบคุณ${particle} 🙏🏻`);
+    this.app.copyText(lines.join('\n'));
+  },
+
+  /* ========================================================================
+   * แท็บ 4: ภาพรายงานส่ง LINE (แยกช่วงเช้า / ช่วงเย็น + ล็อกจนกว่าจะยืนยันยอด)
    * ======================================================================== */
   renderReportTab(root) {
     const dm = getDorm(this.dormId);
+    const isMorning = this.reportPeriod === 'morning';
+    const isConfirmed = isMorning ? Boolean(this.draftPub?.confirmedMorning) : Boolean(this.draftPub?.confirmedEvening);
+
     root.innerHTML = `
       <div class="space-y-4 text-xs">
+        <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
+          <button onclick="window.ROLE_DORM.reportPeriod='morning';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${isMorning?'text-white':'text-muted'}" style="${isMorning?`background:${dm.main};`:''}">ภาพรายงานช่วงเช้า</button>
+          <button onclick="window.ROLE_DORM.reportPeriod='evening';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${!isMorning?'text-white':'text-muted'}" style="${!isMorning?`background:${dm.main};`:''}">ภาพรายงานช่วงเย็น</button>
+        </div>
+
+        ${!isConfirmed ? `
+          <section class="bg-amber-50 border-2 border-amber-300 rounded-3xl p-4 shadow-card space-y-2.5 text-amber-950">
+            <p class="font-display font-bold text-sm">ยังไม่ได้ยืนยันยอด${isMorning ? 'รอบเช้า' : 'รอบเย็น'}ค่ะ</p>
+            <p class="leading-relaxed">กรุณากดปุ่ม <b>ยืนยันส่งรายงาน${isMorning ? 'เช้า' : 'เย็น'}</b> ก่อน เพื่อให้ข้อมูลในระบบตรงกับภาพที่จะส่งในกลุ่ม LINE ค่ะ</p>
+            <button onclick="window.ROLE_DORM.period='${isMorning?'morning':'evening'}';window.ROLE_DORM.${isMorning?'morningStep':'eveningStep'}=3;window.ROLE_DORM.tab='daily';window.APP.render();" class="w-full h-11 rounded-2xl bg-amber-600 text-white font-display font-bold text-sm">ไปหน้ายืนยันยอด${isMorning ? 'รอบเช้า' : 'รอบเย็น'}</button>
+          </section>
+        ` : ''}
+
         <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
           <div>
-            <h2 class="font-display font-bold text-base text-ink">บันทึกภาพรายงานประจำวันส่ง LINE</h2>
+            <h2 class="font-display font-bold text-base text-ink">บันทึกภาพรายงาน${isMorning ? 'ช่วงเช้า' : 'ช่วงเย็น'}ส่ง LINE</h2>
             <p class="text-muted">รวมยอดนักเรียน หอ${dm.full} รายชื่อเด็กป่วย/กลับบ้าน และชื่อครูเวรชุดปัจจุบัน</p>
           </div>
           <div class="rounded-2xl border border-line overflow-hidden">${this.buildDormReportCardHTML()}</div>
-          <button onclick="window.ROLE_DORM.downloadReportPng()" class="w-full h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition">
-            <i data-lucide="download" class="w-4 h-4"></i> บันทึกภาพรายงานลงเครื่อง
+          <button onclick="window.ROLE_DORM.downloadReportPng()" ${isConfirmed ? '' : 'disabled'} class="w-full h-12 rounded-2xl font-display font-bold text-sm flex items-center justify-center gap-2 transition ${isConfirmed ? 'bg-emerald-600 text-white active:scale-[0.98]' : 'bg-line text-muted cursor-not-allowed'}">
+            <i data-lucide="${isConfirmed ? 'download' : 'lock'}" class="w-4 h-4"></i> ${isConfirmed ? `บันทึกภาพรายงาน${isMorning?'ช่วงเช้า':'ช่วงเย็น'}ลงเครื่อง` : 'กรุณายืนยันยอดก่อนบันทึกภาพ'}
           </button>
         </section>
       </div>
@@ -2326,24 +2828,28 @@ export const DormRole = {
     const dm = getDorm(this.dormId);
     const counts = this.computeCounts();
     const cfg = this.app.getCfg();
+    const isMorning = this.reportPeriod === 'morning';
+    const tempMap = isMorning ? this.draftPub.morningTemps : this.draftPub.eveningTemps;
+    const feverTh = Number(cfg.feverThreshold) || 37.5;
+    const feverCnt = this.students.filter(st => !isNaN(parseFloat(tempMap?.[st.id])) && parseFloat(tempMap[st.id]) >= feverTh).length;
     const team = resolveActiveDormTeam(this.app.roster, this.dormId, this.dateISO, nowHHMM(), cfg.sundayShiftTime);
     const specialList = this.students.filter(st => {
       const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
-      const t = parseFloat(this.draftPub.morningTemps[st.id]);
-      return s !== 'IN_SCHOOL' || (!isNaN(t) && t >= (Number(cfg.feverThreshold) || 37.5));
+      const t = parseFloat(tempMap?.[st.id]);
+      return s !== 'IN_SCHOOL' || (!isNaN(t) && t >= feverTh);
     });
 
     return `
       <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#1E2530;width:100%;box-sizing:border-box;">
         <div style="background:linear-gradient(145deg,${dm.main},${dm.dark});color:#fff;padding:16px 18px;">
-          <div style="font-size:11px;opacity:.9;">รายงานยอดประจำวัน · ${esc(cfg.schoolName)}</div>
+          <div style="font-size:11px;opacity:.9;">รายงานยอดประจำวัน (${isMorning ? 'ช่วงเช้า' : 'ช่วงเย็น'}) · ${esc(cfg.schoolName)}</div>
           <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:19px;font-weight:700;margin-top:4px;">หอ${dm.full}</div>
           <div style="font-size:12px;opacity:.92;">${formatThaiDate(this.dateISO, true)}</div>
         </div>
         <div style="padding:14px 18px;display:flex;flex-direction:column;gap:10px;font-size:12px;">
           <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center;">
             <div style="background:#F7F6F2;border-radius:10px;padding:8px 4px;"><b style="font-size:17px;color:${dm.main};">${counts.inSchool}</b><div style="font-size:10px;color:#647082;">อยู่ รร.</div></div>
-            <div style="background:#F7F6F2;border-radius:10px;padding:8px 4px;"><b style="font-size:17px;color:#B84343;">${counts.fever}</b><div style="font-size:10px;color:#647082;">มีไข้</div></div>
+            <div style="background:#F7F6F2;border-radius:10px;padding:8px 4px;"><b style="font-size:17px;color:#B84343;">${feverCnt}</b><div style="font-size:10px;color:#647082;">มีไข้</div></div>
             <div style="background:#F7F6F2;border-radius:10px;padding:8px 4px;"><b style="font-size:17px;color:#C86A2B;">${counts.sick+counts.hospital}</b><div style="font-size:10px;color:#647082;">พยบ./รพ.</div></div>
             <div style="background:#F7F6F2;border-radius:10px;padding:8px 4px;"><b style="font-size:17px;color:#647082;">${counts.atHome}</b><div style="font-size:10px;color:#647082;">กลับบ้าน</div></div>
           </div>
@@ -2352,7 +2858,7 @@ export const DormRole = {
               <div style="font-weight:700;margin-bottom:4px;">รายการติดตาม (${specialList.length} คน)</div>
               ${specialList.slice(0, 12).map(st => {
                 const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
-                const t = this.draftPub.morningTemps[st.id];
+                const t = tempMap?.[st.id];
                 const lbl = s === 'AT_HOME' ? 'กลับบ้าน' : s === 'HOSPITAL' ? 'ส่งต่อ รพ.' : s === 'INFIRMARY' ? 'เรือนพยบ.' : `ไข้ ${t}°C`;
                 return `<div>• ${esc(st.nickname)} (${esc(st.className)}) — <b>${lbl}</b></div>`;
               }).join('')}
@@ -2367,6 +2873,9 @@ export const DormRole = {
   },
 
   async downloadReportPng() {
-    await exportCardAsPng(this.buildDormReportCardHTML(), `รายงานหอ_${this.dormId}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
+    const isMorning = this.reportPeriod === 'morning';
+    const isConfirmed = isMorning ? Boolean(this.draftPub?.confirmedMorning) : Boolean(this.draftPub?.confirmedEvening);
+    if (!isConfirmed) return this.app.toast('กรุณากดยืนยันยอดก่อนบันทึกภาพส่ง LINE ค่ะ', 'error');
+    await exportCardAsPng(this.buildDormReportCardHTML(), `รายงานหอ_${this.dormId}_${this.reportPeriod}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
   }
 };
