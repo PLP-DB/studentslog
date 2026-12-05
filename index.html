@@ -90,7 +90,7 @@
     .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
     .safe-pt { padding-top: env(safe-area-inset-top); }
-    .safe-pb { padding-bottom: calc(108px + env(safe-area-inset-bottom)); }
+    .safe-pb { padding-bottom: calc(136px + env(safe-area-inset-bottom)); }
     .safe-pb-bar { padding-bottom: calc(164px + env(safe-area-inset-bottom)); }
     .safe-pb-none { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
     .nav-safe-pb { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
@@ -250,11 +250,11 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays
-    } from './js/shared-utils.js?v=4.9';
-    import { DormRole } from './js/role-dorm.js?v=4.9';
+    } from './js/shared-utils.js?v=4.9.1';
+    import { DormRole } from './js/role-dorm.js?v=4.9.1';
     import { DutyRole } from './js/role-duty.js';
     import { HomeroomRole } from './js/role-homeroom.js';
-    import { NurseRole } from './js/role-nurse.js?v=4.9';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.1';
     import { GovRole } from './js/role-gov.js';
 
     window.ROLE_DORM = DormRole;
@@ -741,7 +741,7 @@
         if (showNav) {
           const curTab = mod ? mod.tab : this.adminTab;
           const navInner = document.getElementById('bottomNavInner');
-          navInner.className = `max-w-md mx-auto bg-[#203A3C] rounded-[28px] px-2 py-1.5 shadow-[0_10px_30px_rgba(32,58,60,0.28)] grid gap-1 pointer-events-auto ${navItems.length === 1 ? 'grid-cols-1' : navItems.length === 2 ? 'grid-cols-2' : navItems.length === 3 ? 'grid-cols-3' : 'grid-cols-4'}`;
+          navInner.className = `max-w-md mx-auto bg-[#203A3C] rounded-[28px] px-2 py-1.5 shadow-[0_10px_30px_rgba(32,58,60,0.28)] grid gap-1 pointer-events-auto ${navItems.length === 1 ? 'grid-cols-1' : navItems.length === 2 ? 'grid-cols-2' : navItems.length === 3 ? 'grid-cols-3' : navItems.length === 5 ? 'grid-cols-5' : 'grid-cols-4'}`;
           navInner.innerHTML = navItems.map(it => {
             const on = curTab === it.id;
             return `
@@ -933,7 +933,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.1</p>
           </div>
         `, false);
       },
