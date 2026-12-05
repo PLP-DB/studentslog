@@ -1,5 +1,5 @@
 /**
- * js/shared-utils.js (v4.9.1)
+ * js/shared-utils.js (v4.9.2)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
  * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
  * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
@@ -7,17 +7,19 @@
 import { FB } from './firebase-core.js';
 
 export const DORMS = [
-  { id: 'chai1', short: 'ชาย 1', sheetKey: 'ชาย1', name: 'พุทธรักษา', full: 'พุทธรักษา (ชาย 1)', main: '#6D4C9E', dark: '#51347B', soft: '#F4F0FA', border: '#DFD5F2' },
-  { id: 'chai2', short: 'ชาย 2', sheetKey: 'ชาย2', name: 'กาสะลอง', full: 'กาสะลอง (ชาย 2)', main: '#2E7DA6', dark: '#1F5C7C', soft: '#EEF7FC', border: '#CBE5F5' },
-  { id: 'chai3', short: 'ชาย 3', sheetKey: 'ชาย3', name: 'ทองปาริชาติ', full: 'ทองปาริชาติ (ชาย 3)', main: '#347A58', dark: '#23573E', soft: '#EFF8F3', border: '#CAE9D8' },
-  { id: 'chai4', short: 'ชาย 4', sheetKey: 'ชาย4', name: 'ราชพฤกษ์', full: 'ราชพฤกษ์ (ชาย 4)', main: '#C86A2B', dark: '#9B4D1A', soft: '#FDF4ED', border: '#F6DAC5' },
-  { id: 'ying1', short: 'หญิง 1', sheetKey: 'หญิง1', name: 'ลีลาวดี', full: 'ลีลาวดี (หญิง 1)', main: '#B84343', dark: '#8E2E2E', soft: '#FDF1F1', border: '#F4D0D0' },
-  { id: 'ying2', short: 'หญิง 2', sheetKey: 'หญิง2', name: 'ศรีตรัง', full: 'ศรีตรัง (หญิง 2)', main: '#B94E7D', dark: '#8F365D', soft: '#FDF1F6', border: '#F4D2E1' }
+  { id: 'chai1', short: 'ชาย 1', sheetKey: 'ชาย1', name: 'พุทธรักษา', full: 'พุทธรักษา (ชาย 1)', main: '#7A5EC2', dark: '#5F46A1', soft: '#F2EFFB', border: '#DDD4F5' },
+  { id: 'chai2', short: 'ชาย 2', sheetKey: 'ชาย2', name: 'กาสะลอง', full: 'กาสะลอง (ชาย 2)', main: '#2B79AE', dark: '#1F5C87', soft: '#EBF5FC', border: '#C7E2F4' },
+  { id: 'chai3', short: 'ชาย 3', sheetKey: 'ชาย3', name: 'ทองปาริชาติ', full: 'ทองปาริชาติ (ชาย 3)', main: '#2B825C', dark: '#1E6144', soft: '#EAF6F0', border: '#C3E5D5' },
+  { id: 'chai4', short: 'ชาย 4', sheetKey: 'ชาย4', name: 'ราชพฤกษ์', full: 'ราชพฤกษ์ (ชาย 4)', main: '#B35C16', dark: '#8C440C', soft: '#FCF2E8', border: '#F2D6BC' },
+  { id: 'ying1', short: 'หญิง 1', sheetKey: 'หญิง1', name: 'ลีลาวดี', full: 'ลีลาวดี (หญิง 1)', main: '#C24656', dark: '#9A313F', soft: '#FCEEEF', border: '#F3CCD1' },
+  { id: 'ying2', short: 'หญิง 2', sheetKey: 'หญิง2', name: 'ศรีตรัง', full: 'ศรีตรัง (หญิง 2)', main: '#B54B80', dark: '#8F3562', soft: '#FBF0F6', border: '#EFCDE0' }
 ];
+
+export const DAY_STUDENT_COLOR = '#64798A';
 
 export const ROLES = [
   { id: 'admin', label: 'ผู้ดูแลระบบ', icon: 'settings', color: '#2C3E50', dark: '#1A2633', soft: '#EEF2F6', border: '#CBD5E1' },
-  { id: 'dorm', label: 'ครูหอนอน', icon: 'home', color: '#6D4C9E', dark: '#51347B', soft: '#F4F0FA', border: '#DFD5F2' },
+  { id: 'dorm', label: 'ครูหอนอน', icon: 'home', color: '#7A5EC2', dark: '#5F46A1', soft: '#F2EFFB', border: '#DDD4F5' },
   { id: 'duty', label: 'ครูเวรประจำวัน', icon: 'clipboard-check', color: '#3B5B8C', dark: '#274066', soft: '#EEF3F9', border: '#D2E0F0' },
   { id: 'sport', label: 'ครูกีฬาปรับพฤติกรรม', icon: 'footprints', color: '#C86A2B', dark: '#9B4D1A', soft: '#FDF4ED', border: '#F6DAC5' },
   { id: 'homeroom', label: 'ครูประจำชั้น', icon: 'book-open', color: '#2D6E6B', dark: '#1E4E4C', soft: '#EDF7F6', border: '#C6E4E2' },

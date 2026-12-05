@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.1 Thai Waterlily Native UI)
+ * js/role-nurse.js (v4.9.2 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - 5 แท็บบน Dark Pill Dock บรรทัดเดียว: คัดกรอง · เรือนพยบ. · เฝ้าระวัง · ประวัติ · สถิติ
  * - แถบวันที่ 7 วัน (วันที่เลือกเป็นพื้นเทาอมฟ้าเต็มช่อง ไม่มีวงกลมขาว) + ปุ่มปฏิทิน
@@ -13,12 +13,12 @@
 import { FB } from './firebase-core.js';
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, ATK_DISEASES, CONTAGIOUS_DISEASES, DEFAULT_SYMPTOMS,
+  DORMS, DAY_STUDENT_COLOR, ATK_DISEASES, CONTAGIOUS_DISEASES, DEFAULT_SYMPTOMS,
   esc, getDorm, todayISO, nowHHMM, addDaysISO, isWeekendISO,
   formatThaiDate, getWeekId, calcParacetamolDose, avatarHTML, exportCardAsPng,
   parseKnownMultiSelect, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet,
-  THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, isHolidayOrWeekend, getWeekDatesISO, isRealAllergy,
+  THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, THAI_MONTHS_SHORT, isHolidayOrWeekend, getWeekDatesISO, isRealAllergy, formatDurationThai,
   normalizeCaseStatus
 } from './shared-utils.js';
 
@@ -58,7 +58,10 @@ export const NurseRole = {
   infirmarySearchOpen: false,
   dashFilter: 'all',       // 'all' | 'care' | 'รอตรวจ' | 'พักสังเกตอาการ' | 'ส่งต่อ' | 'รับกลับแล้ว'
   groupSearchMap: {},
-  closedOpen: false,
+  closedOpenMap: { 'ครูรับกลับแล้ว': false, 'ผู้ปกครองรับกลับแล้ว': false },
+  monthlyStatsCache: {},
+  statsLoading: false,
+  exportingExcel: false,
   weekCaseMap: {},
   _loadedNurseWeek: '',
   syncingToday: false,
@@ -376,10 +379,42 @@ export const NurseRole = {
   filterGlobalInfirmaryDom(qVal) {
     this.infirmarySearch = qVal;
     const q = qVal.trim().toLowerCase();
-    document.querySelectorAll('[data-case-card]').forEach(el => {
-      const hay = el.getAttribute('data-hay') || '';
-      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    const resBox = document.getElementById('nurseGlobalSearchResults');
+    const secWrap = document.getElementById('nurseStatusSectionsWrap');
+    if (!resBox || !secWrap) return;
+
+    if (!q) {
+      resBox.classList.add('hidden');
+      resBox.innerHTML = '';
+      secWrap.classList.remove('hidden');
+      return;
+    }
+
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+    const matched = this.cases.filter(c => {
+      const hay = `${c.nickname || ''} ${c.studentNameNoTitle || ''} ${c.studentName || ''} ${c.className || ''} ${c.symptoms || ''} ${c.service || ''} ${c.note || ''} ${c.status || ''}`.toLowerCase();
+      return hay.includes(q);
     });
+
+    secWrap.classList.add('hidden');
+    resBox.classList.remove('hidden');
+    resBox.innerHTML = `
+      <div class="px-4 py-2.5 bg-[#EBF1F6] flex items-center justify-between gap-2">
+        <span class="font-bold text-sm text-ink tnums">ผลการค้นหา (${matched.length} เคส)</span>
+        <button type="button" onclick="window.ROLE_NURSE.clearGlobalSearch()" class="text-xs font-semibold text-[#3F8897]">ล้างคำค้นหา</button>
+      </div>
+      <div class="divide-y divide-line/60 bg-white">
+        ${matched.map(c => this.renderCaseCardHTML(c, symMaster, '', true)).join('') || '<div class="p-5 text-center text-muted">ไม่พบเคสที่ตรงกับคำค้นหา</div>'}
+      </div>
+    `;
+    if (window.lucide) lucide.createIcons();
+  },
+
+  clearGlobalSearch() {
+    this.infirmarySearch = '';
+    const inp = document.getElementById('nurseGlobalSearchInp');
+    if (inp) inp.value = '';
+    this.filterGlobalInfirmaryDom('');
   },
 
   filterGroupDom(statusKey, qVal) {
@@ -394,8 +429,12 @@ export const NurseRole = {
   },
 
   toggleGroupSearch(statusKey) {
-    if (this.groupSearchMap[statusKey] === undefined) this.groupSearchMap[statusKey] = '';
-    else delete this.groupSearchMap[statusKey];
+    if (this.groupSearchMap[statusKey] === undefined) {
+      this.groupSearchMap[statusKey] = '';
+      if (CLOSED_STATUSES.includes(statusKey)) this.closedOpenMap[statusKey] = true;
+    } else {
+      delete this.groupSearchMap[statusKey];
+    }
     this.app.render();
     if (this.groupSearchMap[statusKey] !== undefined) {
       const inp = document.getElementById(`grpSearchInp_${encodeURIComponent(statusKey)}`);
@@ -434,6 +473,50 @@ export const NurseRole = {
     return btns.length ? `<div class="flex flex-wrap gap-1.5 pt-1">${btns.join('')}</div>` : '';
   },
 
+  renderStatusGroupCardHTML(g, list, symMaster, collapsible = false) {
+    const gKeyEnc = encodeURIComponent(g.key);
+    const gQ = (this.groupSearchMap[g.key] || '').trim().toLowerCase();
+    const showGrpSearch = this.groupSearchMap[g.key] !== undefined;
+    const isExpanded = !collapsible || this.dashFilter === 'รับกลับแล้ว' || Boolean(this.closedOpenMap[g.key]) || showGrpSearch;
+
+    return `
+      <section class="soft-card overflow-hidden">
+        <div class="px-3.5 py-2.5 flex items-center justify-between gap-2" style="background:${g.barBg};color:${g.barText};">
+          <div class="flex items-center gap-2 min-w-0 flex-1 ${collapsible ? 'cursor-pointer' : ''}" ${collapsible ? `onclick="window.ROLE_NURSE.closedOpenMap['${esc(g.key)}']=!window.ROLE_NURSE.closedOpenMap['${esc(g.key)}'];window.APP.render();"` : ''}>
+            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.dot};"></span>
+            <h3 class="font-bold text-sm shrink-0">${g.label}</h3>
+            <span class="px-2 py-0.5 rounded-full bg-white/75 text-xs font-bold tnums shrink-0">${list.length}</span>
+            ${showGrpSearch ? `
+              <input id="grpSearchInp_${gKeyEnc}" type="text" value="${esc(this.groupSearchMap[g.key] || '')}" onclick="event.stopPropagation()" oninput="window.ROLE_NURSE.filterGroupDom('${esc(g.key)}',this.value)" placeholder="ค้นหาในกลุ่ม..." class="flex-1 min-w-0 h-7 bg-white/85 rounded-xl px-2.5 text-xs text-ink outline-none" />
+            ` : ''}
+          </div>
+          <div class="flex items-center gap-0.5 shrink-0">
+            <button type="button" onclick="window.ROLE_NURSE.toggleGroupSearch('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="ค้นหาในกลุ่มนี้">
+              <i data-lucide="${showGrpSearch ? 'x' : 'search'}" class="w-4 h-4"></i>
+            </button>
+            <button type="button" onclick="window.ROLE_NURSE.copyStatusGroupText('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="คัดลอก">
+              <i data-lucide="copy" class="w-4 h-4"></i>
+            </button>
+            <button type="button" onclick="window.ROLE_NURSE.downloadStatusGroupPng('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="บันทึกภาพ">
+              <i data-lucide="image" class="w-4 h-4"></i>
+            </button>
+            ${collapsible ? `
+              <button type="button" onclick="window.ROLE_NURSE.closedOpenMap['${esc(g.key)}']=!window.ROLE_NURSE.closedOpenMap['${esc(g.key)}'];window.APP.render();" class="w-8 h-8 rounded-xl hover:bg-black/5 text-muted flex items-center justify-center">
+                <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4"></i>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+
+        ${isExpanded ? `
+          <div id="groupCards_${gKeyEnc}" class="divide-y divide-line/60 bg-white">
+            ${list.map(c => this.renderCaseCardHTML(c, symMaster, gQ)).join('') || `<div class="p-4 text-center text-muted">ไม่มีเคสในสถานะ${g.label}</div>`}
+          </div>
+        ` : ''}
+      </section>
+    `;
+  },
+
   renderInfirmaryTab(root) {
     const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
     const careCases = this.cases.filter(c => Boolean((c.continuousCare || '').trim()) && !CLOSED_STATUSES.includes(c.status));
@@ -441,17 +524,12 @@ export const NurseRole = {
     const obsCnt = this.cases.filter(c => c.status === 'พักสังเกตอาการ').length;
     const referCnt = this.cases.filter(c => ['รอส่งต่อบ้าน', 'รอส่งต่อ รพ.'].includes(c.status)).length;
     const closedCnt = this.cases.filter(c => CLOSED_STATUSES.includes(c.status)).length;
-    const monthTotal = this.monthlyStatsDoc?.totalCases ?? this.cases.length;
+    const curMonthKey = this.dateISO.slice(0, 7);
+    const curMonthDoc = this.monthlyStatsCache[curMonthKey] || this.monthlyStatsDoc;
+    const monthTotal = curMonthDoc?.totalVisits ?? curMonthDoc?.totalCases ?? this.cases.length;
 
     const globalQ = (this.infirmarySearch || '').trim().toLowerCase();
-    const matchesGlobal = (c) => {
-      if (!globalQ) return true;
-      const hay = `${c.nickname || ''} ${c.studentNameNoTitle || ''} ${c.studentName || ''} ${c.className || ''} ${c.symptoms || ''} ${c.service || ''} ${c.note || ''}`.toLowerCase();
-      return hay.includes(globalQ);
-    };
-
     const filteredAll = this.cases.filter(c => {
-      if (!matchesGlobal(c)) return false;
       if (this.dashFilter === 'care') return Boolean((c.continuousCare || '').trim()) && !CLOSED_STATUSES.includes(c.status);
       if (this.dashFilter === 'ส่งต่อ') return ['รอส่งต่อบ้าน', 'รอส่งต่อ รพ.'].includes(c.status);
       if (this.dashFilter === 'รับกลับแล้ว') return CLOSED_STATUSES.includes(c.status);
@@ -470,10 +548,7 @@ export const NurseRole = {
     const groupsToShow = this.dashFilter === 'รับกลับแล้ว'
       ? []
       : ACTIVE_STATUSES.filter(g => this.dashFilter === 'all' || this.dashFilter === g.key || (this.dashFilter === 'ส่งต่อ' && ['รอส่งต่อบ้าน', 'รอส่งต่อ รพ.'].includes(g.key)));
-    const closedCases = (this.dashFilter === 'all' || this.dashFilter === 'รับกลับแล้ว')
-      ? filteredAll.filter(c => CLOSED_STATUSES.includes(c.status))
-      : [];
-    const showClosedExpanded = this.closedOpen || this.dashFilter === 'รับกลับแล้ว';
+    const showClosedGroups = (this.dashFilter === 'all' || this.dashFilter === 'รับกลับแล้ว');
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
@@ -522,98 +597,64 @@ export const NurseRole = {
           </div>
         </section>
 
-        <!-- Section ดูแลต่อเนื่อง / เฝ้าระวัง เด่นบนสุด (มีคัดลอก/บันทึกภาพ ไม่มีปุ่ม Action เคส) -->
-        ${careCases.length ? `
-          <section class="soft-card overflow-hidden">
-            <div class="px-4 py-2.5 bg-[#EDE6FA] flex items-center justify-between gap-2">
-              <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2.5 h-2.5 rounded-full bg-[#7C3AED] shrink-0"></span>
-                <h2 class="font-bold text-sm text-ink truncate">ดูแลต่อเนื่อง / เฝ้าระวัง (${careCases.length})</h2>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button type="button" onclick="window.ROLE_NURSE.copyCareListText()" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="คัดลอก">
-                  <i data-lucide="copy" class="w-4 h-4"></i>
-                </button>
-                <button type="button" onclick="window.ROLE_NURSE.downloadCareListPng()" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="บันทึกภาพ">
-                  <i data-lucide="image" class="w-4 h-4"></i>
-                </button>
-              </div>
-            </div>
-            <div class="divide-y divide-line/60 bg-white">
-              ${careCases.map(c => {
-                const { st, houseBadge } = this.getStudentMetaForCase(c);
-                return `
-                  <div class="p-3.5 flex items-center gap-2.5">
-                    ${avatarHTML(st, 'sm')}
-                    <div class="min-w-0">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <b class="text-sm text-ink truncate">${esc(st.nickname || '-')}</b>
-                        <span class="text-muted">${esc(st.className || '')}</span>
-                        ${houseBadge}
-                      </div>
-                      <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
-                      <p class="text-rose-700 font-semibold mt-0.5">${esc(c.continuousCare)}</p>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </section>
-        ` : ''}
+        <!-- กล่องผลการค้นหาด้านบนสุด (โผล่ทันทีเมื่อพิมพ์ค้นหาบน Dashboard) -->
+        <section id="nurseGlobalSearchResults" class="soft-card overflow-hidden hidden"></section>
 
-        <!-- กลุ่มสถานะ: รวมแถบหัวข้อกับการ์ดเด็กอยู่ใน soft-card เดียวกัน โค้งมนและเงาบาลานซ์ -->
-        ${groupsToShow.map(g => {
-          const list = filteredAll.filter(c => c.status === g.key);
-          const gKeyEnc = encodeURIComponent(g.key);
-          const gQ = (this.groupSearchMap[g.key] || '').trim().toLowerCase();
-          const showGrpSearch = this.groupSearchMap[g.key] !== undefined;
-
-          return `
+        <!-- กลุ่มสถานะทั้งหมด -->
+        <div id="nurseStatusSectionsWrap" class="space-y-4">
+          ${careCases.length ? `
             <section class="soft-card overflow-hidden">
-              <div class="px-3.5 py-2.5 flex items-center justify-between gap-2" style="background:${g.barBg};color:${g.barText};">
-                <div class="flex items-center gap-2 min-w-0 flex-1">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.dot};"></span>
-                  <h3 class="font-bold text-sm shrink-0">${g.label}</h3>
-                  <span class="px-2 py-0.5 rounded-full bg-white/75 text-xs font-bold tnums shrink-0">${list.length}</span>
-                  ${showGrpSearch ? `
-                    <input id="grpSearchInp_${gKeyEnc}" type="text" value="${esc(this.groupSearchMap[g.key] || '')}" oninput="window.ROLE_NURSE.filterGroupDom('${esc(g.key)}',this.value)" placeholder="ค้นหาในกลุ่ม..." class="flex-1 min-w-0 h-7 bg-white/80 rounded-xl px-2.5 text-xs text-ink outline-none" />
-                  ` : ''}
+              <div class="px-4 py-2.5 bg-[#EDE6FA] flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2.5 h-2.5 rounded-full bg-[#7C3AED] shrink-0"></span>
+                  <h2 class="font-bold text-sm text-ink truncate">ดูแลต่อเนื่อง / เฝ้าระวัง (${careCases.length})</h2>
                 </div>
-                <div class="flex items-center gap-0.5 shrink-0">
-                  <button type="button" onclick="window.ROLE_NURSE.toggleGroupSearch('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="ค้นหาในกลุ่มนี้">
-                    <i data-lucide="${showGrpSearch ? 'x' : 'search'}" class="w-4 h-4"></i>
-                  </button>
-                  <button type="button" onclick="window.ROLE_NURSE.copyStatusGroupText('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="คัดลอก">
+                <div class="flex items-center gap-1 shrink-0">
+                  <button type="button" onclick="window.ROLE_NURSE.copyCareListText()" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="คัดลอก">
                     <i data-lucide="copy" class="w-4 h-4"></i>
                   </button>
-                  <button type="button" onclick="window.ROLE_NURSE.downloadStatusGroupPng('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="บันทึกภาพ">
+                  <button type="button" onclick="window.ROLE_NURSE.downloadCareListPng()" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="บันทึกภาพ">
                     <i data-lucide="image" class="w-4 h-4"></i>
                   </button>
                 </div>
               </div>
-
-              <div id="groupCards_${gKeyEnc}" class="divide-y divide-line/60 bg-white">
-                ${list.map(c => this.renderCaseCardHTML(c, symMaster, gQ)).join('') || `<div class="p-4 text-center text-muted">ไม่มีเคสในสถานะ${g.label}</div>`}
+              <div class="divide-y divide-line/60 bg-white">
+                ${careCases.map(c => {
+                  const { st, houseBadge } = this.getStudentMetaForCase(c);
+                  return `
+                    <div class="p-3.5 flex items-center gap-2.5">
+                      ${avatarHTML(st, 'sm')}
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <b class="text-sm text-ink truncate">${esc(st.nickname || '-')}</b>
+                          <span class="text-muted">${esc(st.className || '')}</span>
+                          ${houseBadge}
+                        </div>
+                        <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
+                        <p class="text-rose-700 font-semibold mt-0.5">${esc(c.continuousCare)}</p>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
               </div>
             </section>
-          `;
-        }).join('')}
+          ` : ''}
 
-        <!-- กลุ่มรับกลับแล้ว (รวมครูรับกลับ + ผู้ปกครองรับกลับ) -->
-        ${closedCases.length ? `
-          <section class="soft-card overflow-hidden">
-            <button type="button" onclick="window.ROLE_NURSE.closedOpen=!window.ROLE_NURSE.closedOpen;window.APP.render();" class="w-full bg-[#EBF1F6] px-4 py-3 flex items-center justify-between text-ink font-bold text-xs">
-              <span class="flex items-center gap-2 tnums"><span class="w-2.5 h-2.5 rounded-full bg-slate-500"></span>รับกลับแล้ว (${closedCases.length})</span>
-              <i data-lucide="${showClosedExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-muted"></i>
-            </button>
-            ${showClosedExpanded ? `<div class="divide-y divide-line/60 bg-white">${closedCases.map(c => this.renderCaseCardHTML(c, symMaster, '')).join('')}</div>` : ''}
-          </section>
-        ` : ''}
+          ${groupsToShow.map(g => this.renderStatusGroupCardHTML(g, filteredAll.filter(c => c.status === g.key), symMaster, false)).join('')}
+
+          ${showClosedGroups ? CLOSED_STATUS_META.map(g => {
+            const list = filteredAll.filter(c => c.status === g.key);
+            if (!list.length && this.dashFilter !== 'รับกลับแล้ว') return '';
+            return this.renderStatusGroupCardHTML(g, list, symMaster, true);
+          }).join('') : ''}
+        </div>
       </div>
     `;
+
+    if (globalQ) this.filterGlobalInfirmaryDom(this.infirmarySearch);
   },
 
-  renderCaseCardHTML(c, symMaster, localQ = '') {
+  renderCaseCardHTML(c, symMaster, localQ = '', showStatusBadge = false) {
     const { st, houseBadge } = this.getStudentMetaForCase(c);
     const syms = parseKnownMultiSelect(c.symptoms, symMaster);
     const careList = parseKnownMultiSelect(c.careActions, CARE_OPTIONS);
@@ -644,6 +685,7 @@ export const NurseRole = {
         </div>
 
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted tnums">
+          ${showStatusBadge ? `<span class="px-2 py-0.5 rounded-full bg-[#EBF1F6] text-ink font-semibold">${esc(c.status || '-')}</span>` : ''}
           <span>${esc(c.time || '-')} น.${c.closedTime ? ` – ${esc(c.closedTime)} น.` : ''}</span>
           ${c.referrer ? `<span>· ผู้ส่งต่อ: ${esc(c.referrer)}</span>` : ''}
           ${c.temp ? `<span class="text-rose-700 font-semibold">· ${esc(c.temp)}°C</span>` : ''}
@@ -1911,7 +1953,10 @@ export const NurseRole = {
   },
 
   /* ========================================================================
-   * แท็บ 5: สถิติและยา (SAR + ระยะเวลาดูแลเคส + Peak Hours + กินยา/นอน)
+   * แท็บ 5: สถิติ และ การกินยาและนอน
+   * - Optimized Firebase Reads: อ่านเฉพาะเอกสารสรุปรายเดือน (infirmaryMonthlyStats/{YYYY-MM})
+   *   รายเดือน = 1 Read · รายภาคเรียน = 6 Reads · รายปี = <=12 Reads · แคชซ้ำ = 0 Reads
+   * - ดึงเคสรายตัวจาก infirmaryCases เฉพาะตอนกดส่งออก Excel (On-Demand)
    * ======================================================================== */
   getStatsMonthKey() {
     const yCE = (Number(this.statsYearBE) || 2569) - 543;
@@ -1919,47 +1964,195 @@ export const NurseRole = {
     return `${yCE}-${mStr}`;
   },
 
-  getStatsRangeISO() {
+  getPeriodMonthKeys() {
     const yCE = (Number(this.statsYearBE) || 2569) - 543;
     if (this.statsGranularity === 'month') {
-      const mk = this.getStatsMonthKey();
-      const [yy, mm] = mk.split('-').map(Number);
-      const lastDay = new Date(yy, mm, 0).getDate();
-      return { start: `${mk}-01`, end: `${mk}-${String(lastDay).padStart(2, '0')}`, label: `${THAI_MONTHS_FULL[mm - 1]} ${this.statsYearBE}` };
+      return [this.getStatsMonthKey()];
     }
     if (this.statsGranularity === 'term') {
       if (this.statsTerm === '1') {
-        return { start: `${yCE}-05-01`, end: `${yCE}-10-15`, label: `ภาคเรียนที่ 1 · ${this.statsYearBE}` };
+        return [5, 6, 7, 8, 9, 10].map(m => `${yCE}-${String(m).padStart(2, '0')}`);
       }
-      return { start: `${yCE}-11-01`, end: `${yCE + 1}-03-31`, label: `ภาคเรียนที่ 2 · ${this.statsYearBE}` };
+      return [
+        `${yCE}-11`, `${yCE}-12`,
+        `${yCE + 1}-01`, `${yCE + 1}-02`, `${yCE + 1}-03`, `${yCE + 1}-04`
+      ];
     }
-    return { start: `${yCE}-01-01`, end: `${yCE}-12-31`, label: `ปีการศึกษา ${this.statsYearBE}` };
+    // รายปีการศึกษา (พ.ค. ปีนี้ – เม.ย. ปีถัดไป)
+    return [
+      ...[5, 6, 7, 8, 9, 10, 11, 12].map(m => `${yCE}-${String(m).padStart(2, '0')}`),
+      ...[1, 2, 3, 4].map(m => `${yCE + 1}-${String(m).padStart(2, '0')}`)
+    ];
   },
 
-  async loadStatsForCurrentPeriod() {
-    const mk = this.getStatsMonthKey();
-    this.monthlyStatsMonthKey = mk;
-    try {
-      this.monthlyStatsDoc = await FB.getDocOnce(['infirmaryMonthlyStats', mk]).catch(() => null);
-    } catch (_) {
-      this.monthlyStatsDoc = null;
+  getStatsRangeISO() {
+    const yms = this.getPeriodMonthKeys();
+    const firstYm = yms[0];
+    const lastYm = yms[yms.length - 1];
+    const [ly, lm] = lastYm.split('-').map(Number);
+    const lastDay = new Date(ly, lm, 0).getDate();
+    const label = this.statsGranularity === 'month'
+      ? `${THAI_MONTHS_FULL[this.statsMonthIdx]} ${this.statsYearBE}`
+      : this.statsGranularity === 'term'
+        ? `ภาคเรียนที่ ${this.statsTerm} ปีการศึกษา ${this.statsYearBE}`
+        : `ปีการศึกษา ${this.statsYearBE}`;
+    return { start: `${firstYm}-01`, end: `${lastYm}-${String(lastDay).padStart(2, '0')}`, label };
+  },
+
+  async loadStatsForCurrentPeriod(forceRefresh = false) {
+    const yms = this.getPeriodMonthKeys();
+    const missing = forceRefresh ? yms : yms.filter(ym => !this.monthlyStatsCache[ym]);
+    if (missing.length) {
+      this.statsLoading = true;
+      if (this.tab === 'stats') this.app.render();
+      const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+
+      await Promise.all(missing.map(async ym => {
+        try {
+          let data = typeof FB.getMonthlyStatsCached === 'function'
+            ? await FB.getMonthlyStatsCached(ym, forceRefresh)
+            : await FB.getDocOnce(['infirmaryMonthlyStats', ym]);
+          if (!data && forceRefresh && typeof FB.recomputeMonthlyStatsForMonth === 'function') {
+            data = await FB.recomputeMonthlyStatsForMonth(ym, symMaster);
+          }
+          this.monthlyStatsCache[ym] = data || { ym, _empty: true };
+        } catch (_) {
+          this.monthlyStatsCache[ym] = { ym, _empty: true };
+        }
+      }));
+      this.statsLoading = false;
     }
 
-    if (!this._allMonthlyStatsLoaded && this.statsGranularity !== 'month') {
-      try {
-        const snap = await getDocs(collection(FB.db, 'infirmaryMonthlyStats'));
-        this.allMonthlyStatsList = snap.docs.map(d => ({ id: d.id, ...(d.data() || {}) }));
-        this._allMonthlyStatsLoaded = true;
-      } catch (_) {
-        this.allMonthlyStatsList = [];
-      }
-    }
+    const curYm = this.getStatsMonthKey();
+    this.monthlyStatsMonthKey = curYm;
+    this.monthlyStatsDoc = this.monthlyStatsCache[curYm] || null;
 
     if (this.tab === 'stats') {
       this.app.render();
       if (this.statsSubTab === 'sar') this.renderSarCharts();
       else this.loadMedsAndSleepStats();
     }
+  },
+
+  aggregateStatsForPeriod() {
+    const yms = this.getPeriodMonthKeys();
+    const holidays = this.app.getCfg().holidays || [];
+    const dormIds = [...DORMS.map(d => d.id), 'day'];
+    const dormCnt = {};
+    dormIds.forEach(id => { dormCnt[id] = 0; });
+    const symCnt = {};
+    const diseaseCounts = {};
+    const peakHours = { morning: 0, lateMorning: 0, noon: 0, afternoon: 0, afterHours: 0 };
+    const freqMap = {};
+    const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referDurationTotalMins: 0, referDurationCount: 0 };
+
+    let totalVisits = 0, uniqueSum = 0;
+    let workDayVisits = 0, workDaysWithData = 0, totalCalendarWorkdays = 0;
+    let holidayVisits = 0, holidaysWithData = 0, totalCalendarHolidays = 0;
+    let peakDayCount = 0, peakDayISO = '';
+
+    const monthlySeries = yms.map(ym => {
+      const [yy, mm] = ym.split('-').map(Number);
+      const row = { ym, label: `${THAI_MONTHS_SHORT[mm - 1]} ${String(yy + 543).slice(-2)}`, counts: {} };
+      dormIds.forEach(id => { row.counts[id] = 0; });
+      return row;
+    });
+
+    yms.forEach((ym, mIdx) => {
+      const [yy, mm] = ym.split('-').map(Number);
+      const dLen = new Date(yy, mm, 0).getDate();
+      for (let d = 1; d <= dLen; d++) {
+        const iso = `${ym}-${String(d).padStart(2, '0')}`;
+        if (isHolidayOrWeekend(iso, holidays)) totalCalendarHolidays++;
+        else totalCalendarWorkdays++;
+      }
+
+      const stDoc = this.monthlyStatsCache[ym];
+      if (!stDoc || stDoc._empty) return;
+
+      totalVisits += (stDoc.totalVisits ?? stDoc.totalCases ?? 0);
+      uniqueSum += (stDoc.uniqueCount || 0);
+
+      dormIds.forEach(id => {
+        const v = stDoc.dormCnt?.[id] || 0;
+        dormCnt[id] += v;
+        monthlySeries[mIdx].counts[id] = v;
+      });
+
+      Object.entries(stDoc.symCnt || {}).forEach(([k, v]) => {
+        const ck = String(k || '').replace(/[\[\]"'“”‘’\x60´]/g, '').replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '').trim();
+        if (!ck || ck === '-') return;
+        symCnt[ck] = (symCnt[ck] || 0) + v;
+      });
+
+      Object.entries(stDoc.diseaseCounts || {}).forEach(([k, v]) => {
+        diseaseCounts[k] = (diseaseCounts[k] || 0) + v;
+      });
+
+      Object.keys(peakHours).forEach(k => {
+        peakHours[k] += (stDoc.peakHours?.[k] || 0);
+      });
+
+      (stDoc.frequentVisitors || []).forEach(fv => {
+        const key = fv.id || fv.name;
+        if (!freqMap[key]) freqMap[key] = { ...fv, count: 0 };
+        freqMap[key].count += (fv.count || 0);
+      });
+
+      const r = stDoc.refStats || {};
+      refStats.opd += (r.opd || 0);
+      refStats.dormCare += (r.dormCare || 0);
+      refStats.admit += (r.admit || 0);
+      refStats.refer += (r.refer || 0);
+      refStats.home += (r.home || 0);
+      refStats.referDurationTotalMins += (r.referDurationTotalMins || 0);
+      refStats.referDurationCount += (r.referDurationCount || 0);
+
+      for (let d = 1; d <= dLen; d++) {
+        let dayCnt = Array.isArray(stDoc.dailyTotal) ? (stDoc.dailyTotal[d - 1] || 0) : 0;
+        if (!Array.isArray(stDoc.dailyTotal) && stDoc.dailyStack) {
+          dormIds.forEach(id => { dayCnt += (stDoc.dailyStack[id]?.[d - 1] || 0); });
+        }
+        if (dayCnt > 0) {
+          const iso = `${ym}-${String(d).padStart(2, '0')}`;
+          if (dayCnt > peakDayCount) { peakDayCount = dayCnt; peakDayISO = iso; }
+          if (isHolidayOrWeekend(iso, holidays)) {
+            holidayVisits += dayCnt;
+            holidaysWithData++;
+          } else {
+            workDayVisits += dayCnt;
+            workDaysWithData++;
+          }
+        }
+      }
+    });
+
+    const topStuObj = Object.values(freqMap).sort((a, b) => b.count - a.count)[0] || null;
+    const peakDayLabel = peakDayISO ? `${formatThaiDate(peakDayISO)} (${peakDayCount} ครั้ง)` : '-';
+    const topStudentLabel = topStuObj ? `${topStuObj.name} (${topStuObj.className || '-'} · ${topStuObj.count} ครั้ง)` : '-';
+    const refAvgMins = refStats.referDurationCount ? Math.round(refStats.referDurationTotalMins / refStats.referDurationCount) : 0;
+
+    return {
+      yms,
+      totalVisits,
+      uniqueCount: uniqueSum,
+      dormCnt,
+      symCnt,
+      diseaseCounts,
+      peakHours,
+      refStats,
+      refAvgMins,
+      workDayVisits,
+      workDaysWithData,
+      totalCalendarWorkdays,
+      holidayVisits,
+      holidaysWithData,
+      totalCalendarHolidays,
+      peakDayLabel,
+      topStudentLabel,
+      monthlySeries,
+      singleDoc: yms.length === 1 ? (this.monthlyStatsCache[yms[0]] || null) : null
+    };
   },
 
   async loadMedsAndSleepStats() {
@@ -1981,104 +2174,39 @@ export const NurseRole = {
     if (this.tab === 'stats' && this.statsSubTab === 'meds') this.app.render();
   },
 
-  computeCaseDurations(casesList) {
-    const toMin = (hhmm) => {
-      if (!hhmm || !/^\d{2}:\d{2}$/.test(hhmm)) return null;
-      const [h, m] = hhmm.split(':').map(Number);
-      return h * 60 + m;
-    };
-    const buckets = { roundTrip: [], stayIn: [], referral: [], afterHours: [] };
-    let totalMinAll = 0, totalMinOffHours = 0;
-
-    casesList.forEach(c => {
-      const sM = toMin(c.time);
-      const eM = toMin(c.closedTime);
-      let dur = null;
-      if (sM !== null && eM !== null) {
-        const diff = eM >= sM ? (eM - sM) : (1440 - sM + eM);
-        if (diff > 0 && diff <= 1440) {
-          dur = diff;
-          totalMinAll += diff;
-          const isOff = (c.time < '08:00' || c.time >= '16:30' || isWeekendISO(c.date || this.dateISO));
-          if (isOff) totalMinOffHours += diff;
-        }
-      }
-      const care = Array.isArray(c.careActions) ? c.careActions : [];
-      if (dur !== null) {
-        if (c.status === 'รอส่งต่อ รพ.' || care.some(x => x.startsWith('ส่งต่อโรงพยาบาล'))) buckets.referral.push(dur);
-        else if (c.status === 'พักสังเกตอาการ' || care.includes('นอนเรือนพยาบาล')) buckets.stayIn.push(dur);
-        else if (care.includes('ไป-กลับเรือนพยาบาล') || CLOSED_STATUSES.includes(c.status)) buckets.roundTrip.push(dur);
-        if (c.time < '08:00' || c.time >= '16:30' || isWeekendISO(c.date || this.dateISO)) buckets.afterHours.push(dur);
-      }
-    });
-
-    const fmtAvg = (arr) => {
-      if (!arr.length) return '-';
-      const avg = Math.round(arr.reduce((a, b) => a + b, 0) / arr.length);
-      if (avg < 60) return `${avg} น.`;
-      const h = Math.floor(avg / 60), m = avg % 60;
-      return m ? `${h} ชม. ${m} น.` : `${h} ชม.`;
-    };
-    const fmtHours = (mins) => `${(mins / 60).toFixed(1)} ชม.`;
-
-    return {
-      totalHours: fmtHours(totalMinAll),
-      offHours: fmtHours(totalMinOffHours),
-      inHours: fmtHours(Math.max(0, totalMinAll - totalMinOffHours)),
-      avgRoundTrip: fmtAvg(buckets.roundTrip),
-      avgStayIn: fmtAvg(buckets.stayIn),
-      avgReferral: fmtAvg(buckets.referral),
-      avgAfterHours: fmtAvg(buckets.afterHours)
-    };
-  },
-
   renderStatsTab(root) {
     const range = this.getStatsRangeISO();
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
     const isMonth = this.statsGranularity === 'month';
-    const statDoc = isMonth ? this.monthlyStatsDoc : null;
+    const agg = this.aggregateStatsForPeriod();
 
-    const workVisits = statDoc?.workdayVisits ?? this.cases.length;
-    const holVisits = statDoc?.holidayVisits ?? 0;
-    const workDays = Math.max(1, statDoc?.workdaysCount ?? 1);
-    const holDays = Math.max(1, statDoc?.holidaysCount ?? 0);
-    const avgWorkOpen = (workVisits / workDays).toFixed(2);
-    const avgHolOpen = statDoc?.holidaysCount ? (holVisits / holDays).toFixed(2) : '0.00';
-
-    const topDay = statDoc?.peakDay || (this.cases.length ? `${formatThaiDate(this.dateISO)} (${this.cases.length} ครั้ง)` : '-');
-    const topStu = statDoc?.topStudent || (this.cases[0] ? `${this.cases[0].nickname || this.cases[0].studentNameNoTitle} (${this.cases[0].className || '-'})` : '-');
-    const durStats = this.computeCaseDurations(this.cases);
+    const avgWorkOpen = agg.workDaysWithData ? (agg.workDayVisits / agg.workDaysWithData).toFixed(2) : '0.00';
+    const avgHolOpen = agg.holidaysWithData ? (agg.holidayVisits / agg.holidaysWithData).toFixed(2) : '0.00';
+    const avgWorkAll = agg.totalCalendarWorkdays ? (agg.workDayVisits / agg.totalCalendarWorkdays).toFixed(2) : '0.00';
+    const avgHolAll = agg.totalCalendarHolidays ? (agg.holidayVisits / agg.totalCalendarHolidays).toFixed(2) : '0.00';
 
     const peakSlots = [
-      { lbl: 'เช้า', sub: '06-09', cnt: this.cases.filter(c => c.time && c.time < '09:00').length },
-      { lbl: 'สาย', sub: '09-12', cnt: this.cases.filter(c => c.time && c.time >= '09:00' && c.time < '12:00').length },
-      { lbl: 'เที่ยง', sub: '12-14', cnt: this.cases.filter(c => c.time && c.time >= '12:00' && c.time < '14:00').length },
-      { lbl: 'บ่าย', sub: '14-17', cnt: this.cases.filter(c => c.time && c.time >= '14:00' && c.time < '17:00').length },
-      { lbl: 'นอกเวลา', sub: '17+', cnt: this.cases.filter(c => c.time && c.time >= '17:00').length }
+      { lbl: 'เช้า', sub: '06.00-09.00', cnt: agg.peakHours.morning || 0 },
+      { lbl: 'สาย', sub: '09.00-12.00', cnt: agg.peakHours.lateMorning || 0 },
+      { lbl: 'เที่ยง', sub: '12.00-14.00', cnt: agg.peakHours.noon || 0 },
+      { lbl: 'บ่าย', sub: '14.00-17.00', cnt: agg.peakHours.afternoon || 0 },
+      { lbl: 'นอกเวลา', sub: 'หลัง 17.00', cnt: agg.peakHours.afterHours || 0 }
     ];
     const maxPeak = Math.max(1, ...peakSlots.map(p => p.cnt));
 
-    const symCounts = {};
-    this.cases.forEach(c => {
-      parseKnownMultiSelect(c.symptoms, symMaster).forEach(s => { symCounts[s] = (symCounts[s] || 0) + 1; });
-    });
-    const topSymRows = Object.entries(symCounts).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const topSymRows = Object.entries(agg.symCnt).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const maxSymCnt = Math.max(1, ...topSymRows.map(x => x[1]));
 
-    const careCounts = {
-      roundTrip: this.cases.filter(c => (c.careActions || []).includes('ไป-กลับเรือนพยาบาล')).length,
-      nightDorm: this.cases.filter(c => (c.careActions || []).includes('ดูอาการที่เรือนนอน (วันหยุด, ยามวิกาล)')).length,
-      stayIn: this.cases.filter(c => (c.careActions || []).includes('นอนเรือนพยาบาล')).length,
-      sendHome: this.cases.filter(c => (c.careActions || []).includes('ส่งกลับบ้าน')).length,
-      referHosp: this.cases.filter(c => c.status === 'รอส่งต่อ รพ.' || (c.careActions || []).some(x => x.startsWith('ส่งต่อโรงพยาบาล'))).length
-    };
-
-    const pathogenItems = this.pathogenLogs.filter(p => (p.date || '') >= range.start && (p.date || '') <= range.end);
+    const pathogenMap = { ...agg.diseaseCounts };
+    this.pathogenLogs.filter(p => (p.date || '') >= range.start && (p.date || '') <= range.end).forEach(p => {
+      const arr = p.diseases || (p.pathogen ? [p.pathogen] : []);
+      arr.forEach(d => { if (!pathogenMap[d]) pathogenMap[d] = 0; pathogenMap[d] = Math.max(pathogenMap[d], 1); });
+    });
+    const pathogenEntries = Object.entries(pathogenMap).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-          <button type="button" onclick="window.ROLE_NURSE.statsSubTab='sar';window.APP.render();window.ROLE_NURSE.renderSarCharts();" class="py-2 rounded-xl font-bold transition ${this.statsSubTab==='sar'?'bg-white text-ink shadow-2xs':'text-muted'}">สถิติ & SAR</button>
+          <button type="button" onclick="window.ROLE_NURSE.statsSubTab='sar';window.APP.render();window.ROLE_NURSE.renderSarCharts();" class="py-2 rounded-xl font-bold transition ${this.statsSubTab==='sar'?'bg-white text-ink shadow-2xs':'text-muted'}">สถิติ</button>
           <button type="button" onclick="window.ROLE_NURSE.statsSubTab='meds';window.ROLE_NURSE.loadMedsAndSleepStats();window.APP.render();" class="py-2 rounded-xl font-bold transition ${this.statsSubTab==='meds'?'bg-white text-ink shadow-2xs':'text-muted'}">การกินยาและนอน</button>
         </div>
 
@@ -2091,146 +2219,134 @@ export const NurseRole = {
               }).join('')}
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-1.5">
               ${this.statsGranularity === 'month' ? `
                 <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
                   ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.statsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-24 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none tnums" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center" />
               ` : this.statsGranularity === 'term' ? `
                 <select onchange="window.ROLE_NURSE.statsTerm=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
                   <option value="1" ${this.statsTerm==='1'?'selected':''}>ภาคเรียนที่ 1</option>
                   <option value="2" ${this.statsTerm==='2'?'selected':''}>ภาคเรียนที่ 2</option>
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-24 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none tnums" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center" />
               ` : `
                 <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none tnums" />
               `}
-              <button type="button" onclick="window.ROLE_NURSE.exportNurseExcel()" class="shrink-0 h-9 px-3.5 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center gap-1">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>Excel</span>
+              <button type="button" onclick="window.ROLE_NURSE.loadStatsForCurrentPeriod(true)" ${this.statsLoading ? 'disabled' : ''} class="shrink-0 w-9 h-9 rounded-xl bg-[#EBF1F6] text-ink flex items-center justify-center" title="อัปเดตสถิติล่าสุด">
+                <i data-lucide="refresh-cw" class="w-3.5 h-3.5 ${this.statsLoading ? 'animate-spin' : ''}"></i>
+              </button>
+              <button type="button" onclick="window.ROLE_NURSE.exportNurseExcel()" ${this.exportingExcel ? 'disabled' : ''} class="shrink-0 h-9 px-3 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center gap-1">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>${this.exportingExcel ? '...' : 'Excel'}</span>
               </button>
             </div>
           </section>
 
-          <div class="grid grid-cols-2 gap-2.5 tnums">
-            <div class="soft-card p-4 bg-white">
-              <p class="text-[11.5px] text-muted">ผู้ใช้บริการ (วันทำการ)</p>
-              <p class="font-bold text-2xl text-[#3F8897] mt-1">${workVisits} <span class="text-xs font-normal text-muted">ครั้ง</span></p>
-            </div>
-            <div class="soft-card p-4 bg-white">
-              <p class="text-[11.5px] text-muted">ผู้ใช้บริการ (วันหยุด)</p>
-              <p class="font-bold text-2xl text-[#C86A2B] mt-1">${holVisits} <span class="text-xs font-normal text-muted">ครั้ง</span></p>
-            </div>
-            <div class="soft-card p-4 bg-white">
-              <p class="text-[11.5px] text-muted">เฉลี่ยวันทำการ (ที่เปิด)</p>
-              <p class="font-bold text-xl text-[#3F8897] mt-1">${avgWorkOpen} <span class="text-xs font-normal text-muted">ครั้ง/วัน</span></p>
-            </div>
-            <div class="soft-card p-4 bg-white">
-              <p class="text-[11.5px] text-muted">เฉลี่ยวันหยุด (ที่เปิด)</p>
-              <p class="font-bold text-xl text-[#C86A2B] mt-1">${avgHolOpen} <span class="text-xs font-normal text-muted">ครั้ง/วัน</span></p>
-            </div>
-          </div>
-
-          <section class="soft-card p-4 space-y-2.5 tnums">
-            <h3 class="font-bold text-sm text-ink">สถิติวันทำการ (จันทร์–ศุกร์)</h3>
-            <div class="flex justify-between"><span class="text-muted">คนทั้งหมด</span><b class="text-ink">${statDoc?.workdayUniqueStudents ?? this.cases.length} คน</b></div>
-            <div class="flex justify-between"><span class="text-muted">เฉลี่ยรวมทุกวัน</span><b class="text-ink">${(workVisits / Math.max(1, statDoc?.totalMonthDays || 30)).toFixed(2)} ครั้ง/วัน</b></div>
-            <p class="text-[#3F8897] font-semibold pt-1">มากสุด: ${esc(topDay)}</p>
-          </section>
-
-          <section class="soft-card p-4 bg-amber-50/55 space-y-2.5 tnums">
-            <h3 class="font-bold text-sm text-ink">สถิติวันหยุด (เสาร์–อาทิตย์ / วันหยุด)</h3>
-            <div class="flex justify-between"><span class="text-muted">คนทั้งหมด</span><b class="text-ink">${statDoc?.holidayUniqueStudents ?? 0} คน</b></div>
-            <div class="flex justify-between"><span class="text-muted">เฉลี่ยรวมทุกวัน</span><b class="text-ink">${avgHolOpen} ครั้ง/วัน</b></div>
-            <p class="text-[#C86A2B] font-semibold pt-1">นักเรียนใช้บริการมากสุด: ${esc(topStu)}</p>
-          </section>
-
-          <section class="soft-card p-4 bg-rose-50/55 space-y-2">
-            <h3 class="font-bold text-sm text-rose-900">สรุปโรคระบาด / โรคติดต่อเฝ้าระวัง</h3>
-            ${pathogenItems.length ? `
-              <div class="flex flex-wrap gap-1.5">
-                ${Object.entries(pathogenItems.reduce((acc, p) => {
-                  const arr = p.diseases || (p.pathogen ? [p.pathogen] : []);
-                  arr.forEach(d => { acc[d] = (acc[d] || 0) + 1; });
-                  return acc;
-                }, {})).map(([k, v]) => `<span class="px-3 py-1 rounded-full bg-white text-rose-800 font-bold text-xs tnums">${esc(k)}: ${v} ราย</span>`).join('')}
+          ${this.statsLoading ? '<div class="soft-card p-6 text-center text-muted">กำลังโหลดสรุปสถิติ...</div>' : `
+            <!-- สรุปภาพรวม (2 การ์ดหลัก) -->
+            <div class="grid grid-cols-2 gap-2.5 tnums">
+              <div class="soft-card p-4 bg-[#203A3C] text-white">
+                <p class="text-[11.5px] text-white/75">${isMonth ? 'เจ็บป่วย (รายคน)' : 'สะสมรายคน/เดือน'}</p>
+                <p class="font-bold text-2xl mt-1">${agg.uniqueCount} <span class="text-xs font-normal text-white/75">คน</span></p>
               </div>
-            ` : '<p class="text-muted">ไม่พบรายงานโรคระบาด/โรคติดต่อในช่วงเวลานี้</p>'}
-          </section>
-
-          <section class="soft-card p-4 space-y-2">
-            <h3 class="font-bold text-sm text-ink">รายหอนอน</h3>
-            <div class="h-48"><canvas id="nurseDormChart"></canvas></div>
-          </section>
-
-          <section class="soft-card p-4 space-y-2">
-            <h3 class="font-bold text-sm text-ink">รายวัน (จำแนกตามหอ)</h3>
-            <div class="h-52"><canvas id="nurseDailyChart"></canvas></div>
-          </section>
-
-          <section class="soft-card p-4 space-y-2.5 tnums">
-            <h3 class="font-bold text-sm text-ink">ข้อมูลการดูแลและส่งต่อ</h3>
-            <div class="grid grid-cols-2 gap-2">
-              <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between"><span class="text-ink">ไป-กลับเรือนพยบ.</span><b class="text-sm text-[#3F8897]">${careCounts.roundTrip}</b></div>
-              <div class="p-3 rounded-2xl bg-amber-50/70 flex items-center justify-between"><span class="text-ink">ดูแลที่เรือนนอน</span><b class="text-sm text-[#C86A2B]">${careCounts.nightDorm}</b></div>
-              <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between"><span class="text-ink">นอน/พักสังเกต</span><b class="text-sm text-ink">${careCounts.stayIn}</b></div>
-              <div class="p-3 rounded-2xl bg-[#EDE6FA]/60 flex items-center justify-between"><span class="text-ink">ส่งกลับบ้าน</span><b class="text-sm text-[#5B21B6]">${careCounts.sendHome}</b></div>
+              <div class="soft-card p-4 bg-[#3F8897] text-white">
+                <p class="text-[11.5px] text-white/80">รับบริการทั้งหมด</p>
+                <p class="font-bold text-2xl mt-1">${agg.totalVisits} <span class="text-xs font-normal text-white/80">ครั้ง</span></p>
+              </div>
             </div>
-            <div class="p-3 rounded-2xl bg-rose-50/75 flex items-center justify-between text-rose-900 font-semibold">
-              <span>ส่งต่อโรงพยาบาล</span><b class="text-sm tnums">${careCounts.referHosp} ครั้ง</b>
-            </div>
-          </section>
 
-          <section class="soft-card p-4 space-y-2.5 tnums">
-            <div class="flex items-center justify-between">
-              <h3 class="font-bold text-sm text-ink">ระยะเวลาดูแลเคส</h3>
-              <span class="text-xs font-bold text-[#3F8897]">รวม ${durStats.totalHours}</span>
+            <!-- วันทำการ vs วันหยุด -->
+            <div class="grid grid-cols-2 gap-2.5 tnums">
+              <div class="soft-card p-4 bg-white">
+                <p class="text-[11.5px] text-muted">วันทำการ (${agg.workDaysWithData} วัน)</p>
+                <p class="font-bold text-2xl text-[#2B79AE] mt-1">${agg.workDayVisits} <span class="text-xs font-normal text-muted">ครั้ง</span></p>
+                <p class="text-[11px] text-muted mt-1">เฉลี่ยวันเปิด ${avgWorkOpen} · ทุกวัน ${avgWorkAll}</p>
+              </div>
+              <div class="soft-card p-4 bg-white">
+                <p class="text-[11.5px] text-muted">วันหยุด (${agg.holidaysWithData} วัน)</p>
+                <p class="font-bold text-2xl text-[#B35C16] mt-1">${agg.holidayVisits} <span class="text-xs font-normal text-muted">ครั้ง</span></p>
+                <p class="text-[11px] text-muted mt-1">เฉลี่ยวันเปิด ${avgHolOpen} · ทุกวัน ${avgHolAll}</p>
+              </div>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><span class="text-[11px] text-muted block">ไป-กลับเฉลี่ย</span><b class="text-sm text-ink">${durStats.avgRoundTrip}</b></div>
-              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><span class="text-[11px] text-muted block">นอนสังเกตเฉลี่ย</span><b class="text-sm text-ink">${durStats.avgStayIn}</b></div>
-              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><span class="text-[11px] text-muted block">ส่งต่อ รพ. เฉลี่ย</span><b class="text-sm text-ink">${durStats.avgReferral}</b></div>
-              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><span class="text-[11px] text-muted block">นอกเวลาเฉลี่ย</span><b class="text-sm text-ink">${durStats.avgAfterHours}</b></div>
-            </div>
-            <p class="text-[11px] text-muted">ในเวลาราชการ ${durStats.inHours} · นอกเวลาราชการ ${durStats.offHours}</p>
-          </section>
 
-          <section class="soft-card p-4 space-y-2.5 tnums">
-            <h3 class="font-bold text-sm text-ink">ช่วงเวลาที่เคสหนาแน่น</h3>
-            <div class="grid grid-cols-5 gap-1.5 text-center">
-              ${peakSlots.map(ps => {
-                const ratio = ps.cnt / maxPeak;
-                const bg = ps.cnt === 0 ? '#F2F7FD' : ratio >= 0.75 ? '#203A3C' : ratio >= 0.4 ? '#3F8897' : '#CDE59F';
-                const fg = ratio >= 0.4 ? '#FFFFFF' : '#203A3C';
+            <section class="soft-card p-4 space-y-2 tnums">
+              <div class="flex justify-between gap-2"><span class="text-muted">วันที่มีเคสมากสุด</span><b class="text-[#2B79AE] text-right">${esc(agg.peakDayLabel)}</b></div>
+              <div class="flex justify-between gap-2"><span class="text-muted">นักเรียนใช้บริการมากสุด</span><b class="text-ink text-right truncate">${esc(agg.topStudentLabel)}</b></div>
+            </section>
+
+            <section class="soft-card p-4 bg-rose-50/55 space-y-2">
+              <h3 class="font-bold text-sm text-rose-900">สรุปโรคระบาด / โรคติดต่อเฝ้าระวัง</h3>
+              ${pathogenEntries.length ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${pathogenEntries.map(([k, v]) => `<span class="px-3 py-1 rounded-full bg-white text-rose-800 font-bold text-xs tnums">${esc(k)}: ${v} ราย</span>`).join('')}
+                </div>
+              ` : '<p class="text-muted">ไม่พบรายงานโรคระบาด/โรคติดต่อในช่วงเวลานี้</p>'}
+            </section>
+
+            <section class="soft-card p-4 space-y-2">
+              <h3 class="font-bold text-sm text-ink">รายหอนอน</h3>
+              <div class="h-48"><canvas id="nurseDormChart"></canvas></div>
+            </section>
+
+            <section class="soft-card p-4 space-y-2">
+              <h3 class="font-bold text-sm text-ink">${isMonth ? 'รายวัน (จำแนกตามหอ)' : 'รายเดือน (จำแนกตามหอ)'}</h3>
+              <div class="h-52"><canvas id="nurseDailyChart"></canvas></div>
+            </section>
+
+            <section class="soft-card p-4 space-y-2.5 tnums">
+              <h3 class="font-bold text-sm text-ink">ข้อมูลการดูแลและส่งต่อ</h3>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between"><span class="text-ink">ไป-กลับเรือนพยบ.</span><b class="text-sm text-[#2B79AE]">${agg.refStats.opd || 0}</b></div>
+                <div class="p-3 rounded-2xl bg-[#FCF2E8] flex items-center justify-between"><span class="text-ink">ดูแลที่เรือนนอน</span><b class="text-sm text-[#B35C16]">${agg.refStats.dormCare || 0}</b></div>
+                <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between"><span class="text-ink">นอน/พักสังเกต</span><b class="text-sm text-ink">${agg.refStats.admit || 0}</b></div>
+                <div class="p-3 rounded-2xl bg-[#F2EFFB] flex items-center justify-between"><span class="text-ink">ส่งกลับบ้าน</span><b class="text-sm text-[#7A5EC2]">${agg.refStats.home || 0}</b></div>
+              </div>
+              <div class="p-3 rounded-2xl bg-[#FCEEEF] flex items-center justify-between text-[#9A313F] font-semibold">
+                <span>ส่งต่อโรงพยาบาล</span><b class="text-sm tnums">${agg.refStats.refer || 0} ครั้ง</b>
+              </div>
+              ${agg.refStats.referDurationCount ? `
+                <p class="text-[11px] text-muted">เวลาส่งต่อ รพ. เฉลี่ย ${formatDurationThai(agg.refAvgMins)} · รวม ${formatDurationThai(agg.refStats.referDurationTotalMins)}</p>
+              ` : ''}
+            </section>
+
+            <section class="soft-card p-4 space-y-2.5 tnums">
+              <h3 class="font-bold text-sm text-ink">ช่วงเวลาที่เคสหนาแน่น</h3>
+              <div class="grid grid-cols-5 gap-1 text-center">
+                ${peakSlots.map(ps => {
+                  const ratio = ps.cnt / maxPeak;
+                  const bg = ps.cnt === 0 ? '#F2F7FD' : ratio >= 0.75 ? '#203A3C' : ratio >= 0.4 ? '#3F8897' : '#CDE59F';
+                  const fg = ratio >= 0.4 ? '#FFFFFF' : '#203A3C';
+                  return `
+                    <div class="py-2 px-1 rounded-2xl" style="background:${bg};color:${fg};">
+                      <p class="font-bold text-base leading-none">${ps.cnt}</p>
+                      <p class="text-[10px] font-semibold mt-1">${ps.lbl}</p>
+                      <p class="text-[8.5px] opacity-80 leading-tight mt-0.5">${ps.sub}</p>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+
+            <section class="soft-card p-4 space-y-2.5 tnums">
+              <h3 class="font-bold text-sm text-ink">อันดับกลุ่มอาการ</h3>
+              ${topSymRows.map(([sym, cnt], idx) => {
+                const pct = Math.max(8, Math.round((cnt / maxSymCnt) * 100));
+                const barCol = idx === 0 ? '#203A3C' : idx === 1 ? '#3F8897' : '#7AAAB4';
                 return `
-                  <div class="p-2 rounded-2xl" style="background:${bg};color:${fg};">
-                    <p class="font-bold text-base leading-none">${ps.cnt}</p>
-                    <p class="text-[10.5px] font-semibold mt-1">${ps.lbl}</p>
-                    <p class="text-[9.5px] opacity-75">${ps.sub}</p>
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs"><span class="font-semibold text-ink">${idx + 1}. ${esc(sym)}</span><b>${cnt}</b></div>
+                    <div class="w-full h-2 rounded-full bg-[#EBF1F6] overflow-hidden"><div class="h-full rounded-full" style="width:${pct}%;background:${barCol};"></div></div>
                   </div>
                 `;
-              }).join('')}
-            </div>
-          </section>
-
-          <section class="soft-card p-4 space-y-2.5 tnums">
-            <h3 class="font-bold text-sm text-ink">อันดับกลุ่มอาการ</h3>
-            ${topSymRows.map(([sym, cnt], idx) => {
-              const pct = Math.max(8, Math.round((cnt / maxSymCnt) * 100));
-              const barCol = idx === 0 ? '#203A3C' : idx === 1 ? '#3F8897' : '#7AAAB4';
-              return `
-                <div class="space-y-1">
-                  <div class="flex justify-between text-xs"><span class="font-semibold text-ink">${idx + 1}. ${esc(sym)}</span><b>${cnt}</b></div>
-                  <div class="w-full h-2 rounded-full bg-[#EBF1F6] overflow-hidden"><div class="h-full rounded-full" style="width:${pct}%;background:${barCol};"></div></div>
-                </div>
-              `;
-            }).join('') || '<p class="text-muted">ยังไม่มีข้อมูลอาการ</p>'}
-          </section>
+              }).join('') || '<p class="text-muted">ยังไม่มีข้อมูลอาการในช่วงเวลานี้</p>'}
+            </section>
+          `}
         `}
       </div>
     `;
 
-    if (this.statsSubTab === 'sar') {
+    if (this.statsSubTab === 'sar' && !this.statsLoading) {
       setTimeout(() => this.renderSarCharts(), 40);
     }
   },
@@ -2308,25 +2424,22 @@ export const NurseRole = {
   renderSarCharts() {
     if (!window.Chart) return;
     this.destroyCharts();
+    const agg = this.aggregateStatsForPeriod();
+    const isMonth = this.statsGranularity === 'month';
 
+    // ใช้สีหอจริงจาก shared-utils.js (ผ่านเกณฑ์ WCAG AA ทุกหอ)
     const chartBuckets = [
-      { id: 'chai1', label: 'ชาย 1', color: '#3F8897' },
-      { id: 'chai2', label: 'ชาย 2', color: '#203A3C' },
-      { id: 'chai3', label: 'ชาย 3', color: '#65A30D' },
-      { id: 'chai4', label: 'ชาย 4', color: '#D97706' },
-      { id: 'ying1', label: 'หญิง 1', color: '#E11D48' },
-      { id: 'ying2', label: 'หญิง 2', color: '#F472B6' },
-      { id: 'day', label: 'ไป-กลับ', color: '#94A3B8' }
+      ...DORMS.map(dm => ({ id: dm.id, label: dm.short, color: dm.main })),
+      { id: 'day', label: 'ไป-กลับ', color: DAY_STUDENT_COLOR }
     ];
 
     const dormCtx = document.getElementById('nurseDormChart');
     if (dormCtx) {
-      const countsByDorm = chartBuckets.map(b => this.cases.filter(c => c.dormId === b.id).length);
       this.dormChart = new Chart(dormCtx, {
         type: 'bar',
         data: {
           labels: chartBuckets.map(b => b.label),
-          datasets: [{ data: countsByDorm, backgroundColor: chartBuckets.map(b => b.color), borderRadius: 8 }]
+          datasets: [{ data: chartBuckets.map(b => agg.dormCnt[b.id] || 0), backgroundColor: chartBuckets.map(b => b.color), borderRadius: 8 }]
         },
         options: {
           responsive: true,
@@ -2339,37 +2452,104 @@ export const NurseRole = {
 
     const dailyCtx = document.getElementById('nurseDailyChart');
     if (dailyCtx) {
-      const days = this.getWeekDatesISO(this.dateISO);
-      this.dailyChart = new Chart(dailyCtx, {
-        type: 'bar',
-        data: {
-          labels: days.map(d => `${Number(d.slice(8, 10))}/${Number(d.slice(5, 7))}`),
-          datasets: chartBuckets.map(b => ({
-            label: b.label,
-            data: days.map(iso => iso === this.dateISO ? this.cases.filter(c => c.dormId === b.id).length : 0),
-            backgroundColor: b.color,
-            borderRadius: 4
-          }))
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } },
-          scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } } }
-        }
-      });
+      if (isMonth) {
+        const mk = this.getStatsMonthKey();
+        const [yy, mm] = mk.split('-').map(Number);
+        const daysInMonth = new Date(yy, mm, 0).getDate();
+        const dailyStack = agg.singleDoc?.dailyStack || {};
+        this.dailyChart = new Chart(dailyCtx, {
+          type: 'bar',
+          data: {
+            labels: Array.from({ length: daysInMonth }, (_, i) => i + 1),
+            datasets: chartBuckets.map(b => ({
+              label: b.label,
+              data: dailyStack[b.id] || Array(daysInMonth).fill(0),
+              backgroundColor: b.color,
+              borderRadius: 3
+            })).filter(ds => ds.data.some(v => v > 0))
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } },
+            scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } } }
+          }
+        });
+      } else {
+        this.dailyChart = new Chart(dailyCtx, {
+          type: 'bar',
+          data: {
+            labels: agg.monthlySeries.map(m => m.label),
+            datasets: chartBuckets.map(b => ({
+              label: b.label,
+              data: agg.monthlySeries.map(m => m.counts[b.id] || 0),
+              backgroundColor: b.color,
+              borderRadius: 4
+            })).filter(ds => ds.data.some(v => v > 0))
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } } },
+            scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } } }
+          }
+        });
+      }
     }
   },
 
-  exportNurseExcel() {
+  async exportNurseExcel() {
     if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel ค่ะ', 'error');
-    const rows = [['วันที่', 'เวลา', 'ชื่อเล่น', 'ชื่อ–สกุล', 'ห้องเรียน', 'อาการ', 'การดูแล', 'สถานะ', 'สถานพยาบาล']];
-    this.cases.forEach(c => {
-      rows.push([c.date || this.dateISO, c.time || '', c.nickname || '', c.studentNameNoTitle || '', c.className || '', c.symptoms || '', c.service || '', c.status || '', c.hospital || '']);
-    });
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'สถิติเรือนพยาบาล');
-    XLSX.writeFile(wb, `สถิติเรือนพยาบาล_${this.dateISO}.xlsx`);
-    this.app.toast('ส่งออกไฟล์ Excel เรียบร้อยแล้วค่ะ', 'success');
+    if (this.exportingExcel) return;
+    this.exportingExcel = true;
+    this.app.render();
+
+    try {
+      const range = this.getStatsRangeISO();
+      const agg = this.aggregateStatsForPeriod();
+      const snap = await getDocs(query(
+        collection(FB.db, 'infirmaryCases'),
+        where('date', '>=', range.start),
+        where('date', '<=', range.end)
+      ));
+      const allCases = snap.docs
+        .map(d => ({ id: d.id, ...(d.data() || {}) }))
+        .sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
+
+      const summaryRows = [
+        ['รายงานสถิติเรือนพยาบาล', range.label],
+        ['โรงเรียน', this.app.getCfg().schoolName || ''],
+        [],
+        ['รายการ', 'จำนวน'],
+        ['รับบริการทั้งหมด (ครั้ง)', agg.totalVisits],
+        ['วันทำการ (ครั้ง)', agg.workDayVisits],
+        ['วันหยุด (ครั้ง)', agg.holidayVisits],
+        [],
+        ['จำแนกรายหอนอน', 'จำนวน (ครั้ง)'],
+        ...DORMS.map(dm => [`หอ${dm.full}`, agg.dormCnt[dm.id] || 0]),
+        ['นักเรียนไป-กลับ', agg.dormCnt.day || 0]
+      ];
+
+      const detailRows = [['วันที่', 'เวลา', 'ชื่อเล่น', 'ชื่อ–สกุล', 'ห้องเรียน', 'หอนอน', 'อาการ', 'การดูแล', 'สถานะ', 'สถานพยาบาล']];
+      allCases.forEach(c => {
+        const dm = c.dormId && c.dormId !== 'day' ? getDorm(c.dormId).short : 'ไป-กลับ';
+        detailRows.push([
+          c.date || '', c.time || '', c.nickname || '', c.studentNameNoTitle || c.studentName || '',
+          c.className || '', dm, c.symptoms || '', c.service || '', normalizeCaseStatus(c.status), c.hospital || ''
+        ]);
+      });
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), 'สรุปสถิติ');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detailRows), 'รายการเคสทั้งหมด');
+      XLSX.writeFile(wb, `สถิติเรือนพยาบาล_${range.start}_${range.end}.xlsx`);
+      this.app.toast(`ส่งออก Excel เรียบร้อยแล้ว (${allCases.length} เคส)`, 'success');
+    } catch (err) {
+      this.app.toast(`ส่งออก Excel ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.exportingExcel = false;
+      this.app.render();
+      if (this.tab === 'stats' && this.statsSubTab === 'sar') this.renderSarCharts();
+    }
   }
 };
