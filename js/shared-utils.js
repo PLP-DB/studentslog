@@ -1,5 +1,5 @@
 /**
- * js/shared-utils.js (v4.3B)
+ * js/shared-utils.js (v4.9)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
  * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
  * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
@@ -774,4 +774,51 @@ export function sortStudentsMap(itemsMap) {
   return Object.values(itemsMap || {})
     .filter(st => st && st.active !== false)
     .sort((a, b) => (a.className || '').localeCompare(b.className || '', 'th') || (a.nickname || '').localeCompare(b.nickname || '', 'th'));
+}
+
+export const THAI_WEEKDAYS_SHORT = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'];
+
+export const DOCTOR_SPECS = [
+  'แพทย์พัฒนาการ',
+  'จิตเวช',
+  'ลมชัก/ระบบประสาท',
+  'ไทรอยด์/ต่อมไร้ท่อ',
+  'โรคหัวใจ',
+  'ตา/หูคอจมูก'
+];
+
+export function isRealAllergy(val) {
+  const s = String(val ?? '').trim();
+  return Boolean(s && !['-', 'ไม่มี', 'ปฏิเสธ', 'ไม่แพ้ยา', 'ไม่มีประวัติแพ้ยา'].includes(s));
+}
+
+export function getWeekDatesISO(refISO = todayISO()) {
+  const [y, m, d] = refISO.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const start = addDaysISO(refISO, -dt.getDay());
+  return Array.from({ length: 7 }, (_, i) => addDaysISO(start, i));
+}
+
+export async function updateMonthlyRollupCase(dateISO, dormId, studentId, studentNameNoTitle, className, status, temp, feverThreshold = 37.5) {
+  if (!dateISO || !dormId || !studentId) return;
+  const ym = dateISO.slice(0, 7);
+  const dayNum = String(Number(dateISO.slice(8, 10)));
+  const t = parseFloat(temp);
+  const sym = (status === 'รอส่งต่อ รพ.' || status === 'รอส่งต่อรพ.') ? 'ร'
+    : (status === 'พักสังเกตอาการ') ? 'พ'
+    : (!isNaN(t) && t >= feverThreshold) ? 'ข'
+    : 'พ';
+
+  await FB.saveDocMerge(['monthlyRollup', `${ym}_${dormId}`], {
+    ym,
+    dormId,
+    students: {
+      [studentId]: {
+        id: studentId,
+        fullName: studentNameNoTitle || '',
+        className: className || '',
+        days: { [dayNum]: sym }
+      }
+    }
+  });
 }

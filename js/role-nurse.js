@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.8 Thai Waterlily Native UI)
+ * js/role-nurse.js (v4.9 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - 5 แท็บบน Dark Pill Dock: คัดกรอง · เรือนพยบ. · เฝ้าระวัง · ประวัติ · สถิติ
  * - แถบวันที่ 7 วัน + ปุ่มปฏิทิน + Dashboard กล่องแยกสีพาสเทล + ช่องค้นหาทั้งหมด + แถบหัวข้อสีตามสถานะพร้อมปุ่มค้นหาในกลุ่ม
@@ -10,13 +10,14 @@
  * - หน้าสถิติ: เลือกช่วงเวลา (รายเดือน / รายภาคเรียน / รายปีการศึกษา) + ปุ่ม Excel + สถิติวันทำการ vs วันหยุด + วัน/นักเรียนใช้บริการมากสุด + สรุปโรค + กราฟรายหอนอน (ไป-กลับเป็นแท่งสีเทา + หญิง 1 แดง / หญิง 2 ชมพูแยกชัด) + กราฟรายวันจำแนกตามหอ + ข้อมูลการดูแลและส่งต่อ + ระยะเวลาดูแลเคส + Peak Hours + แท็บการกินยาและนอน
  */
 import { FB } from './firebase-core.js';
-import { collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, ATK_DISEASES, DEFAULT_SYMPTOMS,
   esc, getDorm, todayISO, nowHHMM, addDaysISO, isWeekendISO,
   formatThaiDate, getWeekId, calcParacetamolDose, avatarHTML, exportCardAsPng,
   parseKnownMultiSelect, updateMonthlyRollupCase,
-  sortStudentsMap, showUndoToast, openEmergencyCardSheet
+  sortStudentsMap, showUndoToast, openEmergencyCardSheet,
+  THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, isHolidayOrWeekend, getWeekDatesISO, isRealAllergy
 } from './shared-utils.js';
 
 const ACTIVE_STATUSES = [
@@ -715,7 +716,7 @@ export const NurseRole = {
     const set = new Set(Array.isArray(d.careActions) ? d.careActions : []);
     const st = d.status || 'รอตรวจ';
     const hhmm = d.time || nowHHMM();
-    const isNightOrHoliday = hhmm < '08:00' || hhmm >= '16:30' || isWeekendISO(this.dateISO) || this.isHolidayDateISO(this.dateISO, this.app?.getCfg()?.holidays);
+    const isNightOrHoliday = hhmm < '08:00' || hhmm >= '16:30' || isHolidayOrWeekend(this.dateISO, this.app?.getCfg()?.holidays);
 
     if (st === 'พักสังเกตอาการ') {
       set.add('นอนเรือนพยาบาล');
@@ -1693,7 +1694,7 @@ export const NurseRole = {
       const mk = this.getStatsMonthKey();
       const [yy, mm] = mk.split('-').map(Number);
       const lastDay = new Date(yy, mm, 0).getDate();
-      return { start: `${mk}-01`, end: `${mk}-${String(lastDay).padStart(2, '0')}`, label: `${THAI_MONTH_NAMES[mm - 1]} ${this.statsYearBE}` };
+      return { start: `${mk}-01`, end: `${mk}-${String(lastDay).padStart(2, '0')}`, label: `${THAI_MONTHS_FULL[mm - 1]} ${this.statsYearBE}` };
     }
     if (this.statsGranularity === 'term') {
       if (this.statsTerm === '1') {
@@ -1868,7 +1869,7 @@ export const NurseRole = {
             <div class="flex items-center gap-2">
               ${this.statsGranularity === 'month' ? `
                 <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
-                  ${THAI_MONTH_NAMES.map((mn, idx) => `<option value="${idx}" ${this.statsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
+                  ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.statsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
                 </select>
                 <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-24 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none tnums" />
               ` : this.statsGranularity === 'term' ? `

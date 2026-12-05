@@ -18,7 +18,7 @@ import {
 
 // 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
-  apiKey: "AIzaSyBbR2t5pDSX0GydbWN64gE-lxu-FQXZHaU",
+  apiKey: "AIzaSyBeX_pXlYU3iniRpR34crolCLAbCQIpXNc",
   authDomain: "plp-studentslog.firebaseapp.com",
   projectId: "plp-studentslog",
   storageBucket: "plp-studentslog.firebasestorage.app",
