@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.2)
+ * js/role-dorm.js (v4.9.3)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Wizard 3 ขั้นตอนสอดคล้องกันทั้งช่วงเช้าและช่วงเย็น–ก่อนนอน
  * - ขั้นที่ 1: ยอดเด็ก & ยา (ตอนเย็นวางยาเย็นและยาก่อนนอนคู่กันในแถวเดียว)
@@ -17,7 +17,7 @@ import {
   avatarHTML, resolveActiveDormTeam, exportCardAsPng, parseKnownMultiSelect,
   updateDailySummaryDorm, updateMonthlyRollupDay, sortStudentsMap,
   renderDatePickerBarHTML, showUndoToast, openEmergencyCardSheet,
-  userHasRole, isSubDormActive, THAI_WEEKDAYS_SHORT, DOCTOR_SPECS, getWeekDatesISO, isRealAllergy
+  userHasRole, isSubDormActive, THAI_WEEKDAYS_SHORT, DOCTOR_SPECS, getWeekDatesISO, isRealAllergy, addMonthsISO
 } from './shared-utils.js';
 
 const HK_LEVELS = ['ดีมาก', 'ดี', 'ควรปรับปรุง'];
@@ -77,6 +77,7 @@ export const DormRole = {
   reportPeriod: 'morning', // 'morning' | 'evening'
   walletSubTab: 'belongings', // 'belongings' | 'repairs'
   walletSearch: '',
+  walletFilter: 'all',
   walletExportPeriod: 'month', // 'week' | 'month' | 'term'
   walletTxDraft: null,
   apptDraft: null,
@@ -1358,41 +1359,20 @@ export const DormRole = {
           bg: '#CDE59F',
           title: done ? `ส่งยอดเช้าแล้ว (${this.draftPub.confirmedAt || '-'} น.)` : 'บันทึกงานรอบเช้า',
           cta: done ? 'ดู / แก้ไขรอบเช้า' : 'เริ่มกรอกรอบเช้า',
-          svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-            <circle cx="58" cy="54" r="21" fill="#FBBF24"/>
-            <circle cx="58" cy="54" r="16" fill="#FDE047"/>
-            <path d="M58 21V28M34 31L39 36M82 31L77 36M25 54H32M84 54H91" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
-            <circle cx="53" cy="52" r="2" fill="#92400E"/><circle cx="63" cy="52" r="2" fill="#92400E"/>
-            <path d="M55 57C56.5 59 59.5 59 61 57" stroke="#92400E" stroke-width="2" stroke-linecap="round"/>
-            <ellipse cx="49" cy="56" rx="2.5" ry="1.4" fill="#FB923C" opacity="0.6"/><ellipse cx="67" cy="56" rx="2.5" ry="1.4" fill="#FB923C" opacity="0.6"/>
-            <path d="M24 72C24 66 29 62 35 62C37 57 42 54 48 55C53 55 57 58 58 63C63 63 67 66 67 72H24Z" fill="#FFFFFF" opacity="0.92"/>
-          </svg>`
+          svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/partly-cloudy-day.svg" alt="" class="w-24 h-24 object-contain" />`
         }
       : isNoon
         ? {
             bg: '#FAD564',
             title: 'ตรวจยามื้อกลางวัน',
             cta: 'เช็กยามื้อกลางวัน',
-            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-              <circle cx="56" cy="48" r="20" fill="#F97316"/>
-              <circle cx="56" cy="48" r="15.5" fill="#FDBA74"/>
-              <path d="M56 16V23M56 73V80M24 48H31M81 48H88M33 25L38 30M74 66L79 71M79 25L74 30M38 66L33 71" stroke="#EA580C" stroke-width="3.8" stroke-linecap="round"/>
-              <circle cx="51" cy="46" r="2" fill="#7C2D12"/><circle cx="61" cy="46" r="2" fill="#7C2D12"/>
-              <path d="M53 51C54.5 53 57.5 53 59 51" stroke="#7C2D12" stroke-width="2" stroke-linecap="round"/>
-              <path d="M54 74C54 69 58 66 63 66C65 62 69 60 74 61C78 61 81 64 82 68C86 68 89 71 89 74H54Z" fill="#FFFFFF" opacity="0.92"/>
-            </svg>`
+            svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/clear-day.svg" alt="" class="w-24 h-24 object-contain" />`
           }
         : {
             bg: '#CABAEE',
             title: done ? `ส่งยอดเย็นแล้ว (${this.draftPub.confirmedEveningAt || '-'} น.)` : 'บันทึกงานรอบเย็น',
             cta: done ? 'ดู / แก้ไขรอบเย็น' : 'เริ่มกรอกรอบเย็น',
-            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-              <path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047" stroke="#F59E0B" stroke-width="2" stroke-linejoin="round"/>
-              <circle cx="48" cy="47" r="1.8" fill="#92400E"/><path d="M44 52C46 53.5 49 53.5 51 52" stroke="#92400E" stroke-width="1.8" stroke-linecap="round"/>
-              <path d="M74 26L76 31L81 33L76 35L74 40L72 35L67 33L72 31L74 26Z" fill="#FEF08A"/>
-              <path d="M31 28L32.3 31.2L35.5 32.5L32.3 33.8L31 37L29.7 33.8L26.5 32.5L29.7 31.2L31 28Z" fill="#FFFFFF" opacity="0.9"/>
-              <circle cx="82" cy="48" r="2.5" fill="#FFFFFF" opacity="0.85"/>
-            </svg>`
+            svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/starry-night.svg" alt="" class="w-24 h-24 object-contain" />`
           };
 
     return `
@@ -1527,6 +1507,7 @@ export const DormRole = {
           </div>
         ` : `
           ${this.renderTimeHeroCardHTML(counts)}
+          ${this.renderNearAppointmentsCardHTML()}
 
           <!-- การ์ดเด็กเฝ้าระวัง / ส่งมอบเวร (วางเหนือเช็กลิสต์) -->
           ${ho.total > 0 ? `
@@ -2611,6 +2592,11 @@ export const DormRole = {
   async clearPendingItem(sid) {
     const prevItem = this.draftPriv.pendingItems[sid];
     delete this.draftPriv.pendingItems[sid];
+    if (prevItem?.pendingKeys?.length) {
+      const patch = {};
+      prevItem.pendingKeys.forEach(k => { patch[k] = false; });
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: { [sid]: patch } });
+    }
     await this.saveDaily(false);
     showUndoToast(`เคลียร์ของค้าง (${prevItem?.name || ''}) แล้ว`, async () => {
       if (prevItem) {
@@ -2626,7 +2612,8 @@ export const DormRole = {
     const atkDaysLimit = Number(this.app.getCfg().atkReturnDays) || 7;
     const needAtk = daysAway >= atkDaysLimit;
     this.inOutDraft = {
-      sid, daysAway, needAtk, medOk: true, cardOk: true, bagOk: true,
+      sid, daysAway, needAtk,
+      recvItems: { med: Boolean(st?.hasMed), idCard: true, disCard: true, items: true },
       atkStatus: needAtk ? 'PENDING' : 'PASS', positiveDiseases: []
     };
     this.renderReceiveSheet(st);
@@ -2645,11 +2632,21 @@ export const DormRole = {
       </div>
       <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
         ${d.needAtk ? `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold">นักเรียนอยู่บ้านมา ${d.daysAway} วัน (ครบเกณฑ์ ${this.app.getCfg().atkReturnDays || 7} วัน) กรุณาระบุผลตรวจ ATK แรกรับค่ะ</div>` : ''}
-        <div class="grid grid-cols-3 gap-2">
-          ${[['medOk','ยาครบ'],['cardOk','บัตรครบ'],['bagOk','ของใช้ครบ']].map(([k, lbl]) => `
-            <button onclick="window.ROLE_DORM.inOutDraft.${k}=!window.ROLE_DORM.inOutDraft.${k};window.ROLE_DORM.renderReceiveSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-11 rounded-2xl font-semibold border ${d[k] ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'bg-canvas border-line text-muted'}">${d[k] ? '✓ ' : ''}${lbl}</button>
-          `).join('')}
+        <div class="grid grid-cols-2 gap-2">
+          ${HANDOVER_ITEMS_4.map(it => {
+            const noMed = it.key === 'med' && !st.hasMed;
+            const on = !noMed && Boolean(d.recvItems?.[it.key]);
+            return `
+              <button type="button" ${noMed ? 'disabled' : ''} onclick="window.ROLE_DORM.inOutDraft.recvItems['${it.key}']=!window.ROLE_DORM.inOutDraft.recvItems['${it.key}'];window.ROLE_DORM.renderReceiveSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 px-3 rounded-2xl font-bold text-xs flex items-center justify-between transition ${noMed ? 'bg-[#EBF1F6]/50 text-muted' : on ? 'bg-emerald-600 text-white' : 'bg-[#EBF1F6] text-ink'}">
+                <span class="truncate">${it.label}</span>
+                <span>${noMed ? 'ไม่มี' : on ? '✓' : '—'}</span>
+              </button>
+            `;
+          }).join('')}
         </div>
+        <button type="button" onclick="window.ROLE_DORM.openAppointmentSheet('${esc(st.id)}')" class="w-full h-9 rounded-2xl bg-[#EDE6FA] text-[#5B21B6] font-bold text-xs flex items-center justify-center gap-1">
+          <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> + อัปเดตใบนัดแพทย์ (ถ้ามี)
+        </button>
         <div class="space-y-1.5">
           <p class="font-bold text-sm text-ink">ผลตรวจ ATK</p>
           <div class="grid grid-cols-3 gap-1.5">
@@ -2696,6 +2693,16 @@ export const DormRole = {
     }
     const prevStatus = this.draftPub.statuses[st.id] || 'AT_HOME';
     this.draftPub.statuses[st.id] = 'IN_SCHOOL';
+    // ซิงก์สถานะของใช้ 4 ชิ้นเข้า dormCurrentStatus.belongings
+    const curB = this.currentStatusDoc?.belongings?.[st.id] || {};
+    const nextB = {
+      ...curB,
+      ...(st.hasMed ? { med: Boolean(d.recvItems?.med) } : {}),
+      idCard: Boolean(d.recvItems?.idCard),
+      disCard: Boolean(d.recvItems?.disCard),
+      items: Boolean(d.recvItems?.items)
+    };
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: { [st.id]: nextB } });
     this.app.closeSheet(true);
     await this.saveDaily(false);
     showUndoToast(`รับ ${st.nickname} กลับเข้าหอแล้ว`, async () => {
@@ -2789,9 +2796,22 @@ export const DormRole = {
     const pending = HANDOVER_ITEMS_4
       .filter(it => !(it.key === 'med' && !st.hasMed) && !d.handed[it.key])
       .map(it => it.label);
+    const pendingKeys = HANDOVER_ITEMS_4
+      .filter(it => !(it.key === 'med' && !st.hasMed) && !d.handed[it.key])
+      .map(it => it.key);
     if (pending.length) {
-      this.draftPriv.pendingItems[st.id] = { name: `${st.nickname} · ${st.fullNameNoTitle}`, itemsText: `ค้างคืน${pending.join(' · ')}`, note: formatThaiDate(this.dateISO) };
+      this.draftPriv.pendingItems[st.id] = { name: `${st.nickname} · ${st.fullNameNoTitle}`, itemsText: `ค้างคืน${pending.join(' · ')}`, pendingKeys, note: formatThaiDate(this.dateISO) };
     }
+    // ซิงก์ของที่ส่งคืนผู้ปกครองแล้วออก (false) และคงของที่ค้างหอไว้ (true)
+    const curB = this.currentStatusDoc?.belongings?.[st.id] || {};
+    const nextB = {
+      ...curB,
+      ...(st.hasMed ? { med: !d.handed.med } : {}),
+      idCard: !d.handed.idCard,
+      disCard: !d.handed.disCard,
+      items: !d.handed.items
+    };
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: { [st.id]: nextB } });
     await this.saveDaily(false);
 
     showUndoToast(`ส่ง ${st.nickname} กลับบ้านแล้ว`, async () => {
@@ -2820,6 +2840,113 @@ export const DormRole = {
   /* ========================================================================
    * อัปเดตวันนัดพบแพทย์ (3 ช่องมาตรฐาน: วันที่ · แพทย์/คลินิก · โรงพยาบาล)
    * ======================================================================== */
+
+  renderNearAppointmentsCardHTML() {
+    const appts = this.currentStatusDoc?.appointments || {};
+    const near = this.students
+      .map(st => ({ st, ap: appts[st.id] }))
+      .filter(({ ap }) => ap?.date && daysBetweenISO(this.dateISO, ap.date) >= 0 && daysBetweenISO(this.dateISO, ap.date) <= 7)
+      .sort((a, b) => (a.ap.date || '').localeCompare(b.ap.date || ''));
+
+    return `
+      <section class="soft-card p-3.5 flex items-center justify-between gap-2.5 bg-[#F2EFFB]/85">
+        <div class="min-w-0">
+          <p class="font-bold text-xs text-[#4A2D82] tnums">${near.length ? `นัดพบแพทย์ใน 7 วัน (${near.length} คน)` : 'วันนัดพบแพทย์'}</p>
+          <p class="text-[11px] text-[#4A2D82]/80 truncate mt-0.5">${near.length ? near.map(x => `${x.st.nickname} (${formatThaiDate(x.ap.date)})`).join(' · ') : 'แตะปุ่มขวาเพื่ออัปเดตใบนัดได้ทันที'}</p>
+        </div>
+        <button type="button" onclick="window.ROLE_DORM.openQuickApptPickerSheet()" class="shrink-0 h-8 px-3 rounded-full bg-[#203A3C] text-white font-bold text-[11px] active:scale-95 transition">+ อัปเดตใบนัด</button>
+      </section>
+    `;
+  },
+
+  openQuickApptPickerSheet() {
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="font-bold text-base text-ink">เลือกนักเรียนเพื่ออัปเดตใบนัด</h3>
+        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="px-4 pt-3 pb-2 bg-white shrink-0">
+        <input type="text" oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('[data-appt-pick]').forEach(el=>{el.style.display=(!q||(el.getAttribute('data-hay')||'').includes(q))?'':'none';});" placeholder="พิมพ์ชื่อเล่น หรือห้อง..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-sm outline-none" />
+      </div>
+      <div class="p-4 space-y-2 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+        ${this.students.map(st => {
+          const ap = this.currentStatusDoc?.appointments?.[st.id];
+          const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase();
+          return `
+            <button type="button" data-appt-pick data-hay="${esc(hay)}" onclick="window.ROLE_DORM.openAppointmentSheet('${esc(st.id)}')" class="w-full p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between text-left active:scale-[0.99] transition">
+              <div class="min-w-0">
+                <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                <p class="text-[11px] text-muted">${esc(st.className)}${ap?.date ? ` · นัดเดิม ${formatThaiDate(ap.date)}` : ''}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-xl bg-white text-[#5B21B6] font-bold shrink-0">เลือก ›</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `, false, true);
+  },
+
+  isBelongingsIncomplete(st, b) {
+    const hasMed = Boolean(st.hasMed);
+    if (hasMed && !b?.med) return true;
+    if (!b?.idCard) return true;
+    if (!b?.disCard) return true;
+    return false; // ของใช้ส่วนตัว (items) ไม่บังคับ
+  },
+
+  openBatchBelongingsSheet() {
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-bold text-base text-ink">จัดการของใช้ทั้งหอ (Batch Fill)</h3>
+          <p class="text-xs text-muted">ของจำเป็น: ยา (ถ้ามี) · บัตร ปชช. · บัตรคนพิการ</p>
+        </div>
+        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-2.5 text-xs sheet-safe-pb">
+        <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('all_required')" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">✓ ติ๊กครบของจำเป็นทุกคน (เฉพาะเด็กอยู่หอ)</button>
+        <div class="grid grid-cols-2 gap-2 pt-1">
+          <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('med')" class="h-10 rounded-2xl bg-[#F2F7FD] text-ink font-bold">ยาประจำตัว (คนมียา)</button>
+          <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('idCard')" class="h-10 rounded-2xl bg-[#F2F7FD] text-ink font-bold">บัตรประชาชน ครบทุกคน</button>
+          <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('disCard')" class="h-10 rounded-2xl bg-[#F2F7FD] text-ink font-bold">บัตรคนพิการ ครบทุกคน</button>
+          <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('items')" class="h-10 rounded-2xl bg-[#F2F7FD] text-ink font-bold">ของใช้ส่วนตัว ครบทุกคน</button>
+        </div>
+        <button type="button" onclick="window.ROLE_DORM.applyBatchBelongings('clear_all')" class="w-full h-10 rounded-2xl bg-rose-50 text-rose-700 font-bold mt-2">ล้างติ๊กของใช้ทั้งหมดทั้งหอ</button>
+      </div>
+    `, false);
+  },
+
+  async applyBatchBelongings(mode) {
+    const prevBelongings = JSON.parse(JSON.stringify(this.currentStatusDoc?.belongings || {}));
+    const nextBelongings = JSON.parse(JSON.stringify(prevBelongings));
+    const inDormStudents = this.students.filter(st => (this.draftPub?.statuses?.[st.id] || 'IN_SCHOOL') !== 'AT_HOME');
+
+    if (mode === 'clear_all') {
+      this.students.forEach(st => {
+        nextBelongings[st.id] = { med: false, idCard: false, disCard: false, items: false };
+      });
+    } else if (mode === 'all_required') {
+      inDormStudents.forEach(st => {
+        const cur = nextBelongings[st.id] || {};
+        nextBelongings[st.id] = { ...cur, med: st.hasMed ? true : Boolean(cur.med), idCard: true, disCard: true };
+      });
+    } else {
+      inDormStudents.forEach(st => {
+        if (mode === 'med' && !st.hasMed) return;
+        const cur = nextBelongings[st.id] || {};
+        nextBelongings[st.id] = { ...cur, [mode]: true };
+      });
+    }
+
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: nextBelongings });
+    this.app.closeSheet(true);
+    const lbl = mode === 'clear_all' ? 'ล้างของใช้ทั้งหอแล้ว' : mode === 'all_required' ? 'ติ๊กครบของจำเป็นทั้งหอแล้ว' : 'อัปเดตของใช้ทั้งหอแล้ว';
+    showUndoToast(lbl, async () => {
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: prevBelongings });
+      this.app.toast('ย้อนกลับสถานะของใช้เดิมแล้วค่ะ', 'info');
+    });
+  },
+
   openAppointmentSheet(sid) {
     const st = this.students.find(x => x.id === sid);
     if (!st) return;
@@ -2831,6 +2958,13 @@ export const DormRole = {
       hospital: cur.hospital || (this.app.getCfg().hospitals?.[0] || '')
     };
     this.renderAppointmentSheet(st);
+  },
+
+  setApptQuickMonths(m) {
+    if (!this.apptDraft) return;
+    this.apptDraft.date = addMonthsISO(todayISO(), m);
+    const inp = document.getElementById('dormApptDateInp');
+    if (inp) inp.value = this.apptDraft.date;
   },
 
   renderAppointmentSheet(st) {
@@ -2845,9 +2979,12 @@ export const DormRole = {
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-        <div>
-          <label class="font-bold text-ink block mb-1">1. วันที่นัดพบแพทย์</label>
-          <input type="date" value="${esc(d.date)}" onchange="window.ROLE_DORM.apptDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none font-semibold" />
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">1. วันที่นัดพบแพทย์</label>
+          <div class="grid grid-cols-4 gap-1.5">
+            ${[1, 2, 3, 6].map(m => `<button type="button" onclick="const v=window.ROLE_DORM.setApptQuickMonths(${m});" class="h-8 rounded-xl bg-[#EDE6FA] text-[#5B21B6] font-bold text-[11px] active:scale-95 transition">+${m} เดือน</button>`).join('')}
+          </div>
+          <input id="dormApptDateInp" type="date" value="${esc(d.date)}" onchange="window.ROLE_DORM.apptDraft.date=this.value;" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-sm outline-none font-bold" />
         </div>
         <div class="space-y-1.5">
           <label class="font-bold text-ink block">2. แพทย์ / คลินิกที่พบ</label>
@@ -2901,104 +3038,142 @@ export const DormRole = {
     const wallets = this.currentStatusDoc?.wallets || {};
     const repairs = this.currentStatusDoc?.repairs || [];
     const openRepairs = repairs.filter(r => r.status !== 'ซ่อมเสร็จแล้ว');
-    const totalCash = this.students.reduce((sum, st) => sum + (Number(wallets[st.id]?.balance) || 0), 0);
+
+    let totalDeposit = 0, totalDebt = 0, debtCount = 0, incompleteCount = 0;
+    this.students.forEach(st => {
+      const bal = Number(wallets[st.id]?.balance) || 0;
+      if (bal > 0) totalDeposit += bal;
+      else if (bal < 0) { totalDebt += Math.abs(bal); debtCount++; }
+      if (this.isBelongingsIncomplete(st, belongings[st.id])) incompleteCount++;
+    });
+
     const q = this.walletSearch.trim().toLowerCase();
+    const filteredStudents = this.students.filter(st => {
+      if (q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)) return false;
+      if (this.walletFilter === 'debt') return (Number(wallets[st.id]?.balance) || 0) < 0;
+      if (this.walletFilter === 'incomplete') return this.isBelongingsIncomplete(st, belongings[st.id]);
+      return true;
+    });
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1 shadow-2xs">
-          <button onclick="window.ROLE_DORM.walletSubTab='belongings';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.walletSubTab==='belongings'?'text-white':'text-muted'}" style="${this.walletSubTab==='belongings'?`background:${dm.main};`:''}">ของใช้ & ค่าขนม</button>
-          <button onclick="window.ROLE_DORM.walletSubTab='repairs';window.APP.render();" class="py-2 rounded-xl font-display font-bold transition ${this.walletSubTab==='repairs'?'text-white':'text-muted'}" style="${this.walletSubTab==='repairs'?`background:${dm.main};`:''}">แจ้งซ่อมหอ (${openRepairs.length})</button>
+        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+          <button type="button" onclick="window.ROLE_DORM.walletSubTab='belongings';window.APP.render();" class="py-2 rounded-xl font-bold transition ${this.walletSubTab==='belongings'?'bg-white text-ink shadow-2xs':'text-muted'}">ของใช้ & ค่าขนม</button>
+          <button type="button" onclick="window.ROLE_DORM.walletSubTab='repairs';window.APP.render();" class="py-2 rounded-xl font-bold transition ${this.walletSubTab==='repairs'?'bg-white text-ink shadow-2xs':'text-muted'}">แจ้งซ่อมหอ (${openRepairs.length})</button>
         </div>
 
         ${this.walletSubTab === 'belongings' ? `
-          <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <p class="text-muted">ยอดเงินค่าขนมคงเหลือรวมทั้งหอ</p>
-                <p class="font-display font-bold text-2xl text-emerald-700 leading-tight">${totalCash.toLocaleString()} <span class="text-xs font-sans font-normal text-muted">บาท</span></p>
+          <section class="soft-card p-4 space-y-3">
+            <div class="grid grid-cols-2 gap-2.5 tnums">
+              <div class="p-3 rounded-2xl bg-emerald-50/80">
+                <p class="text-[11px] text-emerald-900 font-semibold">เงินฝากเด็กรวม</p>
+                <p class="font-bold text-xl text-emerald-700 leading-tight mt-0.5">${totalDeposit.toLocaleString()} <span class="text-xs font-normal">฿</span></p>
               </div>
-              <div class="flex items-center gap-1.5 shrink-0">
-                <select onchange="window.ROLE_DORM.walletExportPeriod=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 font-semibold outline-none">
-                  <option value="week" ${this.walletExportPeriod==='week'?'selected':''}>รายสัปดาห์</option>
-                  <option value="month" ${this.walletExportPeriod==='month'?'selected':''}>รายเดือน</option>
-                  <option value="term" ${this.walletExportPeriod==='term'?'selected':''}>รายภาคเรียน</option>
-                </select>
-                <button onclick="window.ROLE_DORM.exportWalletExcel()" class="h-9 px-3.5 rounded-xl bg-[#203A3C] text-white font-bold flex items-center gap-1">
-                  <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
-                </button>
+              <div class="p-3 rounded-2xl ${totalDebt > 0 ? 'bg-rose-50/90' : 'bg-[#F2F7FD]'}">
+                <p class="text-[11px] ${totalDebt > 0 ? 'text-rose-900' : 'text-muted'} font-semibold">สำรองจ่าย / ค้างหอ</p>
+                <p class="font-bold text-xl ${totalDebt > 0 ? 'text-rose-700' : 'text-ink'} leading-tight mt-0.5">${totalDebt.toLocaleString()} <span class="text-xs font-normal">฿</span></p>
               </div>
             </div>
+
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="window.ROLE_DORM.openBatchBelongingsSheet()" class="flex-1 h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold flex items-center justify-center gap-1 active:scale-95 transition">
+                <i data-lucide="list-checks" class="w-3.5 h-3.5 text-[#3F8897]"></i> จัดการทั้งหอ
+              </button>
+              <select onchange="window.ROLE_DORM.walletExportPeriod=this.value;" class="h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none">
+                <option value="week" ${this.walletExportPeriod==='week'?'selected':''}>สัปดาห์</option>
+                <option value="month" ${this.walletExportPeriod==='month'?'selected':''}>เดือน</option>
+                <option value="term" ${this.walletExportPeriod==='term'?'selected':''}>ภาคเรียน</option>
+              </select>
+              <button type="button" onclick="window.ROLE_DORM.exportWalletExcel()" class="h-9 px-3 rounded-xl bg-[#203A3C] text-white font-bold flex items-center gap-1 shrink-0">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
+              </button>
+            </div>
+
             <div class="relative">
               <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="text" value="${esc(this.walletSearch)}" oninput="window.ROLE_DORM.walletSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่นหรือห้องเรียน..." class="w-full h-10 bg-canvas border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+              <input type="text" value="${esc(this.walletSearch)}" oninput="window.ROLE_DORM.walletSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่นหรือห้องเรียน..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl pl-10 pr-4 text-sm outline-none" />
+            </div>
+
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+              ${[
+                ['all', `ทั้งหมด (${this.students.length})`],
+                ['debt', `ค้างหอ/ติดลบ (${debtCount})`],
+                ['incomplete', `ของจำเป็นไม่ครบ (${incompleteCount})`]
+              ].map(([fk, flbl]) => `
+                <button type="button" onclick="window.ROLE_DORM.walletFilter='${fk}';window.APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] transition ${this.walletFilter===fk?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${flbl}</button>
+              `).join('')}
             </div>
           </section>
 
-          <div class="space-y-2.5">
-            ${this.students.filter(st => !q || `${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)).map(st => {
+          <section class="soft-card overflow-hidden divide-y divide-line/60">
+            ${filteredStudents.map(st => {
               const b = belongings[st.id] || {};
               const w = wallets[st.id] || { balance: 0, logs: [] };
+              const bal = Number(w.balance) || 0;
+              const pillCls = bal > 0 ? 'bg-emerald-50 text-emerald-700' : bal < 0 ? 'bg-rose-100 text-rose-800' : 'bg-[#EBF1F6] text-ink';
+              const pillTxt = bal < 0 ? `${bal.toLocaleString()} ฿ · ค้างหอ` : `${bal.toLocaleString()} ฿`;
+
               return `
-                <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2.5">
+                <div class="p-3.5 bg-white space-y-2.5">
                   <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2 min-w-0">
+                    <button type="button" onclick="window.ROLE_DORM.openWalletTxSheet('${esc(st.id)}')" class="flex items-center gap-2.5 min-w-0 text-left">
                       ${avatarHTML(st, 'sm')}
                       <div class="min-w-0">
-                        <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
-                        <p class="text-muted">${esc(st.className)}</p>
+                        <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                        <p class="text-[11px] text-muted">${esc(st.className)}</p>
                       </div>
-                    </div>
-                    <div class="text-right shrink-0">
-                      <p class="font-display font-bold text-base text-emerald-700">${(Number(w.balance)||0).toLocaleString()} ฿</p>
-                      <button onclick="window.ROLE_DORM.openWalletTxSheet('${esc(st.id)}')" class="text-[11px] font-bold text-sky-700 underline">ฝาก/ถอน · ประวัติ</button>
-                    </div>
+                    </button>
+                    <button type="button" onclick="window.ROLE_DORM.openWalletTxSheet('${esc(st.id)}')" class="shrink-0 h-8 px-3 rounded-full font-bold text-xs tnums flex items-center gap-1 active:scale-95 transition ${pillCls}">
+                      <span>${pillTxt}</span>
+                      <i data-lucide="chevron-right" class="w-3.5 h-3.5 opacity-70"></i>
+                    </button>
                   </div>
                   <div class="flex flex-wrap gap-1.5">
                     ${BELONGING_KEYS.map(bk => {
-                      const on = Boolean(b[bk.key]);
-                      return `<button type="button" onclick="window.ROLE_DORM.toggleBelonging('${esc(st.id)}','${bk.key}')" class="px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition ${on ? 'bg-emerald-50 border-emerald-400 text-emerald-800' : 'bg-canvas border-line text-muted'}">${on ? '✓ ' : ''}${bk.label}</button>`;
+                      const noMed = bk.key === 'med' && !st.hasMed;
+                      const on = !noMed && Boolean(b[bk.key]);
+                      return `<button type="button" ${noMed ? 'disabled' : ''} onclick="window.ROLE_DORM.toggleBelonging('${esc(st.id)}','${bk.key}')" class="px-2.5 py-1 rounded-full text-[11px] font-semibold transition ${noMed ? 'bg-[#EBF1F6]/45 text-muted/60' : on ? 'bg-emerald-600 text-white' : 'bg-[#EBF1F6] text-muted'}">${noMed ? 'ไม่มียา' : `${on ? '✓ ' : ''}${bk.label}`}</button>`;
                     }).join('')}
                   </div>
                 </div>
               `;
-            }).join('')}
-          </div>
+            }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่พบรายชื่อในตัวกรองนี้</div>'}
+          </section>
         ` : `
           <div class="space-y-3">
             <div class="grid grid-cols-2 gap-2">
-              <button onclick="window.ROLE_DORM.openRepairSheet()" class="h-11 rounded-2xl text-white font-display font-bold text-xs flex items-center justify-center gap-1.5" style="background:${dm.main};">
+              <button type="button" onclick="window.ROLE_DORM.openRepairSheet()" class="h-11 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-1.5" style="background:${dm.main};">
                 <i data-lucide="wrench" class="w-4 h-4"></i> + แจ้งซ่อมใหม่
               </button>
-              <button onclick="window.ROLE_DORM.copyRepairsSummary()" class="h-11 rounded-2xl bg-white border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5">
-                <i data-lucide="copy" class="w-4 h-4 text-emerald-700"></i> คัดลอกส่งฝ่ายอาคาร
+              <button type="button" onclick="window.ROLE_DORM.copyRepairsSummary()" class="h-11 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs">
+                <i data-lucide="copy" class="w-4 h-4 text-emerald-700"></i> คัดลอกส่งอาคาร
               </button>
             </div>
             <div class="space-y-2.5">
               ${repairs.slice().reverse().map(r => {
                 const isDone = r.status === 'ซ่อมเสร็จแล้ว';
                 return `
-                  <div class="bg-white rounded-3xl border ${r.urgent && !isDone ? 'border-rose-300 bg-rose-50/20' : 'border-line'} p-3.5 shadow-card space-y-2">
+                  <div class="soft-card p-3.5 space-y-2 ${r.urgent && !isDone ? 'ring-1 ring-rose-300' : ''}">
                     <div class="flex items-start justify-between gap-2">
                       <div class="min-w-0">
                         <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="px-2 py-0.5 rounded-lg bg-canvas border border-line font-bold text-ink">${esc(r.category)}</span>
-                          ${r.urgent ? '<span class="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-bold">ด่วน</span>' : ''}
+                          <span class="px-2 py-0.5 rounded-full bg-[#EBF1F6] font-bold text-ink">${esc(r.category)}</span>
+                          ${r.urgent ? '<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">ด่วน</span>' : ''}
                           <span class="text-muted">${formatThaiDate(r.date)}</span>
                         </div>
-                        <p class="font-semibold text-sm text-ink mt-1">${esc(r.detail)}</p>
+                        <p class="font-bold text-sm text-ink mt-1">${esc(r.detail)}</p>
                         <p class="text-[11px] text-muted">ผู้แจ้ง: ${esc(r.reporter || '-')}</p>
                       </div>
-                      <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : r.status==='กำลังดำเนินการ' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700'}">${esc(r.status)}</span>
+                      <span class="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold shrink-0 ${isDone ? 'bg-emerald-50 text-emerald-700' : r.status==='กำลังดำเนินการ' ? 'bg-amber-50 text-amber-800' : 'bg-rose-50 text-rose-700'}">${esc(r.status)}</span>
                     </div>
                     <div class="grid grid-cols-3 gap-1.5">
                       ${['รอซ่อม','กำลังดำเนินการ','ซ่อมเสร็จแล้ว'].map(stLbl => `
-                        <button onclick="window.ROLE_DORM.updateRepairStatus('${esc(r.id)}','${stLbl}')" class="h-8 rounded-xl font-semibold border text-[11px] ${r.status===stLbl ? 'bg-brand text-white border-transparent' : 'bg-canvas text-ink border-line'}">${stLbl}</button>
+                        <button type="button" onclick="window.ROLE_DORM.updateRepairStatus('${esc(r.id)}','${stLbl}')" class="h-8 rounded-xl font-bold text-[11px] ${r.status===stLbl ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${stLbl}</button>
                       `).join('')}
                     </div>
                   </div>
                 `;
-              }).join('') || '<div class="bg-white rounded-3xl border border-line p-8 text-center text-muted">ยังไม่มีรายการแจ้งซ่อมในหอนอนนี้ค่ะ</div>'}
+              }).join('') || '<div class="soft-card p-8 text-center text-muted">ยังไม่มีรายการแจ้งซ่อม</div>'}
             </div>
           </div>
         `}
@@ -3020,42 +3195,61 @@ export const DormRole = {
     this.renderWalletTxSheet(st);
   },
 
+  fillRepayFull(sid, debtAmt) {
+    this.walletTxDraft = { sid, type: 'IN', amount: String(debtAmt), note: 'ผู้ปกครองคืนเงินยืม' };
+    this.renderWalletTxSheet(this.students.find(x => x.id === sid));
+  },
+
   renderWalletTxSheet(st) {
     const d = this.walletTxDraft;
     const w = this.currentStatusDoc?.wallets?.[st.id] || { balance: 0, logs: [] };
+    const bal = Number(w.balance) || 0;
     const logs = Array.isArray(w.logs) ? w.logs.slice().reverse() : [];
 
     this.app.openSheet(`
-      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
         <div>
-          <h3 class="font-display font-bold text-base text-ink">บัญชีค่าขนม · ${esc(st.nickname)}</h3>
-          <p class="text-xs text-muted">คงเหลือปัจจุบัน: <b class="text-emerald-700">${(Number(w.balance)||0).toLocaleString()} บาท</b></p>
+          <h3 class="font-bold text-base text-ink">บัญชีค่าขนม · ${esc(st.nickname)}</h3>
+          <p class="text-xs text-muted tnums">${bal < 0 ? `ยอดค้างหอ (สำรองจ่าย): <b class="text-rose-700">${bal.toLocaleString()} บาท</b>` : `คงเหลือปัจจุบัน: <b class="text-emerald-700">${bal.toLocaleString()} บาท</b>`}</p>
         </div>
-        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='IN';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-display font-bold border ${d.type==='IN'?'bg-emerald-600 text-white border-transparent':'bg-canvas text-ink border-line'}">+ ฝากเข้า</button>
-          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='OUT';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-display font-bold border ${d.type==='OUT'?'bg-rose-600 text-white border-transparent':'bg-canvas text-ink border-line'}">- ถอนใช้</button>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div><label class="text-muted block mb-1">จำนวนเงิน (บาท)</label><input type="number" min="1" inputmode="numeric" value="${esc(d.amount)}" oninput="window.ROLE_DORM.walletTxDraft.amount=this.value;" placeholder="0" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-base font-bold outline-none" /></div>
-          <div><label class="text-muted block mb-1">หมายเหตุ</label><input type="text" value="${esc(d.note)}" oninput="window.ROLE_DORM.walletTxDraft.note=this.value;" placeholder="เช่น ซื้อขนม / แม่ฝากไว้" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>
-        </div>
-        <button onclick="window.ROLE_DORM.saveWalletTx()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกรายการ${d.type==='IN'?'ฝากเงิน':'ถอนเงิน'}</button>
+        ${bal < 0 ? `
+          <button type="button" onclick="window.ROLE_DORM.fillRepayFull('${esc(st.id)}', ${Math.abs(bal)})" class="w-full h-10 rounded-2xl bg-emerald-50 text-emerald-800 font-bold flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+            <i data-lucide="check-circle-2" class="w-4 h-4"></i> รับคืนครบ ${Math.abs(bal).toLocaleString()} ฿ (กรอกอัตโนมัติ)
+          </button>
+        ` : ''}
 
-        <div class="pt-2 border-t border-line space-y-2">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='IN';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='IN'?'bg-emerald-600 text-white':'bg-[#EBF1F6] text-ink'}">+ ฝากเข้า / คืนยืม</button>
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='OUT';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='OUT'?'bg-rose-600 text-white':'bg-[#EBF1F6] text-ink'}">- ถอนใช้ / ยืมหอ</button>
+        </div>
+
+        <div class="flex gap-1.5">
+          ${[20, 50, 100, 200].map(v => `
+            <button type="button" onclick="window.ROLE_DORM.walletTxDraft.amount='${v}';const inp=document.getElementById('walletAmtInp');if(inp)inp.value='${v}';" class="flex-1 h-8 rounded-xl bg-[#EBF1F6] text-ink font-bold tnums">${v} ฿</button>
+          `).join('')}
+        </div>
+
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-muted block mb-1">จำนวนเงิน (บาท)</label><input id="walletAmtInp" type="number" min="1" inputmode="numeric" value="${esc(d.amount)}" oninput="window.ROLE_DORM.walletTxDraft.amount=this.value;" placeholder="0" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-base font-bold outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">หมายเหตุ</label><input type="text" value="${esc(d.note)}" oninput="window.ROLE_DORM.walletTxDraft.note=this.value;" placeholder="เช่น ซื้อขนม / ยืมเงินหอ" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-sm outline-none" /></div>
+        </div>
+        <button type="button" onclick="window.ROLE_DORM.saveWalletTx()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกรายการ${d.type==='IN'?'ฝากเงิน':'ถอนเงิน'}</button>
+
+        <div class="pt-2 border-t border-line/70 space-y-2">
           <div class="flex items-center justify-between">
-            <p class="font-display font-bold text-sm text-ink">ประวัติล่าสุด (${logs.length})</p>
-            <button type="button" onclick="window.ROLE_DORM.copyStudentWalletLine('${esc(st.id)}')" class="px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold">คัดลอกแจ้งผู้ปกครอง</button>
+            <p class="font-bold text-sm text-ink">ประวัติล่าสุด (${logs.length})</p>
+            <button type="button" onclick="window.ROLE_DORM.copyStudentWalletLine('${esc(st.id)}')" class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 font-bold">แจ้งผู้ปกครอง</button>
           </div>
           ${logs.slice(0, 15).map(l => `
-            <div class="p-2.5 rounded-xl bg-canvas border border-line flex items-center justify-between gap-2">
+            <div class="p-2.5 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <p class="font-semibold text-ink truncate">${esc(l.note || (l.type==='IN'?'ฝากเงิน':'ถอนเงิน'))}</p>
                 <p class="text-[10.5px] text-muted">${formatThaiDate(l.date)} · ${esc(l.by || '-')}</p>
               </div>
-              <b class="${l.type==='IN'?'text-emerald-700':'text-rose-700'} shrink-0">${l.type==='IN'?'+':'-'}${(Number(l.amount)||0).toLocaleString()} ฿</b>
+              <b class="${l.type==='IN'?'text-emerald-700':'text-rose-700'} shrink-0 tnums">${l.type==='IN'?'+':'-'}${(Number(l.amount)||0).toLocaleString()} ฿</b>
             </div>
           `).join('') || '<p class="text-center text-muted py-3">ยังไม่มีประวัติฝาก–ถอน</p>'}
         </div>
@@ -3068,10 +3262,10 @@ export const DormRole = {
     const amt = Number(d.amount);
     if (isNaN(amt) || amt <= 0) return this.app.toast('กรุณากรอกจำนวนเงินให้ถูกต้องค่ะ', 'error');
     const curW = this.currentStatusDoc?.wallets?.[d.sid] || { balance: 0, logs: [] };
-    const nextBal = d.type === 'IN' ? (Number(curW.balance) || 0) + amt : Math.max(0, (Number(curW.balance) || 0) - amt);
+    const nextBal = d.type === 'IN' ? (Number(curW.balance) || 0) + amt : (Number(curW.balance) || 0) - amt;
     const nextLogs = [...(curW.logs || []), {
       id: 'tx_' + Date.now(), date: todayISO(), type: d.type, amount: amt,
-      note: d.note.trim() || (d.type === 'IN' ? 'ฝากเงิน' : 'ถอนใช้'),
+      note: d.note.trim() || (d.type === 'IN' ? 'ฝากเงิน' : (nextBal < 0 ? 'ยืมเงินหอ' : 'ถอนใช้')),
       by: this.app.profile?.name || 'ครูหอนอน'
     }].slice(-120);
 
@@ -3087,13 +3281,18 @@ export const DormRole = {
     if (!st) return;
     const dm = getDorm(this.dormId);
     const w = this.currentStatusDoc?.wallets?.[sid] || { balance: 0, logs: [] };
+    const bal = Number(w.balance) || 0;
     const logs = (w.logs || []).slice(-5);
     const particle = this.app.profile?.particle || 'ค่ะ';
+    const balLine = bal < 0
+      ? `มียอดสำรองจ่ายจากหอนอน (ค้างชำระ) จำนวน ${Math.abs(bal).toLocaleString()} บาท`
+      : `ยอดเงินคงเหลือปัจจุบัน: ${bal.toLocaleString()} บาท`;
+
     const lines = [
       `เรียนผู้ปกครองของ ${st.fullName || st.fullNameNoTitle} (${st.nickname})`,
       '',
       `หอนอน ${dm.full} ขออนุญาตแจ้งสรุปยอดเงินค่าขนมประจำวันที่ ${formatThaiDate(todayISO())}`,
-      `ยอดเงินคงเหลือปัจจุบัน: ${(Number(w.balance)||0).toLocaleString()} บาท`,
+      balLine,
       ''
     ];
     if (logs.length) {

@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.2 Thai Waterlily Native UI)
+ * js/role-nurse.js (v4.9.3 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - 5 แท็บบน Dark Pill Dock บรรทัดเดียว: คัดกรอง · เรือนพยบ. · เฝ้าระวัง · ประวัติ · สถิติ
  * - แถบวันที่ 7 วัน (วันที่เลือกเป็นพื้นเทาอมฟ้าเต็มช่อง ไม่มีวงกลมขาว) + ปุ่มปฏิทิน
@@ -19,7 +19,7 @@ import {
   parseKnownMultiSelect, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet,
   THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, THAI_MONTHS_SHORT, isHolidayOrWeekend, getWeekDatesISO, isRealAllergy, formatDurationThai,
-  normalizeCaseStatus
+  normalizeCaseStatus, DOCTOR_SPECS, addMonthsISO
 } from './shared-utils.js';
 
 const ACTIVE_STATUSES = [
@@ -93,6 +93,7 @@ export const NurseRole = {
 
   // Case modal draft
   caseDraft: null,
+  apptDraft: null,
   symptomFilter: '',
   showAllSymptoms: false,
   allStudentsIndex: [],
@@ -751,12 +752,15 @@ export const NurseRole = {
         <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-2.5 text-xs sheet-safe-pb">
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openStudentHistoryById('${esc(st.id)}');" class="h-11 rounded-2xl bg-[#F2F7FD] text-ink font-bold flex items-center justify-center gap-1.5">
-            <i data-lucide="history" class="w-4 h-4 text-[#3F8897]"></i> ประวัติย้อนหลัง
+        <div class="grid grid-cols-3 gap-2">
+          <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openStudentHistoryById('${esc(st.id)}');" class="h-11 rounded-2xl bg-[#F2F7FD] text-ink font-bold flex items-center justify-center gap-1 text-[11px]">
+            <i data-lucide="history" class="w-3.5 h-3.5 text-[#3F8897]"></i> ประวัติ
           </button>
-          <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openEmergencyById('${esc(st.id)}');" class="h-11 rounded-2xl bg-rose-600 text-white font-bold flex items-center justify-center gap-1.5">
-            <i data-lucide="ambulance" class="w-4 h-4"></i> การ์ดฉุกเฉิน
+          <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openAppointmentSheet('${esc(st.id)}');" class="h-11 rounded-2xl bg-[#EDE6FA] text-[#5B21B6] font-bold flex items-center justify-center gap-1 text-[11px]">
+            <i data-lucide="calendar" class="w-3.5 h-3.5"></i> วันนัดแพทย์
+          </button>
+          <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openEmergencyById('${esc(st.id)}');" class="h-11 rounded-2xl bg-rose-600 text-white font-bold flex items-center justify-center gap-1 text-[11px]">
+            <i data-lucide="ambulance" class="w-3.5 h-3.5"></i> ฉุกเฉิน
           </button>
         </div>
         ${caseId ? `
@@ -771,6 +775,96 @@ export const NurseRole = {
     if (!st) return this.app.toast('ไม่พบข้อมูลนักเรียนค่ะ', 'error');
     const medDoc = st.dormId ? await FB.getDocOnce(['studentMedical', st.dormId]).catch(() => null) : null;
     openEmergencyCardSheet(this.app, st, medDoc?.items?.[sid] || {});
+  },
+
+
+  async openAppointmentSheet(sid) {
+    await this.ensureAllStudentsLoaded();
+    const st = this.findStudentById(sid);
+    if (!st) return this.app.toast('ไม่พบข้อมูลนักเรียนค่ะ', 'error');
+    let cur = {};
+    if (st.dormId && st.dormId !== 'day') {
+      const ds = await FB.getDocOnce(['dormCurrentStatus', st.dormId]).catch(() => null);
+      cur = ds?.appointments?.[sid] || {};
+    }
+    this.apptDraft = {
+      sid,
+      dormId: st.dormId || 'day',
+      date: cur.date || todayISO(),
+      doctor: cur.doctor || '',
+      hospital: cur.hospital || (this.app.getCfg().hospitals?.[0] || '')
+    };
+    this.renderAppointmentSheet(st);
+  },
+
+  setApptQuickMonths(m) {
+    if (!this.apptDraft) return;
+    this.apptDraft.date = addMonthsISO(todayISO(), m);
+    const inp = document.getElementById('nurseApptDateInp');
+    if (inp) inp.value = this.apptDraft.date;
+  },
+
+  renderAppointmentSheet(st) {
+    const d = this.apptDraft;
+    const hospitals = this.app.getCfg().hospitals || [];
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-[#5B21B6] truncate">อัปเดตวันนัดพบแพทย์</h3>
+          <p class="text-xs text-muted truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)} (${esc(st.className)})</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">1. วันที่นัดพบแพทย์</label>
+          <div class="grid grid-cols-4 gap-1.5">
+            ${[1, 2, 3, 6].map(m => `<button type="button" onclick="window.ROLE_NURSE.setApptQuickMonths(${m})" class="h-8 rounded-xl bg-[#EDE6FA] text-[#5B21B6] font-bold text-[11px] active:scale-95 transition">+${m} เดือน</button>`).join('')}
+          </div>
+          <input id="nurseApptDateInp" type="date" value="${esc(d.date)}" onchange="window.ROLE_NURSE.apptDraft.date=this.value;" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-sm outline-none font-bold text-ink" />
+        </div>
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">2. แพทย์ / คลินิกที่พบ</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${DOCTOR_SPECS.map(sp => `<button type="button" onclick="window.ROLE_NURSE.apptDraft.doctor='${sp}';document.getElementById('nurseApptDocInp').value='${sp}';" class="px-2.5 py-1.5 rounded-full font-semibold ${d.doctor===sp?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${sp}</button>`).join('')}
+          </div>
+          <input id="nurseApptDocInp" type="text" value="${esc(d.doctor)}" oninput="window.ROLE_NURSE.apptDraft.doctor=this.value;" placeholder="ระบุแพทย์/คลินิก..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
+        </div>
+        <div>
+          <label class="font-bold text-ink block mb-1">3. โรงพยาบาล</label>
+          <select onchange="window.ROLE_NURSE.apptDraft.hospital=this.value;" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-sm font-semibold text-ink outline-none">
+            ${hospitals.map(h => `<option value="${esc(h)}" ${d.hospital===h?'selected':''}>${esc(h)}</option>`).join('')}
+            <option value="อื่นๆ" ${!hospitals.includes(d.hospital) && d.hospital ? 'selected' : ''}>อื่นๆ</option>
+          </select>
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="window.ROLE_NURSE.saveAppointment()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกวันนัดพบแพทย์</button>
+      </div>
+    `, false);
+  },
+
+  async saveAppointment() {
+    const d = this.apptDraft;
+    if (!d.date || !d.doctor.trim()) return this.app.toast('กรุณาเลือกวันที่และระบุแพทย์ที่พบค่ะ', 'error');
+    const st = this.findStudentById(d.sid);
+    const apptText = `${formatThaiDate(d.date)} · ${d.doctor.trim()} · ${d.hospital || '-'}`;
+
+    if (d.dormId && d.dormId !== 'day') {
+      await FB.saveDocMerge(['dormCurrentStatus', d.dormId], {
+        appointments: {
+          [d.sid]: { date: d.date, doctor: d.doctor.trim(), hospital: d.hospital || '-', text: apptText, updatedAt: todayISO() }
+        }
+      }).catch(() => {});
+    }
+    await FB.saveDocMerge(['studentMedical', d.dormId || 'day'], {
+      items: { [d.sid]: { appointment: apptText } }
+    }).catch(() => {});
+
+    const sheetRes = await FB.updateStudentAppointmentToSheet(d.sid, apptText);
+    await FB.logAudit(`อัปเดตวันนัดพบแพทย์ (พยาบาล): ${st?.nickname || d.sid} (${apptText})`);
+    this.app.closeSheet(true);
+    this.app.toast(sheetRes?.sheetOk ? 'บันทึกวันนัดและลงชีตเรียบร้อยแล้วค่ะ' : 'บันทึกวันนัดเรียบร้อยแล้วค่ะ', 'success');
   },
 
   async openStudentHistoryById(sid) {
@@ -1260,6 +1354,9 @@ export const NurseRole = {
               <button type="button" data-ref-reason="${rr}" onclick="window.ROLE_NURSE.setCaseReferralReasonDom('${rr}')" class="h-8 rounded-xl font-semibold text-[11px] ${d.referralReason===rr ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}">${rr}</button>
             `).join('')}
           </div>
+          <button type="button" onclick="if(!window.ROLE_NURSE.caseDraft.studentId){window.APP.toast('กรุณาเลือกนักเรียนก่อนค่ะ','error');return;}window.ROLE_NURSE.openAppointmentSheet(window.ROLE_NURSE.caseDraft.studentId);" class="w-full h-9 rounded-xl bg-[#EDE6FA] text-[#5B21B6] font-bold text-xs flex items-center justify-center gap-1">
+            <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i> + อัปเดตวันนัดครั้งถัดไป
+          </button>
         </div>
 
         <!-- โรคติดต่อ / โรคระบาด (ชิปครบ 4 ATK + 6 สังเกตอาการ + ระบุเอง) -->
@@ -1859,7 +1956,10 @@ export const NurseRole = {
               <button type="button" onclick="window.ROLE_NURSE.historySelectedSid='';window.APP.render();" class="h-8 px-3 rounded-xl bg-[#EBF1F6] text-ink font-bold flex items-center gap-1">
                 <i data-lucide="arrow-left" class="w-3.5 h-3.5"></i> <span>เปลี่ยนคน</span>
               </button>
-              <button type="button" onclick="window.ROLE_NURSE.openEmergencyById('${esc(sel.id)}')" class="h-8 px-3 rounded-xl bg-rose-50 text-rose-800 font-bold">การ์ดฉุกเฉิน</button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="window.ROLE_NURSE.openAppointmentSheet('${esc(sel.id)}')" class="h-8 px-3 rounded-xl bg-[#EDE6FA] text-[#5B21B6] font-bold">วันนัดแพทย์</button>
+                <button type="button" onclick="window.ROLE_NURSE.openEmergencyById('${esc(sel.id)}')" class="h-8 px-3 rounded-xl bg-rose-50 text-rose-800 font-bold">การ์ดฉุกเฉิน</button>
+              </div>
             </div>
 
             <div class="flex items-center gap-3 p-3 rounded-2xl bg-[#F2F7FD]">
@@ -2127,7 +2227,8 @@ export const NurseRole = {
       }
     });
 
-    const topStuObj = Object.values(freqMap).sort((a, b) => b.count - a.count)[0] || null;
+    const topStudentsList = Object.values(freqMap).sort((a, b) => b.count - a.count).slice(0, 3);
+    const topStuObj = topStudentsList[0] || null;
     const peakDayLabel = peakDayISO ? `${formatThaiDate(peakDayISO)} (${peakDayCount} ครั้ง)` : '-';
     const topStudentLabel = topStuObj ? `${topStuObj.name} (${topStuObj.className || '-'} · ${topStuObj.count} ครั้ง)` : '-';
     const refAvgMins = refStats.referDurationCount ? Math.round(refStats.referDurationTotalMins / refStats.referDurationCount) : 0;
@@ -2150,6 +2251,7 @@ export const NurseRole = {
       totalCalendarHolidays,
       peakDayLabel,
       topStudentLabel,
+      topStudentsList,
       monthlySeries,
       singleDoc: yms.length === 1 ? (this.monthlyStatsCache[yms[0]] || null) : null
     };
@@ -2247,7 +2349,7 @@ export const NurseRole = {
             <!-- สรุปภาพรวม (2 การ์ดหลัก) -->
             <div class="grid grid-cols-2 gap-2.5 tnums">
               <div class="soft-card p-4 bg-[#203A3C] text-white">
-                <p class="text-[11.5px] text-white/75">${isMonth ? 'เจ็บป่วย (รายคน)' : 'สะสมรายคน/เดือน'}</p>
+                <p class="text-[11.5px] text-white/75">${isMonth ? 'เจ็บป่วย (รายคน)' : 'สะสมรายคน'}</p>
                 <p class="font-bold text-2xl mt-1">${agg.uniqueCount} <span class="text-xs font-normal text-white/75">คน</span></p>
               </div>
               <div class="soft-card p-4 bg-[#3F8897] text-white">
@@ -2270,9 +2372,17 @@ export const NurseRole = {
               </div>
             </div>
 
-            <section class="soft-card p-4 space-y-2 tnums">
+            <section class="soft-card p-4 space-y-2.5 tnums">
               <div class="flex justify-between gap-2"><span class="text-muted">วันที่มีเคสมากสุด</span><b class="text-[#2B79AE] text-right">${esc(agg.peakDayLabel)}</b></div>
-              <div class="flex justify-between gap-2"><span class="text-muted">นักเรียนใช้บริการมากสุด</span><b class="text-ink text-right truncate">${esc(agg.topStudentLabel)}</b></div>
+              <div class="pt-1 border-t border-line/60 space-y-1">
+                <p class="text-muted font-semibold">นักเรียนใช้บริการมากสุด (Top 3)</p>
+                ${(agg.topStudentsList || []).length ? agg.topStudentsList.map((s, idx) => `
+                  <div class="flex justify-between gap-2">
+                    <span class="text-ink truncate">${idx + 1}. ${esc(s.name)} <span class="text-muted">${esc(s.className || '')}</span></span>
+                    <b class="text-[#203A3C] shrink-0">${s.count} ครั้ง</b>
+                  </div>
+                `).join('') : '<p class="text-muted">-</p>'}
+              </div>
             </section>
 
             <section class="soft-card p-4 bg-rose-50/55 space-y-2">

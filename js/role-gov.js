@@ -1,11 +1,14 @@
 /**
- * js/role-gov.js (v4)
+ * js/role-gov.js (v4.9.3 Thai Waterlily Native UI)
  * หน้างานจริงของ ผู้บริหาร (exec) · ครูธุรการ (clerk) · ครูทั่วไป (general)
+ * - แถบเลือกวัน 7 วัน (Weekly Strip) + ไร้เส้นขอบส่วนเกิน + สีหอชุดใหม่ WCAG AA + ไป-กลับ #64798A
+ * - ครูทั่วไป (general): เพิ่มแท็บที่ 2 "เรือนพยาบาล" (โหมดดูอย่างเดียว คุมความเป็นส่วนตัว ซ่อนรายละเอียดการรักษา)
  */
 import { FB } from './firebase-core.js';
+import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, addDaysISO, formatThaiDate,
-  avatarHTML, dormTagHTML, sortStudentsMap, parseKnownMultiSelect, renderDatePickerBarHTML
+  avatarHTML, dormTagHTML, sortStudentsMap, THAI_WEEKDAYS_SHORT, getWeekDatesISO
 } from './shared-utils.js';
 
 export const GovRole = {
@@ -18,6 +21,8 @@ export const GovRole = {
   monthYear: new Date().getFullYear(),
   dirType: 'all',
   dirSearch: '',
+  clinicSearch: '',
+  clinicStatusFilter: 'all',
 
   summaryDoc: null,
   rollupDoc: null,
@@ -25,6 +30,7 @@ export const GovRole = {
   monthStatsDoc: null,
   dormPrivMap: {},
   dormStatusMap: {},
+  generalClinicCases: [],
   charts: {},
 
   mount(app, mode) {
@@ -32,6 +38,8 @@ export const GovRole = {
     this.mode = mode;
     this.dateISO = todayISO();
     this.tab = mode === 'exec' ? 'overview' : mode === 'clerk' ? 'month' : 'numbers';
+    this.clinicSearch = '';
+    this.clinicStatusFilter = 'all';
     this.subscribeAll();
   },
 
@@ -42,6 +50,13 @@ export const GovRole = {
       this.summaryDoc = data || { dorms: {}, day: {} };
       this.app.render();
     }));
+
+    if (this.mode === 'general') {
+      this.app.addRoleUnsub(FB.watchCollection('infirmaryCases', [where('date', '==', this.dateISO)], (rows) => {
+        this.generalClinicCases = rows || [];
+        if (this.tab === 'clinic_view') this.app.render();
+      }));
+    }
 
     if (this.mode === 'exec' || this.mode === 'clerk') {
       this.subscribeRollup();
@@ -65,7 +80,6 @@ export const GovRole = {
           this.app.render();
         }));
       });
-      // ฟังสดเอกสารสรุปสุขภาพเดือนปัจจุบันแค่ 1 เอกสาร (1 Read)
       this.app.addRoleUnsub(FB.watchDoc(['infirmaryMonthlyStats', this.dateISO.slice(0, 7)], (data) => {
         this.monthStatsDoc = data || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
         if (this.tab === 'health') this.app.render();
@@ -81,6 +95,16 @@ export const GovRole = {
     if (!newISO || newISO === this.dateISO) return;
     this.dateISO = newISO;
     this.subscribeAll();
+  },
+
+  openNativeDatePicker() {
+    const inp = document.getElementById('govCompactDateInput');
+    if (!inp) return;
+    if (typeof inp.showPicker === 'function') {
+      try { inp.showPicker(); return; } catch (_) {}
+    }
+    inp.focus();
+    inp.click();
   },
 
   async refreshExecMonthStats() {
@@ -107,23 +131,29 @@ export const GovRole = {
   },
 
   getTheme() {
-    if (this.mode === 'clerk') return { main: '#475569', dark: '#334155', soft: '#F1F5F9', border: '#CBD5E1', title: 'ครูธุรการ', icon: 'printer' };
-    if (this.mode === 'general') return { main: '#347A58', dark: '#245A40', soft: '#EFF8F3', border: '#CAE9D8', title: 'ครูทั่วไป', icon: 'eye' };
-    return { main: '#3B5B8C', dark: '#274066', soft: '#EEF3F9', border: '#D2E0F0', title: 'ผู้บริหาร', icon: 'bar-chart-3' };
+    if (this.mode === 'clerk') return { main: '#203A3C', dark: '#152729', soft: '#EBF1F6', border: '#CBD5E1', title: 'ครูธุรการ', icon: 'printer' };
+    if (this.mode === 'general') return { main: '#203A3C', dark: '#152729', soft: '#E6F1F4', border: '#C3DCE2', title: 'ครูทั่วไป', icon: 'eye' };
+    return { main: '#203A3C', dark: '#152729', soft: '#E6F1F4', border: '#C3DCE2', title: 'ผู้บริหาร', icon: 'bar-chart-3' };
   },
 
   getNavItems() {
-    if (this.mode === 'general') return [];
+    if (this.mode === 'general') {
+      const activeCnt = this.generalClinicCases.filter(c => c.status !== 'รับกลับห้อง/หอแล้ว' && c.status !== 'ผู้ปกครองรับกลับแล้ว' && c.status !== 'เสร็จสิ้น').length;
+      return [
+        { id: 'numbers', label: 'ยอดวันนี้', icon: 'hash', badge: 0 },
+        { id: 'clinic_view', label: 'เรือนพยาบาล', icon: 'heart-pulse', badge: activeCnt }
+      ];
+    }
     if (this.mode === 'clerk') {
       return [
-        { id: 'month', label: 'พิมพ์สรุปเดือน A4', icon: 'printer', badge: 0 },
-        { id: 'numbers', label: 'ยอดวันนี้ (ตัวเลข)', icon: 'hash', badge: 0 }
+        { id: 'month', label: 'สรุปเดือน A4', icon: 'printer', badge: 0 },
+        { id: 'numbers', label: 'ยอดวันนี้', icon: 'hash', badge: 0 }
       ];
     }
     return [
-      { id: 'overview', label: 'ภาพรวมวันนี้', icon: 'layout-dashboard', badge: 0 },
-      { id: 'health', label: 'สถิติสุขภาพ', icon: 'heart-pulse', badge: 0 },
-      { id: 'month', label: 'สรุปเดือน A4', icon: 'file-text', badge: 0 },
+      { id: 'overview', label: 'ภาพรวม', icon: 'layout-dashboard', badge: 0 },
+      { id: 'health', label: 'สุขภาพ', icon: 'heart-pulse', badge: 0 },
+      { id: 'month', label: 'สรุป A4', icon: 'file-text', badge: 0 },
       { id: 'directory', label: 'รายชื่อ', icon: 'users', badge: 0 }
     ];
   },
@@ -153,65 +183,92 @@ export const GovRole = {
     };
   },
 
+  renderWeeklyStripHTML() {
+    const days = getWeekDatesISO(this.dateISO);
+    const today = todayISO();
+
+    return `
+      <section class="soft-card px-2.5 py-2 flex items-center gap-1">
+        <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
+          ${days.map((iso, i) => {
+            const isSel = iso === this.dateISO;
+            const isToday = iso === today;
+            const dayNum = Number(iso.slice(8, 10));
+            return `
+              <button type="button" onclick="window.ROLE_GOV.pickDate('${iso}')" class="flex flex-col items-center gap-0.5 py-1.5 rounded-2xl transition ${isSel ? 'bg-[#EBF1F6]' : 'hover:bg-[#F2F7FD]'}">
+                <span class="text-[10px] font-semibold ${isSel ? 'text-ink' : 'text-muted'}">${THAI_WEEKDAYS_SHORT[i]}</span>
+                <div class="w-8 h-6 flex items-center justify-center">
+                  <span class="text-[12px] font-bold tnums leading-none ${isSel ? 'text-ink' : isToday ? 'text-[#3F8897]' : 'text-ink/85'}">${dayNum}</span>
+                </div>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="relative shrink-0 pl-1 border-l border-line/70">
+          <button type="button" onclick="window.ROLE_GOV.openNativeDatePicker()" class="w-9 h-11 rounded-2xl bg-[#EBF1F6] text-ink/80 flex items-center justify-center active:scale-95 transition" title="เลือกวันที่">
+            <i data-lucide="calendar" class="w-4 h-4"></i>
+          </button>
+          <input id="govCompactDateInput" type="date" value="${esc(this.dateISO)}" onchange="window.ROLE_GOV.pickDate(this.value)" class="sr-only" />
+        </div>
+      </section>
+    `;
+  },
+
   render(root) {
     this.destroyCharts();
     if (this.tab === 'numbers') this.renderNumbersOnly(root);
+    else if (this.tab === 'clinic_view') this.renderGeneralClinicView(root);
     else if (this.tab === 'month') this.renderMonthlyA4(root);
     else if (this.tab === 'health') this.renderExecHealth(root);
     else if (this.tab === 'directory') this.renderExecDirectory(root);
     else this.renderExecOverview(root);
   },
 
+  /* ========================================================================
+   * ยอดวันนี้ (เฉพาะตัวเลข · ครูทั่วไป & ครูธุรการ)
+   * ======================================================================== */
   renderNumbersOnly(root) {
     const t = this.getTotals();
-    const th = this.getTheme();
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        ${renderDatePickerBarHTML({
-          dateISO: this.dateISO,
-          onDeltaCall: 'window.ROLE_GOV.changeDate',
-          onPickCall: 'window.ROLE_GOV.pickDate',
-          accentColor: th.main
-        })}
+        ${this.renderWeeklyStripHTML()}
 
-        <section class="text-white rounded-[26px] p-5 shadow-card space-y-4" style="background:linear-gradient(145deg,${th.main},${th.dark});">
+        <section class="rounded-[28px] p-5 shadow-card space-y-3 text-[#203A3C]" style="background:#CDE59F;">
+          <div class="flex items-center justify-between gap-2">
+            <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">${formatThaiDate(this.dateISO, true)}</span>
+            <button type="button" onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="h-8 px-3 rounded-full bg-[#203A3C] text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
+              <i data-lucide="copy" class="w-3 h-3"></i> ส่ง LINE
+            </button>
+          </div>
           <div>
-            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="shield-check" class="w-3.5 h-3.5"></i> ยอดนักเรียน (เฉพาะตัวเลข)</span>
-            <p class="font-display font-bold text-4xl pt-2 leading-none">${t.presentTotal} <span class="text-sm font-sans font-normal text-white/85">/ ${t.grandTotal} คน</span></p>
-            <p class="text-white/85 mt-1">${formatThaiDate(this.dateISO, true)} · หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
+            <p class="font-hero font-bold text-3xl leading-none tnums">${t.presentTotal}<span class="text-sm font-sans font-semibold text-[#203A3C]/75"> / ${t.grandTotal} คน มาเรียน</span></p>
+            <p class="text-[#203A3C]/80 font-semibold mt-1 tnums">หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
           </div>
           <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.bIn}/${t.bTot}</p><p class="text-[10.5px] text-white/85 mt-1">ประจำ</p></div>
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-white/85 mt-1">ไป-กลับ</p></div>
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.hsTot}</p><p class="text-[10.5px] text-white/85 mt-1">เรียนบ้าน</p></div>
+            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${t.bIn}/${t.bTot}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ประจำ</p></div>
+            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ไป-กลับ</p></div>
+            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${t.hsTot}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">เรียนบ้าน</p></div>
           </div>
         </section>
 
-        <button type="button" onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="w-full h-11 rounded-2xl bg-white border border-line text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition">
-          <i data-lucide="copy" class="w-4 h-4 text-emerald-700"></i> คัดลอกสรุปยอดนักเรียนทั้งโรงเรียนส่ง LINE
-        </button>
-
-        <!-- ยอดนักเรียนไป-กลับ และ เรียนตามบ้าน (เฉพาะตัวเลข PDPA-Safe) -->
         <div class="grid grid-cols-2 gap-2.5">
-          <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-1.5" style="border-top:4px solid #3B5B8C;">
-            <div class="flex items-center justify-between gap-1">
-              <span class="font-display font-bold text-sm text-ink">ไป-กลับ</span>
-              <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-slate-100 text-slate-700">ป้อมยาม</span>
+          <div class="soft-card overflow-hidden">
+            <div class="px-3.5 py-2 text-white font-bold text-xs flex justify-between" style="background:#64798A;">
+              <span>ไป-กลับ</span><span class="opacity-85">ป้อมยาม</span>
             </div>
-            <div class="flex items-baseline justify-between pt-1">
-              <div><span class="font-display font-bold text-2xl text-slate-800">${(t.day.present||0)+(t.day.late||0)}</span><span class="text-muted">/${t.day.total}</span></div>
-              <span class="text-muted text-[11px]">สาย ${t.day.late||0}</span>
+            <div class="p-3.5 bg-white flex items-baseline justify-between">
+              <div><span class="font-bold text-2xl text-ink tnums">${(t.day.present||0)+(t.day.late||0)}</span><span class="text-muted tnums">/${t.day.total}</span></div>
+              <span class="text-muted text-[11px] tnums">สาย ${t.day.late||0}</span>
             </div>
           </div>
-          <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-1.5" style="border-top:4px solid #D97706;">
-            <div class="flex items-center justify-between gap-1">
-              <span class="font-display font-bold text-sm text-ink">เรียนตามบ้าน</span>
-              <span class="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-amber-50 text-amber-800">ทั้งหมด</span>
+          <div class="soft-card overflow-hidden">
+            <div class="px-3.5 py-2 text-white font-bold text-xs flex justify-between" style="background:#B35C16;">
+              <span>เรียนตามบ้าน</span><span class="opacity-85">ทะเบียน</span>
             </div>
-            <div class="flex items-baseline justify-between pt-1">
-              <div><span class="font-display font-bold text-2xl text-amber-700">${t.hsTot}</span><span class="text-muted"> คน</span></div>
-              <span class="text-muted text-[11px]">ในทะเบียน</span>
+            <div class="p-3.5 bg-white flex items-baseline justify-between">
+              <div><span class="font-bold text-2xl text-ink tnums">${t.hsTot}</span><span class="text-muted"> คน</span></div>
             </div>
           </div>
         </div>
@@ -220,15 +277,17 @@ export const GovRole = {
           ${DORMS.map(dm => {
             const x = t.dorms[dm.id];
             return `
-              <div class="bg-white rounded-3xl border border-line p-3.5 shadow-card space-y-2" style="border-top:4px solid ${dm.main};">
-                <div class="flex items-center justify-between gap-1">
-                  <span class="font-display font-bold text-sm text-ink truncate">${dm.name}</span>
-                  <span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">${dm.short}</span>
+              <div class="soft-card overflow-hidden">
+                <div class="px-3.5 py-2 text-white font-bold text-xs flex justify-between items-center" style="background:${dm.main};">
+                  <span class="truncate">${dm.short}</span>
+                  <span class="text-[10.5px] opacity-90 truncate">${dm.name}</span>
                 </div>
-                ${x?.confirmed
-                  ? `<div class="flex items-baseline justify-between pt-1"><div><span class="font-display font-bold text-2xl" style="color:${dm.main};">${x.inSchool}</span><span class="text-muted">/${x.total}</span></div><span class="text-muted">กลับบ้าน ${x.atHome||0}</span></div>`
-                  : '<p class="text-amber-700 bg-amber-50 rounded-xl px-2 py-2 text-center font-semibold">รอยืนยันยอดเช้า</p>'
-                }
+                <div class="p-3.5 bg-white">
+                  ${x?.confirmed
+                    ? `<div class="flex items-baseline justify-between"><div><span class="font-bold text-2xl tnums" style="color:${dm.main};">${x.inSchool}</span><span class="text-muted tnums">/${x.total}</span></div><span class="text-muted text-[11px] tnums">บ้าน ${x.atHome||0}</span></div>`
+                    : '<p class="text-amber-800 bg-amber-50 rounded-xl px-2 py-1.5 text-center font-bold text-[11px]">รอยืนยันเช้า</p>'
+                  }
+                </div>
               </div>
             `;
           }).join('')}
@@ -237,31 +296,108 @@ export const GovRole = {
     `;
   },
 
+  /* ========================================================================
+   * แท็บ 2 ของครูทั่วไป: สถานะเรือนพยาบาลวันนี้ (โหมดดูอย่างเดียว คุมความเป็นส่วนตัว)
+   * ======================================================================== */
+  filterGeneralClinicDom(qVal) {
+    this.clinicSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-gen-clinic-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  renderGeneralClinicView(root) {
+    const cases = this.generalClinicCases || [];
+    const q = this.clinicSearch.trim().toLowerCase();
+    const isDone = (s) => s === 'รับกลับห้อง/หอแล้ว' || s === 'ผู้ปกครองรับกลับแล้ว' || s === 'เสร็จสิ้น';
+    const isReady = (s) => s === 'ตรวจ/รักษาแล้ว - รอกลับห้อง/หอ';
+
+    const cntReady = cases.filter(c => isReady(c.status)).length;
+    const cntActive = cases.filter(c => !isDone(c.status) && !isReady(c.status)).length;
+    const cntDone = cases.filter(c => isDone(c.status)).length;
+
+    const filtered = cases.filter(c => {
+      if (this.clinicStatusFilter === 'ready') return isReady(c.status);
+      if (this.clinicStatusFilter === 'active') return !isDone(c.status) && !isReady(c.status);
+      if (this.clinicStatusFilter === 'done') return isDone(c.status);
+      return true;
+    });
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        ${this.renderWeeklyStripHTML()}
+
+        <section class="rounded-[28px] p-5 shadow-card space-y-3 text-[#203A3C]" style="background:#EDE6F9;">
+          <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">เรือนพยาบาล · ${formatThaiDate(this.dateISO, true)}</span>
+          <h2 class="font-hero font-bold text-2xl leading-none tnums">${cases.length} เคส <span class="text-sm font-sans font-semibold text-[#203A3C]/75">วันนี้</span></h2>
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <button type="button" onclick="window.ROLE_GOV.clinicStatusFilter='${this.clinicStatusFilter==='ready'?'all':'ready'}';window.APP.render();" class="rounded-2xl py-2 transition ${this.clinicStatusFilter==='ready'?'bg-emerald-600 text-white':'bg-white/75 text-ink'}">
+              <p class="font-bold text-base leading-none tnums">${cntReady}</p><p class="text-[10.5px] opacity-80 mt-1">รอกลับห้อง</p>
+            </button>
+            <button type="button" onclick="window.ROLE_GOV.clinicStatusFilter='${this.clinicStatusFilter==='active'?'all':'active'}';window.APP.render();" class="rounded-2xl py-2 transition ${this.clinicStatusFilter==='active'?'bg-[#203A3C] text-white':'bg-white/75 text-ink'}">
+              <p class="font-bold text-base leading-none tnums">${cntActive}</p><p class="text-[10.5px] opacity-80 mt-1">กำลังดูแล</p>
+            </button>
+            <button type="button" onclick="window.ROLE_GOV.clinicStatusFilter='${this.clinicStatusFilter==='done'?'all':'done'}';window.APP.render();" class="rounded-2xl py-2 transition ${this.clinicStatusFilter==='done'?'bg-[#203A3C] text-white':'bg-white/75 text-ink'}">
+              <p class="font-bold text-base leading-none tnums">${cntDone}</p><p class="text-[10.5px] opacity-80 mt-1">รับกลับแล้ว</p>
+            </button>
+          </div>
+        </section>
+
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+          <input type="text" value="${esc(this.clinicSearch)}" oninput="window.ROLE_GOV.filterGeneralClinicDom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm outline-none shadow-2xs" />
+        </div>
+
+        <section class="soft-card overflow-hidden divide-y divide-line/60">
+          ${filtered.map(c => {
+            const hay = `${c.studentNameNoTitle || ''} ${c.nickname || ''} ${c.className || ''}`.toLowerCase();
+            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+            const ready = isReady(c.status);
+            const done = isDone(c.status);
+            const badgeCls = ready ? 'bg-emerald-100 text-emerald-800' : done ? 'bg-[#EBF1F6] text-muted' : 'bg-purple-100 text-purple-800';
+
+            return `
+              <div data-gen-clinic-row data-hay="${esc(hay)}" ${hide} class="p-3.5 bg-white flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="font-bold text-sm text-ink truncate">${esc(c.studentNameNoTitle || c.nickname || '-')}</p>
+                  <p class="text-[11px] text-muted tnums mt-0.5">${esc(c.className || '-')} · เข้า ${esc(c.timeIn || '-')} น.${c.timeOut ? ` · ออก ${esc(c.timeOut)} น.` : ''}</p>
+                </div>
+                <span class="shrink-0 px-2.5 py-1 rounded-full font-bold text-[10.5px] ${badgeCls}">
+                  ${ready ? '✓ รอกลับห้อง/หอ' : esc(c.status || '-')}
+                </span>
+              </div>
+            `;
+          }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่มีรายชื่อในรายการนี้</div>'}
+        </section>
+      </div>
+    `;
+  },
+
+  /* ========================================================================
+   * ผู้บริหาร: ภาพรวมวันนี้
+   * ======================================================================== */
   renderExecOverview(root) {
     const t = this.getTotals();
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        ${renderDatePickerBarHTML({
-          dateISO: this.dateISO,
-          onDeltaCall: 'window.ROLE_GOV.changeDate',
-          onPickCall: 'window.ROLE_GOV.pickDate',
-          accentColor: '#3B5B8C'
-        })}
+        ${this.renderWeeklyStripHTML()}
 
-        <section class="text-white rounded-[26px] p-5 shadow-card space-y-4" style="background:linear-gradient(145deg,#3B5B8C,#274066);">
+        <section class="rounded-[28px] p-5 shadow-card space-y-3.5 text-[#203A3C]" style="background:#DCF0F3;">
           <div>
-            <span class="inline-flex items-center gap-1.5 font-semibold bg-white/15 px-2.5 py-1 rounded-full"><i data-lucide="school" class="w-3.5 h-3.5"></i> ภาพรวมทั้งโรงเรียน</span>
-            <p class="font-display font-bold text-4xl pt-2 leading-none">${t.presentTotal} <span class="text-sm font-sans font-normal text-white/85">/ ${t.grandTotal} คน</span></p>
-            <p class="text-white/85 mt-1">${formatThaiDate(this.dateISO, true)} · หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
+            <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">${formatThaiDate(this.dateISO, true)}</span>
+            <p class="font-hero font-bold text-3xl pt-1.5 leading-none tnums">${t.presentTotal}<span class="text-sm font-sans font-semibold text-[#203A3C]/75"> / ${t.grandTotal} คน มาเรียน</span></p>
+            <p class="text-[#203A3C]/80 font-semibold mt-1 tnums">หอนอนยืนยันแล้ว ${t.confCnt}/6 หอ</p>
           </div>
           <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.bIn}/${t.bTot}</p><p class="text-[10.5px] text-white/85 mt-1">ประจำ</p></div>
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-white/85 mt-1">ไป-กลับ</p></div>
-            <div class="bg-white/15 rounded-2xl py-2"><p class="font-display font-bold text-lg leading-none">${t.hsTot}</p><p class="text-[10.5px] text-white/85 mt-1">เรียนบ้าน</p></div>
+            <div class="bg-white/70 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${t.bIn}/${t.bTot}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ประจำ</p></div>
+            <div class="bg-white/70 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${(t.day.present||0)+(t.day.late||0)}/${t.day.total}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ไป-กลับ</p></div>
+            <div class="bg-white/70 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${t.hsTot}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">เรียนบ้าน</p></div>
           </div>
           <div class="grid ${t.confCnt < 6 ? 'grid-cols-2' : 'grid-cols-1'} gap-2">
-            <button onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="h-10 rounded-2xl bg-white text-ink font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-3.5 h-3.5 text-emerald-700"></i> คัดลอกยอดทั้ง รร.</button>
-            ${t.confCnt < 6 ? `<button onclick="window.ROLE_GOV.copyFollowUpDormMsg()" class="h-10 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/25 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="bell" class="w-3.5 h-3.5"></i> ตามยอด (${6 - t.confCnt} หอ)</button>` : ''}
+            <button type="button" onclick="window.ROLE_GOV.copySchoolSummaryMsg()" class="h-10 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="copy" class="w-3.5 h-3.5"></i> คัดลอกยอดทั้ง รร.</button>
+            ${t.confCnt < 6 ? `<button type="button" onclick="window.ROLE_GOV.copyFollowUpDormMsg()" class="h-10 rounded-2xl bg-white/80 text-ink font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="bell" class="w-3.5 h-3.5"></i> ตามยอด (${6 - t.confCnt} หอ)</button>` : ''}
           </div>
         </section>
 
@@ -274,16 +410,16 @@ export const GovRole = {
           });
           if (!openReps.length) return '';
           return `
-            <section class="bg-amber-50/80 border border-amber-200 rounded-3xl p-4 shadow-card space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <h3 class="font-display font-bold text-sm text-amber-950">รายการแจ้งซ่อมอาคารหอนอน (${openReps.length})</h3>
-                <button onclick="window.ROLE_GOV.copyAllDormRepairsMsg()" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-amber-200 text-amber-900 font-semibold">คัดลอกส่งฝ่ายอาคาร</button>
+            <section class="soft-card overflow-hidden">
+              <div class="px-4 py-2.5 bg-amber-50 flex items-center justify-between gap-2">
+                <h3 class="font-bold text-sm text-amber-950 tnums">แจ้งซ่อมอาคารหอนอน (${openReps.length})</h3>
+                <button type="button" onclick="window.ROLE_GOV.copyAllDormRepairsMsg()" class="shrink-0 px-2.5 py-1 rounded-xl bg-white text-amber-900 font-bold text-[11px]">คัดลอกส่งอาคาร</button>
               </div>
-              <div class="space-y-1.5">
+              <div class="divide-y divide-line/60 bg-white">
                 ${openReps.slice(0, 6).map(r => `
-                  <div class="p-2.5 rounded-xl bg-white border border-amber-200/70 flex items-center justify-between gap-2">
+                  <div class="p-3 flex items-center justify-between gap-2">
                     <span class="truncate"><b>หอ${esc(r.dormShort)}</b> [${esc(r.category)}] ${esc(r.detail)}${r.urgent ? ' <b class="text-rose-600">(ด่วน)</b>' : ''}</span>
-                    <span class="px-2 py-0.5 rounded-lg bg-amber-100 text-amber-900 text-[10.5px] font-bold shrink-0">${esc(r.status)}</span>
+                    <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 text-[10.5px] font-bold shrink-0">${esc(r.status)}</span>
                   </div>
                 `).join('')}
               </div>
@@ -291,43 +427,44 @@ export const GovRole = {
           `;
         })()}
 
-        ${DORMS.map(dm => {
-          const x = t.dorms[dm.id] || {};
-          const priv = this.dormPrivMap[dm.id] || {};
-          const hk = priv.hk || {};
-          return `
-            <div class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5" style="border-left:5px solid ${dm.main};">
-              <div class="flex items-center justify-between">
-                <div><h3 class="font-display font-bold text-sm text-ink">หอ${dm.full}</h3><p class="${x.confirmed?'text-emerald-700':'text-amber-700 font-semibold'}">${x.confirmed?`ยืนยันแล้ว ${x.confirmedAt} น.`:'รอยืนยันรอบเช้า'}</p></div>
-                <span class="font-display font-bold text-xl" style="color:${dm.main};">${x.inSchool??0}/${x.total??(this.studentBuckets[dm.id]?.length||0)}</span>
-              </div>
-              <div class="grid grid-cols-4 gap-1.5 text-center bg-canvas rounded-xl p-2">
-                <div><b>${x.inSchool||0}</b><p class="text-[10px] text-muted">อยู่ รร.</p></div>
-                <div><b class="text-rose-600">${x.fever||0}</b><p class="text-[10px] text-muted">มีไข้</p></div>
-                <div><b class="text-amber-700">${(x.sick||0)+(x.hospital||0)}</b><p class="text-[10px] text-muted">พยบ./รพ.</p></div>
-                <div><b class="text-muted">${x.atHome||0}</b><p class="text-[10px] text-muted">กลับบ้าน</p></div>
-              </div>
-              ${(hk.morning || hk.noon || hk.evening) ? `<p class="text-muted">แม่บ้าน: เช้า ${hk.morning||'-'} · กลางวัน ${hk.noon||'-'} · เย็น ${hk.evening||'-'}</p>` : ''}
-              ${(() => {
-                const hn = priv.hkNotes || {};
-                const parts = [
-                  hn.morning ? `เช้า: ${esc(hn.morning)}` : '',
-                  hn.noon ? `กลางวัน: ${esc(hn.noon)}` : '',
-                  hn.evening ? `เย็น: ${esc(hn.evening)}` : ''
-                ].filter(Boolean);
-                return parts.length ? `<p class="text-[11px] text-amber-900 bg-amber-50/70 border border-amber-200/70 rounded-xl px-2.5 py-1.5">โน้ตแม่บ้าน — ${parts.join(' · ')}</p>` : '';
-              })()}
-              ${priv.dailyNote ? `<p class="bg-canvas rounded-xl px-3 py-2 border border-line/70 text-ink">บันทึกหอ: ${esc(priv.dailyNote)}</p>` : ''}
-            </div>
-          `;
-        }).join('')}
+        <div class="space-y-2.5">
+          ${DORMS.map(dm => {
+            const x = t.dorms[dm.id] || {};
+            const priv = this.dormPrivMap[dm.id] || {};
+            const hk = priv.hk || {};
+            return `
+              <section class="soft-card overflow-hidden">
+                <div class="px-4 py-2.5 text-white flex items-center justify-between" style="background:${dm.main};">
+                  <div>
+                    <h3 class="font-bold text-sm">หอ${dm.full}</h3>
+                    <p class="text-[11px] opacity-90">${x.confirmed ? `ยืนยันแล้ว ${x.confirmedAt} น.` : 'รอยืนยันรอบเช้า'}</p>
+                  </div>
+                  <span class="font-bold text-xl tnums">${x.inSchool??0}/${x.total??(this.studentBuckets[dm.id]?.length||0)}</span>
+                </div>
+                <div class="p-3.5 bg-white space-y-2">
+                  <div class="grid grid-cols-4 gap-1.5 text-center bg-[#F2F7FD] rounded-2xl p-2 tnums">
+                    <div><b>${x.inSchool||0}</b><p class="text-[10px] text-muted">อยู่ รร.</p></div>
+                    <div><b class="text-rose-600">${x.fever||0}</b><p class="text-[10px] text-muted">มีไข้</p></div>
+                    <div><b class="text-amber-700">${(x.sick||0)+(x.hospital||0)}</b><p class="text-[10px] text-muted">พยบ./รพ.</p></div>
+                    <div><b class="text-muted">${x.atHome||0}</b><p class="text-[10px] text-muted">กลับบ้าน</p></div>
+                  </div>
+                  ${(hk.morning || hk.noon || hk.evening) ? `<p class="text-muted">แม่บ้าน: เช้า ${hk.morning||'-'} · กลางวัน ${hk.noon||'-'} · เย็น ${hk.evening||'-'}</p>` : ''}
+                  ${priv.dailyNote ? `<p class="bg-[#F2F7FD] rounded-xl px-3 py-2 text-ink">บันทึกหอ: ${esc(priv.dailyNote)}</p>` : ''}
+                </div>
+              </section>
+            `;
+          }).join('')}
+        </div>
       </div>
     `;
   },
 
+  /* ========================================================================
+   * ผู้บริหาร: สถิติสุขภาพ (สีหอชุดใหม่ WCAG AA + ไป-กลับ #64798A)
+   * ======================================================================== */
   renderExecHealth(root) {
     const stDoc = this.monthStatsDoc || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
-    const cats = [...DORMS.map(d => ({ key: d.short, id: d.id, color: d.main })), { key: 'ไป-กลับ', id: 'day', color: '#94A3B8' }];
+    const cats = [...DORMS.map(d => ({ key: d.short, id: d.id, color: d.main })), { key: 'ไป-กลับ', id: 'day', color: '#64798A' }];
     const cnt = stDoc.dormCnt || {};
     const cleanSymMap = {};
     Object.entries(stDoc.symCnt || {}).forEach(([k, v]) => {
@@ -340,16 +477,16 @@ export const GovRole = {
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         <div class="grid grid-cols-2 gap-3">
-          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#3B5B8C,#274066);"><p class="text-white/85">เจ็บป่วยเดือนนี้ (รายคน)</p><p class="font-display font-bold text-3xl mt-1">${stDoc.uniqueCount || 0}</p></div>
-          <div class="rounded-3xl p-4 text-white" style="background:linear-gradient(145deg,#2D7E9B,#1C556B);"><p class="text-white/85">รับบริการ (รายครั้ง)</p><p class="font-display font-bold text-3xl mt-1">${stDoc.totalVisits || 0}</p></div>
+          <div class="rounded-3xl p-4 text-white shadow-card" style="background:#203A3C;"><p class="text-white/80">เจ็บป่วยเดือนนี้ (รายคน)</p><p class="font-bold text-3xl mt-1 tnums">${stDoc.uniqueCount || 0}</p></div>
+          <div class="rounded-3xl p-4 text-white shadow-card" style="background:#3F8897;"><p class="text-white/80">รับบริการ (รายครั้ง)</p><p class="font-bold text-3xl mt-1 tnums">${stDoc.totalVisits || 0}</p></div>
         </div>
-        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2">
-          <div class="flex items-center justify-between"><h3 class="font-display font-bold text-sm">เจ็บป่วยรายหอนอนเดือนนี้</h3><button onclick="window.ROLE_GOV.refreshExecMonthStats();window.APP.toast('อัปเดตสถิติเดือนนี้แล้วค่ะ','info');" class="text-muted"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button></div>
+        <section class="soft-card p-4 space-y-2">
+          <div class="flex items-center justify-between"><h3 class="font-bold text-sm text-ink">เจ็บป่วยรายหอนอนเดือนนี้</h3><button type="button" onclick="window.ROLE_GOV.refreshExecMonthStats();window.APP.toast('อัปเดตสถิติเดือนนี้แล้วค่ะ','info');" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-ink flex items-center justify-center"><i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i></button></div>
           <div class="h-48"><canvas id="execChDorm"></canvas></div>
         </section>
-        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-2.5">
-          <h3 class="font-display font-bold text-sm">5 อันดับกลุ่มอาการป่วยเดือนนี้</h3>
-          ${topSym.map(([n, v], i) => `<div class="space-y-1"><div class="flex justify-between gap-2"><span class="truncate">${i+1}. ${esc(n)}</span><b>${v}</b></div><div class="h-2 bg-canvas rounded-full overflow-hidden"><div class="h-full bg-rose-500 rounded-full" style="width:${(v/(topSym[0]?.[1]||1))*100}%"></div></div></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีข้อมูลสรุปเดือนนี้</p>'}
+        <section class="soft-card p-4 space-y-2.5">
+          <h3 class="font-bold text-sm text-ink">5 อันดับกลุ่มอาการป่วยเดือนนี้</h3>
+          ${topSym.map(([n, v], i) => `<div class="space-y-1"><div class="flex justify-between gap-2"><span class="truncate">${i+1}. ${esc(n)}</span><b class="tnums">${v}</b></div><div class="h-2 bg-[#EBF1F6] rounded-full overflow-hidden"><div class="h-full bg-[#3F8897] rounded-full" style="width:${(v/(topSym[0]?.[1]||1))*100}%"></div></div></div>`).join('') || '<p class="text-center text-muted py-4">ยังไม่มีข้อมูลสรุปเดือนนี้</p>'}
         </section>
       </div>
     `;
@@ -357,12 +494,15 @@ export const GovRole = {
     if (window.Chart) {
       this.charts.dorm = new Chart(document.getElementById('execChDorm'), {
         type: 'bar',
-        data: { labels: cats.map(c => c.key), datasets: [{ data: cats.map(c => cnt[c.id] || 0), backgroundColor: cats.map(c => c.color), borderRadius: 7 }] },
+        data: { labels: cats.map(c => c.key), datasets: [{ data: cats.map(c => cnt[c.id] || 0), backgroundColor: cats.map(c => c.color), borderRadius: 8 }] },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } }, x: { grid: { display: false } } } }
       });
     }
   },
 
+  /* ========================================================================
+   * สรุปเดือน A4 (ผู้บริหาร & ครูธุรการ)
+   * ======================================================================== */
   renderMonthlyA4(root) {
     const dm = getDorm(this.monthDormId);
     const daysInMonth = new Date(this.monthYear, this.monthIdx + 1, 0).getDate();
@@ -371,33 +511,33 @@ export const GovRole = {
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        <section class="no-print bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-          <h2 class="font-display font-bold text-base text-ink">แบบสรุปการเช็คชื่อประจำเดือน A4</h2>
+        <section class="no-print soft-card p-4 space-y-3">
+          <h2 class="font-bold text-base text-ink">แบบสรุปการเช็คชื่อประจำเดือน A4</h2>
           <div class="grid grid-cols-2 gap-2">
-            <select onchange="window.ROLE_GOV.monthDormId=this.value;window.ROLE_GOV.subscribeRollup();" class="h-10 bg-canvas border border-line rounded-xl px-2 font-semibold outline-none">
+            <select onchange="window.ROLE_GOV.monthDormId=this.value;window.ROLE_GOV.subscribeRollup();" class="h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-bold text-ink outline-none">
               ${DORMS.map(d => `<option value="${d.id}" ${this.monthDormId===d.id?'selected':''}>หอ${d.full}</option>`).join('')}
             </select>
-            <select onchange="window.ROLE_GOV.monthIdx=Number(this.value);window.ROLE_GOV.subscribeRollup();" class="h-10 bg-canvas border border-line rounded-xl px-2 font-semibold outline-none">
+            <select onchange="window.ROLE_GOV.monthIdx=Number(this.value);window.ROLE_GOV.subscribeRollup();" class="h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-bold text-ink outline-none">
               ${THAI_MONTHS_FULL.map((m, i) => `<option value="${i}" ${this.monthIdx===i?'selected':''}>${m} ${this.monthYear+543}</option>`).join('')}
             </select>
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <button onclick="window.print()" class="h-11 rounded-2xl bg-slate-800 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ A4 แนวนอน</button>
-            <button onclick="window.ROLE_GOV.exportMonthlyA4Excel()" class="h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> ส่งออก Excel (.xlsx)</button>
+            <button type="button" onclick="window.print()" class="h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ A4 แนวนอน</button>
+            <button type="button" onclick="window.ROLE_GOV.exportMonthlyA4Excel()" class="h-11 rounded-2xl bg-emerald-600 text-white font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="file-spreadsheet" class="w-4 h-4"></i> ส่งออก Excel</button>
           </div>
         </section>
 
-        <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+        <section class="soft-card p-4 space-y-3">
           <div class="text-center">
-            <p class="font-display font-bold text-sm text-ink">แบบสรุปการเช็คชื่อนักเรียนประจำเดือน ${THAI_MONTHS_FULL[this.monthIdx]} ${this.monthYear + 543}</p>
+            <p class="font-bold text-sm text-ink">แบบสรุปการเช็คชื่อนักเรียนประจำเดือน ${THAI_MONTHS_FULL[this.monthIdx]} ${this.monthYear + 543}</p>
             <p class="text-muted">หอ${dm.full} · ${esc(this.app.getCfg().schoolName)}</p>
           </div>
-          <div class="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-[10.5px] bg-canvas rounded-xl px-2.5 py-1.5 text-muted">
+          <div class="flex flex-wrap justify-center gap-x-2.5 gap-y-1 text-[10.5px] bg-[#F2F7FD] rounded-xl px-2.5 py-1.5 text-muted">
             <span><b>●</b> อยู่หอ</span><span><b class="text-rose-600">ข</b> มีไข้</span><span><b class="text-amber-700">พ</b> เรือนพยบ.</span><span><b class="text-purple-700">ร</b> ส่ง รพ.</span><span><b>ม</b> มาเรียน</span><span><b>ส</b> สาย</span><span><b>ก</b> กลับบ้าน</span><span><b>ล</b> ลา/ขาด</span><span><b>ต</b> เรียนบ้าน</span><span><b>อ</b> อื่นๆ</span>
           </div>
           <div class="overflow-x-auto">
             <table class="print-table w-full text-[10px] border-collapse">
-              <thead><tr class="bg-canvas"><th class="border border-line px-1 py-1">ที่</th><th class="border border-line px-2 py-1 text-left">ชื่อเล่น · ชื่อ–สกุล</th>${days.map(d => `<th class="border border-line px-1 py-1">${d}</th>`).join('')}</tr></thead>
+              <thead><tr class="bg-[#EBF1F6]"><th class="border border-line px-1 py-1">ที่</th><th class="border border-line px-2 py-1 text-left">ชื่อเล่น · ชื่อ–สกุล</th>${days.map(d => `<th class="border border-line px-1 py-1">${d}</th>`).join('')}</tr></thead>
               <tbody>
                 ${rows.map((r, i) => `
                   <tr>
@@ -405,7 +545,7 @@ export const GovRole = {
                     <td class="name-col border border-line px-2 py-1 whitespace-nowrap">${esc(r.nickname)} · ${esc(r.fullName)} (${esc(r.className)})</td>
                     ${days.map(d => `<td class="border border-line py-1 text-center">${esc(r.days?.[String(d)] || '')}</td>`).join('')}
                   </tr>
-                `).join('') || `<tr><td colspan="${days.length+2}" class="py-8 text-center text-muted">ยังไม่มีบันทึกเช็คชื่อของหอนี้ในเดือนที่เลือกค่ะ</td></tr>`}
+                `).join('') || `<tr><td colspan="${days.length+2}" class="py-8 text-center text-muted">ยังไม่มีบันทึกเช็คชื่อของหอนี้ในเดือนที่เลือก</td></tr>`}
               </tbody>
             </table>
           </div>
@@ -521,21 +661,21 @@ export const GovRole = {
 
     root.innerHTML = `
       <div class="space-y-3 text-xs">
-        <input type="text" value="${esc(this.dirSearch)}" oninput="window.ROLE_GOV.filterDirDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white border border-line rounded-2xl px-4 text-sm outline-none" />
-        <div class="bg-white p-1 rounded-2xl border border-line grid grid-cols-4 gap-1">
-          ${[['all','ทั้งหมด'],['ประจำ','ประจำ'],['ไป-กลับ','ไป-กลับ'],['เรียนตามบ้าน','เรียนบ้าน']].map(([k, lbl]) => `<button onclick="window.ROLE_GOV.dirType='${k}';window.APP.render();" class="py-1.5 rounded-xl font-semibold ${this.dirType===k?'bg-slate-800 text-white':'text-muted'}">${lbl}</button>`).join('')}
+        <input type="text" value="${esc(this.dirSearch)}" oninput="window.ROLE_GOV.filterDirDomList(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white rounded-2xl px-4 text-sm outline-none shadow-2xs" />
+        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-4 gap-1">
+          ${[['all','ทั้งหมด'],['ประจำ','ประจำ'],['ไป-กลับ','ไป-กลับ'],['เรียนตามบ้าน','เรียนบ้าน']].map(([k, lbl]) => `<button type="button" onclick="window.ROLE_GOV.dirType='${k}';window.APP.render();" class="py-1.5 rounded-xl font-bold transition ${this.dirType===k?'bg-[#203A3C] text-white':'text-muted'}">${lbl}</button>`).join('')}
         </div>
-        <div id="execDirList" class="bg-white rounded-3xl border border-line divide-y divide-line overflow-hidden shadow-card">
+        <div id="execDirList" class="soft-card divide-y divide-line/60 overflow-hidden">
           ${byType.map(st => {
             const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.id}`.toLowerCase();
             const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
             return `
-              <div data-dir-row data-hay="${esc(hay)}" ${hide} class="p-3 flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div></div>
-                <span class="text-muted shrink-0">${esc(st.id)}</span>
+              <div data-dir-row data-hay="${esc(hay)}" ${hide} class="p-3 bg-white flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div></div>
+                <span class="text-muted shrink-0 tnums">${esc(st.id)}</span>
               </div>
             `;
-          }).join('') || '<p class="text-center text-muted py-8">ไม่พบรายชื่อนักเรียน</p>'}
+          }).join('') || '<p class="text-center text-muted py-8 bg-white">ไม่พบรายชื่อนักเรียน</p>'}
         </div>
       </div>
     `;

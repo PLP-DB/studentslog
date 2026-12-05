@@ -1,5 +1,5 @@
 /**
- * js/shared-utils.js (v4.9.2)
+ * js/shared-utils.js (v4.9.3)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
  * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
  * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
@@ -179,7 +179,12 @@ export function formatDurationThai(mins) {
 export function isHolidayOrWeekend(iso, holidays = []) {
   if (isWeekendISO(iso)) return true;
   if (!Array.isArray(holidays) || !holidays.length) return false;
-  return holidays.some(h => (typeof h === 'string' ? h : h?.date) === iso);
+  return holidays.some(h => {
+    if (typeof h === 'string') return h === iso;
+    if (!h?.date) return false;
+    if (h.endDate && h.endDate >= h.date) return iso >= h.date && iso <= h.endDate;
+    return h.date === iso;
+  });
 }
 
 export function getThaiPublicHolidays(yearCE) {
@@ -836,4 +841,13 @@ export function normalizeCaseStatus(rawStatus) {
   if (s === 'ครูรับกลับแล้ว' || s === 'ครูรับกลับห้อง/หอแล้ว') return 'ครูรับกลับแล้ว';
   if (s === 'ผู้ปกครองรับกลับแล้ว') return 'ผู้ปกครองรับกลับแล้ว';
   return s;
+}
+
+export function addMonthsISO(iso, months) {
+  const [y, m, d] = (iso || todayISO()).split('-').map(Number);
+  const dt = new Date(y, (m - 1) + months, d);
+  const ny = dt.getFullYear();
+  const nm = String(dt.getMonth() + 1).padStart(2, '0');
+  const nd = String(dt.getDate()).padStart(2, '0');
+  return `${ny}-${nm}-${nd}`;
 }
