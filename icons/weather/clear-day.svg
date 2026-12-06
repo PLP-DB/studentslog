@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="noonSun" x1="25" y1="20" x2="75" y2="75" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="55%" stop-color="#FB923C"/>
+      <stop offset="100%" stop-color="#EA580C"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <animateTransform attributeName="transform" type="rotate" from="0 54 48" to="360 54 48" dur="18s" repeatCount="indefinite"/>
+    <path d="M54 12V20M54 76V84M18 48H26M82 48H90M28.5 22.5L34.2 28.2M73.8 67.8L79.5 73.5M79.5 22.5L73.8 28.2M34.2 67.8L28.5 73.5" stroke="#EA580C" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+  <circle cx="54" cy="48" r="21" fill="url(#noonSun)">
+    <animate attributeName="r" values="20.5;21.8;20.5" dur="3.5s" repeatCount="indefinite"/>
+  </circle>
+</svg>

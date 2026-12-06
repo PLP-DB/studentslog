@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="sunGrad" x1="30" y1="15" x2="75" y2="65" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDE047"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="cloudGrad" x1="20" y1="45" x2="72" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E2ECF5"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <animateTransform attributeName="transform" type="rotate" from="0 60 44" to="360 60 44" dur="22s" repeatCount="indefinite"/>
+    <path d="M60 12V19M60 69V76M28 44H35M85 44H92M37.4 21.4L42.3 26.3M77.7 61.7L82.6 66.6M82.6 21.4L77.7 26.3M42.3 61.7L37.4 66.6" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <circle cx="60" cy="44" r="18" fill="url(#sunGrad)"/>
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 4 0; 0 0" dur="4.8s" repeatCount="indefinite"/>
+    <path d="M22 76C15.4 76 10 70.8 10 64.5C10 58.6 14.7 53.7 20.6 53.1C22.9 45.6 29.9 40 38.2 40C47.8 40 55.7 47.2 56.6 56.4C62.2 57.1 66.5 61.8 66.5 67.5C66.5 72.2 62.7 76 58 76H22Z" fill="url(#cloudGrad)" stroke="#FFFFFF" stroke-width="1.5"/>
+  </g>
+</svg>

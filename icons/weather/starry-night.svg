@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none">
+  <defs>
+    <linearGradient id="moonGrad" x1="35" y1="20" x2="75" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <animateTransform attributeName="transform" type="translate" values="0 0; 0 -3.5; 0 0" dur="4.2s" repeatCount="indefinite"/>
+    <path d="M70 59A23 23 0 1 1 51 22a18 18 0 0 0 19 37z" fill="url(#moonGrad)" stroke="#F59E0B" stroke-width="1.5" stroke-linejoin="round"/>
+  </g>
+  <path d="M76 22L78 27.5L83.5 29.5L78 31.5L76 37L74 31.5L68.5 29.5L74 27.5L76 22Z" fill="#FEF08A">
+    <animate attributeName="opacity" values="1;0.3;1" dur="2.4s" repeatCount="indefinite"/>
+  </path>
+  <path d="M28 28L29.5 31.5L33 33L29.5 34.5L28 38L26.5 34.5L23 33L26.5 31.5L28 28Z" fill="#FFFFFF">
+    <animate attributeName="opacity" values="0.3;1;0.3" dur="3s" repeatCount="indefinite"/>
+  </path>
+  <circle cx="84" cy="48" r="2.6" fill="#FFFFFF">
+    <animate attributeName="opacity" values="0.4;1;0.4" dur="2.8s" repeatCount="indefinite"/>
+  </circle>
+</svg>
