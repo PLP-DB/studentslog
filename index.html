@@ -308,12 +308,12 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.5';
-    import { DormRole } from './js/role-dorm.js?v=4.9.5';
-    import { DutyRole } from './js/role-duty.js?v=4.9.5';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.5';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.5';
-    import { GovRole } from './js/role-gov.js?v=4.9.5';
+    } from './js/shared-utils.js?v=4.9.7';
+    import { DormRole } from './js/role-dorm.js?v=4.9.7';
+    import { DutyRole } from './js/role-duty.js?v=4.9.7';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.7';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.7';
+    import { GovRole } from './js/role-gov.js?v=4.9.7';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -1260,7 +1260,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.5</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.7</p>
           </div>
         `, false);
       },
@@ -2806,11 +2806,21 @@
             </div>
             ${noEmailList.length ? `
               <div class="p-3 rounded-2xl ${autoMatch ? 'bg-sky-50 text-sky-950' : 'bg-[#F2F7FD] text-ink'} space-y-2">
-                <p class="font-bold">${autoMatch ? `พบรายชื่อเดิมที่ยังไม่ผูกอีเมล: ${esc(autoMatch.name)}` : 'ผูกเข้ากับรายชื่อเดิมที่ยังไม่ผูกอีเมล (ถ้ามี)'}</p>
-                <select id="selLinkNoEmail" class="w-full h-10 bg-white rounded-xl px-2.5 text-xs font-semibold outline-none">
-                  <option value="">— สร้างเป็นบุคลากรใหม่ (ไม่ผูกกับชื่อเดิม) —</option>
-                  ${noEmailList.map(x => `<option value="${esc(x.name)}" ${autoMatch && autoMatch.name === x.name ? 'selected' : ''}>ผูกกับ: ${esc(x.name)} (${(x.roles||[]).map(r=>getRoleMeta(r).label).join(', ')})</option>`).join('')}
-                </select>
+                <div class="flex items-center justify-between gap-2">
+                  <p class="font-bold">${autoMatch ? `พบรายชื่อเดิม: ${esc(autoMatch.name)}` : 'ผูกเข้ากับรายชื่อเดิม (ถ้ามี)'}</p>
+                  <button type="button" onclick="APP.selectLinkNoEmail('')" class="text-[11px] font-bold text-[#3F8897]">ไม่ผูก (สร้างใหม่)</button>
+                </div>
+                <input id="selLinkNoEmail" type="hidden" value="${esc(autoMatch ? autoMatch.name : '')}" />
+                <p id="selLinkNoEmailBadge" class="text-[11px] font-semibold ${autoMatch ? 'text-emerald-700' : 'text-muted'}">${autoMatch ? `เลือกผูกกับ: ${esc(autoMatch.name)}` : 'ยังไม่ผูก (สร้างเป็นบุคลากรใหม่)'}</p>
+                <input type="text" oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('[data-noemail-opt]').forEach(el=>{el.style.display=(!q||(el.getAttribute('data-hay')||'').includes(q))?'':'none';});" placeholder="พิมพ์ค้นหาชื่อครูที่ยังไม่ผูกอีเมล..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
+                <div class="max-h-36 overflow-y-auto space-y-1">
+                  ${noEmailList.map(x => {
+                    const rolesLbl = (x.roles || []).map(r => getRoleMeta(r).label).join(', ');
+                    const hay = `${x.name} ${rolesLbl}`.toLowerCase();
+                    const isSel = autoMatch && autoMatch.name === x.name;
+                    return `<button type="button" data-noemail-opt data-name="${esc(x.name)}" data-hay="${esc(hay)}" onclick="APP.selectLinkNoEmail('${esc(x.name)}')" class="w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition ${isSel ? 'bg-[#203A3C] text-white font-bold' : 'bg-white text-ink hover:bg-white/80'}"><span class="truncate">${esc(x.name)}</span><span class="text-[10.5px] opacity-80 shrink-0">${esc(rolesLbl)}</span></button>`;
+                  }).join('')}
+                </div>
               </div>
             ` : ''}
           `;
@@ -2849,6 +2859,21 @@
             <button type="button" onclick="APP.doApproveProfileRequest('${esc(req.id)}')" class="flex-[1.5] h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm">${approveBtnText}</button>
           </div>
         `, false);
+      },
+
+
+      selectLinkNoEmail(name) {
+        const inp = document.getElementById('selLinkNoEmail');
+        const badge = document.getElementById('selLinkNoEmailBadge');
+        if (inp) inp.value = name || '';
+        if (badge) {
+          badge.textContent = name ? `เลือกผูกกับ: ${name}` : 'ยังไม่ผูก (สร้างเป็นบุคลากรใหม่)';
+          badge.className = `text-[11px] font-semibold ${name ? 'text-emerald-700' : 'text-muted'}`;
+        }
+        document.querySelectorAll('[data-noemail-opt]').forEach(btn => {
+          const on = btn.getAttribute('data-name') === name;
+          btn.className = `w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-white text-ink hover:bg-white/80'}`;
+        });
       },
 
       async doApproveProfileRequest(reqId) {
@@ -3056,7 +3081,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.5',
+          version: 'v4.9.7',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
