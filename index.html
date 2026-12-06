@@ -250,12 +250,12 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.3';
-    import { DormRole } from './js/role-dorm.js?v=4.9.3';
-    import { DutyRole } from './js/role-duty.js?v=4.9.3';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.3';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.3';
-    import { GovRole } from './js/role-gov.js?v=4.9.3';
+    } from './js/shared-utils.js?v=4.9.4';
+    import { DormRole } from './js/role-dorm.js?v=4.9.4';
+    import { DutyRole } from './js/role-duty.js?v=4.9.4';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.4';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.4';
+    import { GovRole } from './js/role-gov.js?v=4.9.4';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -943,7 +943,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.3</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.4</p>
           </div>
         `, false);
       },
@@ -2563,7 +2563,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.3',
+          version: 'v4.9.4',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
