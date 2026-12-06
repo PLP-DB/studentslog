@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.5)
+ * js/role-dorm.js (v4.9.6)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Wizard 3 ขั้นตอนสอดคล้องกันทั้งช่วงเช้าและช่วงเย็น–ก่อนนอน
  * - ขั้นที่ 1: ยอดเด็ก & ยา (ตอนเย็นวางยาเย็นและยาก่อนนอนคู่กันในแถวเดียว)
@@ -1362,20 +1362,20 @@ export const DormRole = {
           bg: '#CDE59F',
           title: done ? `ส่งยอดเช้าแล้ว (${this.draftPub.confirmedAt || '-'} น.)` : 'บันทึกงานรอบเช้า',
           cta: done ? 'ดู / แก้ไขรอบเช้า' : 'เริ่มกรอกรอบเช้า',
-          svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/partly-cloudy-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="58" cy="50" r="20" fill="#FBBF24"/><path d="M22 72C22 66 27 62 33 62C35 57 40 54 46 55C51 55 55 58 56 63C61 63 65 66 65 72H22Z" fill="#FFFFFF" opacity="0.94"/></svg>`
+          svg: `<img src="./icons/weather/partly-cloudy-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="58" cy="50" r="20" fill="#FBBF24"/><path d="M22 72C22 66 27 62 33 62C35 57 40 54 46 55C51 55 55 58 56 63C61 63 65 66 65 72H22Z" fill="#FFFFFF" opacity="0.94"/></svg>`
         }
       : isNoon
         ? {
             bg: '#FAD564',
             title: 'ตรวจยามื้อกลางวัน',
             cta: 'เช็กยามื้อกลางวัน',
-            svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/clear-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="56" cy="48" r="20" fill="#F97316"/></svg>`
+            svg: `<img src="./icons/weather/clear-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="56" cy="48" r="20" fill="#F97316"/></svg>`
           }
         : {
             bg: '#CABAEE',
             title: done ? `ส่งยอดเย็นแล้ว (${this.draftPub.confirmedEveningAt || '-'} น.)` : 'บันทึกงานรอบเย็น',
             cta: done ? 'ดู / แก้ไขรอบเย็น' : 'เริ่มกรอกรอบเย็น',
-            svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/starry-night.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047"/></svg>`
+            svg: `<img src="./icons/weather/starry-night.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047"/></svg>`
           };
 
     return `
