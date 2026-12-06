@@ -147,7 +147,6 @@ export const FB = {
       try {
         const snap = await getDoc(doc(db, 'users', email));
         if (!snap.exists() || snap.data().active !== true) {
-          await signOut(auth);
           onUnauthorized(email);
           return;
         }
