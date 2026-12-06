@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.3)
+ * js/role-dorm.js (v4.9.4)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Wizard 3 ขั้นตอนสอดคล้องกันทั้งช่วงเช้าและช่วงเย็น–ก่อนนอน
  * - ขั้นที่ 1: ยอดเด็ก & ยา (ตอนเย็นวางยาเย็นและยาก่อนนอนคู่กันในแถวเดียว)
@@ -1359,20 +1359,50 @@ export const DormRole = {
           bg: '#CDE59F',
           title: done ? `ส่งยอดเช้าแล้ว (${this.draftPub.confirmedAt || '-'} น.)` : 'บันทึกงานรอบเช้า',
           cta: done ? 'ดู / แก้ไขรอบเช้า' : 'เริ่มกรอกรอบเช้า',
-          svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/partly-cloudy-day.svg" alt="" class="w-24 h-24 object-contain" />`
+          svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
+            <g>
+              <animateTransform attributeName="transform" type="rotate" from="0 58 50" to="360 58 50" dur="24s" repeatCount="indefinite"/>
+              <path d="M58 17V24M34 27L39 32M82 27L77 32M25 50H32M84 50H91" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
+            </g>
+            <circle cx="58" cy="50" r="20" fill="#FBBF24"/>
+            <circle cx="58" cy="50" r="15" fill="#FDE047"/>
+            <g>
+              <animateTransform attributeName="transform" type="translate" values="0 0; 4 0; 0 0" dur="5s" repeatCount="indefinite"/>
+              <path d="M22 72C22 66 27 62 33 62C35 57 40 54 46 55C51 55 55 58 56 63C61 63 65 66 65 72H22Z" fill="#FFFFFF" opacity="0.94"/>
+            </g>
+          </svg>`
         }
       : isNoon
         ? {
             bg: '#FAD564',
             title: 'ตรวจยามื้อกลางวัน',
             cta: 'เช็กยามื้อกลางวัน',
-            svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/clear-day.svg" alt="" class="w-24 h-24 object-contain" />`
+            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
+            <g>
+              <animateTransform attributeName="transform" type="rotate" from="0 56 48" to="360 56 48" dur="20s" repeatCount="indefinite"/>
+              <path d="M56 15V22M56 74V81M23 48H30M82 48H89M33 25L38 30M74 66L79 71M79 25L74 30M38 66L33 71" stroke="#EA580C" stroke-width="3.8" stroke-linecap="round"/>
+            </g>
+            <circle cx="56" cy="48" r="20" fill="#F97316"/>
+            <circle cx="56" cy="48" r="15" fill="#FDBA74"/>
+          </svg>`
           }
         : {
             bg: '#CABAEE',
             title: done ? `ส่งยอดเย็นแล้ว (${this.draftPub.confirmedEveningAt || '-'} น.)` : 'บันทึกงานรอบเย็น',
             cta: done ? 'ดู / แก้ไขรอบเย็น' : 'เริ่มกรอกรอบเย็น',
-            svg: `<img src="https://bmcdn.nl/assets/weather-icons/v3.0/fill/svg/starry-night.svg" alt="" class="w-24 h-24 object-contain" />`
+            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
+            <g>
+              <animateTransform attributeName="transform" type="translate" values="0 0; 0 -3; 0 0" dur="4.5s" repeatCount="indefinite"/>
+              <path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047" stroke="#F59E0B" stroke-width="2" stroke-linejoin="round"/>
+            </g>
+            <path d="M74 24L76 29L81 31L76 33L74 38L72 33L67 31L72 29L74 24Z" fill="#FEF08A">
+              <animate attributeName="opacity" values="1;0.35;1" dur="2.6s" repeatCount="indefinite"/>
+            </path>
+            <path d="M31 28L32.3 31.2L35.5 32.5L32.3 33.8L31 37L29.7 33.8L26.5 32.5L29.7 31.2L31 28Z" fill="#FFFFFF">
+              <animate attributeName="opacity" values="0.35;1;0.35" dur="3.2s" repeatCount="indefinite"/>
+            </path>
+            <circle cx="82" cy="48" r="2.5" fill="#FFFFFF" opacity="0.85"/>
+          </svg>`
           };
 
     return `
@@ -2994,15 +3024,15 @@ export const DormRole = {
           <input id="dormApptDocInp" type="text" value="${esc(d.doctor)}" oninput="window.ROLE_DORM.apptDraft.doctor=this.value;" placeholder="หรือพิมพ์ระบุแพทย์/คลินิกเอง..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
         </div>
         <div>
-          <label class="font-bold text-ink block mb-1">3. โรงพยาบาลที่พบ</label>
-          <select onchange="window.ROLE_DORM.apptDraft.hospital=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
-            ${hospitals.map(h => `<option value="${esc(h)}" ${d.hospital===h?'selected':''}>${esc(h)}</option>`).join('')}
-            <option value="อื่นๆ" ${!hospitals.includes(d.hospital) && d.hospital ? 'selected' : ''}>อื่นๆ</option>
-          </select>
+          <label class="font-bold text-ink block mb-1">3. โรงพยาบาลที่พบ (เลือกหรือพิมพ์ชื่อใหม่ได้)</label>
+          <input type="text" list="dormHospitalDatalist" value="${esc(d.hospital)}" oninput="window.ROLE_DORM.apptDraft.hospital=this.value;" placeholder="เลือกหรือพิมพ์ชื่อโรงพยาบาล..." class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3.5 text-sm font-semibold text-ink outline-none" />
+          <datalist id="dormHospitalDatalist">
+            ${hospitals.map(h => `<option value="${esc(h)}"></option>`).join('')}
+          </datalist>
         </div>
       </div>
-      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-        <button onclick="window.ROLE_DORM.saveAppointment()" class="w-full h-12 rounded-2xl bg-purple-700 text-white font-display font-bold text-sm">บันทึกวันนัดพบแพทย์</button>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="window.ROLE_DORM.saveAppointment()" class="w-full h-12 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกวันนัดพบแพทย์</button>
       </div>
     `, false);
   },
@@ -3011,7 +3041,14 @@ export const DormRole = {
     const d = this.apptDraft;
     if (!d.date || !d.doctor.trim()) return this.app.toast('กรุณาเลือกวันที่และระบุแพทย์ที่พบค่ะ', 'error');
     const st = this.students.find(x => x.id === d.sid);
-    const apptText = `${formatThaiDate(d.date)} · ${d.doctor.trim()} · ${d.hospital || '-'}`;
+    const hospName = (d.hospital || '').trim();
+    if (hospName) {
+      const curHosp = this.app.getCfg().hospitals || [];
+      if (!curHosp.includes(hospName)) {
+        await FB.saveDocMerge(['config', 'main'], { hospitals: [...curHosp, hospName] }).catch(() => {});
+      }
+    }
+    const apptText = `${formatThaiDate(d.date)} · ${d.doctor.trim()} · ${hospName || '-'}`;
 
     await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
       appointments: {
@@ -3222,8 +3259,8 @@ export const DormRole = {
         ` : ''}
 
         <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='IN';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='IN'?'bg-emerald-600 text-white':'bg-[#EBF1F6] text-ink'}">+ ฝากเข้า / คืนยืม</button>
-          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='OUT';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='OUT'?'bg-rose-600 text-white':'bg-[#EBF1F6] text-ink'}">- ถอนใช้ / ยืมหอ</button>
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='IN';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='IN'?'bg-emerald-600 text-white':'bg-[#EBF1F6] text-ink'}">ฝาก</button>
+          <button type="button" onclick="window.ROLE_DORM.walletTxDraft.type='OUT';window.ROLE_DORM.renderWalletTxSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 rounded-xl font-bold ${d.type==='OUT'?'bg-rose-600 text-white':'bg-[#EBF1F6] text-ink'}">ถอน</button>
         </div>
 
         <div class="flex gap-1.5">

@@ -1,5 +1,5 @@
 /**
- * js/role-gov.js (v4.9.3 Thai Waterlily Native UI)
+ * js/role-gov.js (v4.9.4 Thai Waterlily Native UI)
  * หน้างานจริงของ ผู้บริหาร (exec) · ครูธุรการ (clerk) · ครูทั่วไป (general)
  * - แถบเลือกวัน 7 วัน (Weekly Strip) + ไร้เส้นขอบส่วนเกิน + สีหอชุดใหม่ WCAG AA + ไป-กลับ #64798A
  * - ครูทั่วไป (general): เพิ่มแท็บที่ 2 "เรือนพยาบาล" (โหมดดูอย่างเดียว คุมความเป็นส่วนตัว ซ่อนรายละเอียดการรักษา)
@@ -8,7 +8,7 @@ import { FB } from './firebase-core.js';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, addDaysISO, formatThaiDate,
-  avatarHTML, dormTagHTML, sortStudentsMap, THAI_WEEKDAYS_SHORT, getWeekDatesISO
+  avatarHTML, dormTagHTML, sortStudentsMap, THAI_WEEKDAYS_SHORT, getWeekDatesISO, normalizeCaseStatus, parseKnownMultiSelect
 } from './shared-utils.js';
 
 export const GovRole = {
@@ -138,7 +138,7 @@ export const GovRole = {
 
   getNavItems() {
     if (this.mode === 'general') {
-      const activeCnt = this.generalClinicCases.filter(c => c.status !== 'รับกลับห้อง/หอแล้ว' && c.status !== 'ผู้ปกครองรับกลับแล้ว' && c.status !== 'เสร็จสิ้น').length;
+      const activeCnt = this.generalClinicCases.filter(c => !['ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว', 'รับกลับห้อง/หอแล้ว', 'เสร็จสิ้น'].includes(normalizeCaseStatus(c.status))).length;
       return [
         { id: 'numbers', label: 'ยอดวันนี้', icon: 'hash', badge: 0 },
         { id: 'clinic_view', label: 'เรือนพยาบาล', icon: 'heart-pulse', badge: activeCnt }
@@ -309,10 +309,11 @@ export const GovRole = {
   },
 
   renderGeneralClinicView(root) {
-    const cases = this.generalClinicCases || [];
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+    const cases = (this.generalClinicCases || []).map(c => ({ ...c, status: normalizeCaseStatus(c.status) }));
     const q = this.clinicSearch.trim().toLowerCase();
-    const isDone = (s) => s === 'รับกลับห้อง/หอแล้ว' || s === 'ผู้ปกครองรับกลับแล้ว' || s === 'เสร็จสิ้น';
-    const isReady = (s) => s === 'ตรวจ/รักษาแล้ว - รอกลับห้อง/หอ';
+    const isDone = (s) => ['ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว', 'รับกลับห้อง/หอแล้ว', 'เสร็จสิ้น'].includes(s);
+    const isReady = (s) => s === 'รอกลับห้อง/หอ';
 
     const cntReady = cases.filter(c => isReady(c.status)).length;
     const cntActive = cases.filter(c => !isDone(c.status) && !isReady(c.status)).length;
@@ -325,12 +326,47 @@ export const GovRole = {
       return true;
     });
 
+    const STATUS_GROUPS = [
+      { key: 'รอตรวจ', label: 'รอตรวจ', barBg: '#EAF5D3', dot: '#65A30D' },
+      { key: 'พักสังเกตอาการ', label: 'พักสังเกตอาการ', barBg: '#FEF0C3', dot: '#D97706' },
+      { key: 'รอกลับห้อง/หอ', label: 'รอกลับห้อง/หอ', barBg: '#DCF0F3', dot: '#3F8897' },
+      { key: 'รอส่งต่อบ้าน', label: 'รอส่งต่อบ้าน', barBg: '#EDE6FA', dot: '#7C3AED' },
+      { key: 'รอส่งต่อ รพ.', label: 'รอส่งต่อ รพ.', barBg: '#FFE4E8', dot: '#E11D48' },
+      { key: 'ครูรับกลับแล้ว', label: 'ครูรับกลับแล้ว', barBg: '#D5E2EC', dot: '#475569' },
+      { key: 'ผู้ปกครองรับกลับแล้ว', label: 'ผู้ปกครองรับกลับแล้ว', barBg: '#D5E2EC', dot: '#475569' }
+    ];
+
+    const renderReadOnlyCard = (c) => {
+      const hay = `${c.studentNameNoTitle || ''} ${c.nickname || ''} ${c.className || ''} ${c.symptoms || ''}`.toLowerCase();
+      const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+      const syms = parseKnownMultiSelect(c.symptoms, symMaster).filter(s => s && s !== '-' && !/^["'\s,]+$/.test(s));
+      const tIn = c.time || c.timeIn || '-';
+      const tOut = c.closedTime || c.timeOut || '';
+      const dmTag = c.dormId && c.dormId !== 'day' ? `หอ${getDorm(c.dormId).short}` : 'ไป-กลับ';
+
+      return `
+        <div data-gen-clinic-row data-hay="${esc(hay)}" ${hide} class="p-3.5 bg-white space-y-1.5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <p class="font-bold text-sm text-ink truncate">${esc(c.nickname ? `${c.nickname} · ${c.studentNameNoTitle || ''}` : (c.studentNameNoTitle || '-'))}</p>
+              <p class="text-[11px] text-muted tnums">${esc(c.className || '-')} · ${esc(dmTag)} · เข้า ${esc(tIn)} น.${tOut ? ` – ${esc(tOut)} น.` : ''}${c.temp ? ` · ${esc(c.temp)}°C` : ''}</p>
+            </div>
+          </div>
+          ${syms.length ? `<p class="text-xs font-semibold text-ink">${esc(syms.join(' · '))}</p>` : ''}
+          ${c.service ? `<p class="text-xs text-ink/90 whitespace-pre-line">การดูแล: ${esc(c.service)}</p>` : ''}
+          ${c.hospital ? `<p class="text-[11px] text-[#9A313F] font-semibold">ส่งต่อ: ${esc(c.hospital)}${c.referralReason ? ` (${esc(c.referralReason)})` : ''}</p>` : ''}
+          ${c.continuousCare ? `<p class="text-xs font-semibold text-rose-700">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
+          ${c.note ? `<p class="text-[11px] text-muted whitespace-pre-line">หมายเหตุ: ${esc(c.note)}</p>` : ''}
+        </div>
+      `;
+    };
+
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         ${this.renderWeeklyStripHTML()}
 
         <section class="rounded-[28px] p-5 shadow-card space-y-3 text-[#203A3C]" style="background:#EDE6F9;">
-          <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">เรือนพยาบาล · ${formatThaiDate(this.dateISO, true)}</span>
+          <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">${formatThaiDate(this.dateISO, true)}</span>
           <h2 class="font-hero font-bold text-2xl leading-none tnums">${cases.length} เคส <span class="text-sm font-sans font-semibold text-[#203A3C]/75">วันนี้</span></h2>
           <div class="grid grid-cols-3 gap-2 text-center">
             <button type="button" onclick="window.ROLE_GOV.clinicStatusFilter='${this.clinicStatusFilter==='ready'?'all':'ready'}';window.APP.render();" class="rounded-2xl py-2 transition ${this.clinicStatusFilter==='ready'?'bg-emerald-600 text-white':'bg-white/75 text-ink'}">
@@ -347,30 +383,27 @@ export const GovRole = {
 
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-          <input type="text" value="${esc(this.clinicSearch)}" oninput="window.ROLE_GOV.filterGeneralClinicDom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm outline-none shadow-2xs" />
+          <input type="text" value="${esc(this.clinicSearch)}" oninput="window.ROLE_GOV.filterGeneralClinicDom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง ห้อง หรืออาการ..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm outline-none shadow-2xs" />
         </div>
 
-        <section class="soft-card overflow-hidden divide-y divide-line/60">
-          ${filtered.map(c => {
-            const hay = `${c.studentNameNoTitle || ''} ${c.nickname || ''} ${c.className || ''}`.toLowerCase();
-            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
-            const ready = isReady(c.status);
-            const done = isDone(c.status);
-            const badgeCls = ready ? 'bg-emerald-100 text-emerald-800' : done ? 'bg-[#EBF1F6] text-muted' : 'bg-purple-100 text-purple-800';
-
+        <div class="space-y-3">
+          ${STATUS_GROUPS.map(g => {
+            const list = filtered.filter(c => c.status === g.key);
+            if (!list.length) return '';
             return `
-              <div data-gen-clinic-row data-hay="${esc(hay)}" ${hide} class="p-3.5 bg-white flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <p class="font-bold text-sm text-ink truncate">${esc(c.studentNameNoTitle || c.nickname || '-')}</p>
-                  <p class="text-[11px] text-muted tnums mt-0.5">${esc(c.className || '-')} · เข้า ${esc(c.timeIn || '-')} น.${c.timeOut ? ` · ออก ${esc(c.timeOut)} น.` : ''}</p>
+              <section class="soft-card overflow-hidden">
+                <div class="px-4 py-2.5 flex items-center gap-2" style="background:${g.barBg};color:#203A3C;">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.dot};"></span>
+                  <h3 class="font-bold text-sm">${g.label}</h3>
+                  <span class="px-2 py-0.5 rounded-full bg-white/75 text-xs font-bold tnums">${list.length}</span>
                 </div>
-                <span class="shrink-0 px-2.5 py-1 rounded-full font-bold text-[10.5px] ${badgeCls}">
-                  ${ready ? '✓ รอกลับห้อง/หอ' : esc(c.status || '-')}
-                </span>
-              </div>
+                <div class="divide-y divide-line/60 bg-white">
+                  ${list.map(renderReadOnlyCard).join('')}
+                </div>
+              </section>
             `;
-          }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่มีรายชื่อในรายการนี้</div>'}
-        </section>
+          }).join('') || '<div class="soft-card p-8 text-center text-muted bg-white">ไม่มีรายชื่อในรายการนี้</div>'}
+        </div>
       </div>
     `;
   },
