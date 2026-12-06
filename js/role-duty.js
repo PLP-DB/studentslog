@@ -1,5 +1,5 @@
 /**
- * js/role-duty.js (v4.9.3 Thai Waterlily Native UI)
+ * js/role-duty.js (v4.9.5 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูเวรประจำวัน (2 แท็บ: รับส่ง 6 หอ · ป้อมยาม) และ ครูกีฬาปรับพฤติกรรม (แท็บเดี่ยว: กีฬาเย็น)
  * - รับส่ง 6 หอ: Bento Grid 2x3 พื้นสีหลักหอ ตัวอักษรขาว ชื่อหอใหญ่ ไม่มีจุดสี ปุ่มสีหอ + บันทึกเวลาเข้า-ออก
  * - ป้อมยาม: ฟิลเตอร์ "เฉพาะยังไม่มา", เช็กลิสต์ตรวจร่างกาย 6 ข้อ + ผู้มารับ/ส่ง + ปุ่ม "ปกติทั้งหมด" (ติ๊กให้ไม่บันทึกทันที)
@@ -12,7 +12,7 @@ import { addDoc, collection, serverTimestamp } from 'https://www.gstatic.com/fir
 import {
   DORMS, ATK_DISEASES, esc, getDorm, todayISO, nowHHMM, addDaysISO, formatThaiDate,
   avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap,
-  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO
+  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO, isWeekendISO, getHolidayLabel, weekSwipeAttrs
 } from './shared-utils.js';
 
 const GUARDIAN_TYPES = ['บิดา', 'มารดา', 'ปู่/ย่า/ตา/ยาย', 'พี่น้อง', 'รับจ้างรับ-ส่ง', 'อื่นๆ'];
@@ -153,7 +153,7 @@ export const DutyRole = {
     const today = todayISO();
 
     return `
-      <section class="soft-card px-2.5 py-2 flex items-center gap-1">
+      <section ${weekSwipeAttrs('window.ROLE_DUTY')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none">
         <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
           ${days.map((iso, i) => {
             const isSel = iso === this.dateISO;
@@ -306,9 +306,22 @@ export const DutyRole = {
         : this.dayStudents);
 
     const atkDay = this.isAtkDay();
+    const isWknd = isWeekendISO(this.dateISO);
+    const holLabel = getHolidayLabel(this.dateISO, this.app.getCfg().holidays || []);
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
+        ${isWknd ? `
+          <div class="soft-card p-3.5 bg-rose-50 text-rose-900 flex items-center gap-2.5">
+            <i data-lucide="lock" class="w-4 h-4 text-rose-600 shrink-0"></i>
+            <div><p class="font-bold">วันหยุดเสาร์–อาทิตย์</p><p class="text-[11px] text-rose-800">ปิดการบันทึกข้อมูลป้อมยามในวันเสาร์–อาทิตย์ค่ะ</p></div>
+          </div>
+        ` : holLabel ? `
+          <div class="soft-card p-3.5 bg-amber-50 text-amber-950 flex items-center gap-2.5">
+            <i data-lucide="calendar-off" class="w-4 h-4 text-amber-600 shrink-0"></i>
+            <div><p class="font-bold">แจ้งเตือนวันหยุด: ${esc(holLabel)}</p><p class="text-[11px] text-amber-800">วันนี้ตรงกับวันหยุดโรงเรียน/ราชการในปฏิทินระบบ</p></div>
+          </div>
+        ` : ''}
         <section class="rounded-[28px] p-5 shadow-card space-y-3 text-[#203A3C]" style="background:#DCF0F3;">
           <div>
             <div class="flex items-center justify-between gap-2">
@@ -319,9 +332,9 @@ export const DutyRole = {
             <p class="text-[#203A3C]/80 font-semibold mt-1 tnums">มาสาย ${lateCnt} · รอกลับเย็น ${waitingOut.length} · รับกลับแล้ว ${dismissedList.length}</p>
           </div>
 
-          <div class="bg-white/60 p-1 rounded-2xl grid grid-cols-2 gap-1">
-            <button type="button" onclick="window.ROLE_DUTY.gateMode='in';window.APP.render();" class="py-2 rounded-xl font-bold transition ${this.gateMode==='in'?'bg-[#203A3C] text-white':'text-ink'}">รับเข้าเช้า</button>
-            <button type="button" onclick="window.ROLE_DUTY.gateMode='out';window.APP.render();" class="py-2 rounded-xl font-bold transition tnums ${this.gateMode==='out'?'bg-[#203A3C] text-white':'text-ink'}">ส่งกลับเย็น (${waitingOut.length})</button>
+          <div class="bg-[#EBF1F6]/90 p-1 rounded-2xl grid grid-cols-2 gap-1">
+            <button type="button" onclick="window.ROLE_DUTY.gateMode='in';window.APP.render();" class="py-2 rounded-xl transition ${this.gateMode==='in'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">รับเข้าเช้า</button>
+            <button type="button" onclick="window.ROLE_DUTY.gateMode='out';window.APP.render();" class="py-2 rounded-xl transition tnums ${this.gateMode==='out'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ส่งกลับเย็น (${waitingOut.length})</button>
           </div>
         </section>
 
@@ -404,6 +417,7 @@ export const DutyRole = {
 
   /* --- Sheet รับเข้าเช้า (เช็กลิสต์ 6 ข้อ + ผู้มาส่ง + ATK) --- */
   openGateCheckinSheet(sid) {
+    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกป้อมยามในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const st = this.dayStudents.find(x => x.id === sid);
     const old = this.gateDoc?.records?.[sid] || {};
     const bc = old.bodyCheck || {};
@@ -432,6 +446,7 @@ export const DutyRole = {
 
   /* --- Sheet ส่งกลับเย็น (เช็กลิสต์ 6 ข้อ + คืนยา + ผู้มารับ) --- */
   openGateDismissSheet(sid) {
+    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกป้อมยามในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const st = this.dayStudents.find(x => x.id === sid);
     const old = this.gateDoc?.records?.[sid] || {};
     const bc = old.dismissBodyCheck || {};

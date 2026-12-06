@@ -1,5 +1,5 @@
 /**
- * js/shared-utils.js (v4.9.3)
+ * js/shared-utils.js (v4.9.5)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
  * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
  * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
@@ -850,4 +850,23 @@ export function addMonthsISO(iso, months) {
   const nm = String(dt.getMonth() + 1).padStart(2, '0');
   const nd = String(dt.getDate()).padStart(2, '0');
   return `${ny}-${nm}-${nd}`;
+}
+
+export function getHolidayLabel(iso, holidays = []) {
+  if (!iso || !Array.isArray(holidays) || !holidays.length) return '';
+  for (const h of holidays) {
+    if (typeof h === 'string' && h === iso) return 'วันหยุดโรงเรียน';
+    if (h?.date) {
+      if (h.endDate && h.endDate >= h.date) {
+        if (iso >= h.date && iso <= h.endDate) return h.label || 'วันหยุดโรงเรียน';
+      } else if (h.date === iso) {
+        return h.label || 'วันหยุดโรงเรียน';
+      }
+    }
+  }
+  return '';
+}
+
+export function weekSwipeAttrs(roleGlobalExpr) {
+  return `ontouchstart="window.__wkSwipeX=event.touches[0].clientX;window.__wkSwipeY=event.touches[0].clientY;" ontouchend="if(window.__wkSwipeX!=null){const dx=event.changedTouches[0].clientX-window.__wkSwipeX;const dy=event.changedTouches[0].clientY-window.__wkSwipeY;window.__wkSwipeX=null;if(Math.abs(dx)>48 && Math.abs(dx)>Math.abs(dy)*1.3){${roleGlobalExpr}.changeDate(dx<0?7:-7);}}"`;
 }

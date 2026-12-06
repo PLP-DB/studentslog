@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.4 Thai Waterlily Native UI)
+ * js/role-nurse.js (v4.9.5 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - 5 แท็บบน Dark Pill Dock บรรทัดเดียว: คัดกรอง · เรือนพยบ. · เฝ้าระวัง · ประวัติ · สถิติ
  * - แถบวันที่ 7 วัน (วันที่เลือกเป็นพื้นเทาอมฟ้าเต็มช่อง ไม่มีวงกลมขาว) + ปุ่มปฏิทิน
@@ -19,7 +19,7 @@ import {
   parseKnownMultiSelect, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet,
   THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, THAI_MONTHS_SHORT, isHolidayOrWeekend, getWeekDatesISO, isRealAllergy, formatDurationThai,
-  normalizeCaseStatus, DOCTOR_SPECS, addMonthsISO
+  normalizeCaseStatus, DOCTOR_SPECS, addMonthsISO, weekSwipeAttrs
 } from './shared-utils.js';
 
 const ACTIVE_STATUSES = [
@@ -283,6 +283,7 @@ export const NurseRole = {
     const cfg = this.app.getCfg();
     if (!cfg.gasBridgeUrl) return this.app.toast('ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีตในหน้าผู้ดูแลระบบค่ะ', 'error');
     this.syncingToday = true;
+    this.app.showLoadingOverlay?.('กำลังดึงข้อมูลจากชีต', 'กรุณารอสักครู่...');
     this.app.render();
     try {
       FB.setBridgeConfig(cfg.gasBridgeUrl, cfg.gasBridgeSecret || 'PLP-BRIDGE-2569');
@@ -302,6 +303,7 @@ export const NurseRole = {
       this.app.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
     } finally {
       this.syncingToday = false;
+      this.app.hideLoadingOverlay?.();
       this.app.render();
     }
   },
@@ -314,7 +316,7 @@ export const NurseRole = {
     const today = todayISO();
 
     return `
-      <section class="soft-card px-2.5 py-2 flex items-center gap-1">
+      <section ${weekSwipeAttrs('window.ROLE_NURSE')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none">
         <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
           ${days.map((iso, i) => {
             const info = this.weekCaseMap[iso] || { total: 0, urgent: 0 };
@@ -670,11 +672,11 @@ export const NurseRole = {
             ${avatarHTML(st, 'sm')}
             <div class="min-w-0">
               <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="font-bold text-sm text-ink truncate">${esc(st.nickname || '-')}</span>
+                <span class="font-bold text-[15px] text-ink truncate">${esc(st.nickname || '-')}</span>
                 <span class="text-xs text-muted">${esc(c.className || '')}</span>
                 ${houseBadge}
               </div>
-              <p class="text-[11.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
+              <p class="text-[12.5px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
             </div>
           </button>
 
@@ -686,21 +688,21 @@ export const NurseRole = {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted tnums">
-          ${showStatusBadge ? `<span class="px-2 py-0.5 rounded-full bg-[#EBF1F6] text-ink font-semibold">${esc(c.status || '-')}</span>` : ''}
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-muted tnums">
+          ${showStatusBadge ? `<span class="px-2.5 py-0.5 rounded-full bg-[#EBF1F6] text-ink font-semibold">${esc(c.status || '-')}</span>` : ''}
           <span>${esc(c.time || '-')} น.${c.closedTime ? ` – ${esc(c.closedTime)} น.` : ''}</span>
-          ${c.referrer ? `<span>· ผู้ส่งต่อ: ${esc(c.referrer)}</span>` : ''}
+          ${(c.referrer || c.sender) ? `<span>· ผู้ส่งต่อ: ${esc(c.referrer || c.sender)}</span>` : ''}
           ${c.temp ? `<span class="text-rose-700 font-semibold">· ${esc(c.temp)}°C</span>` : ''}
-          ${c._syncPending ? '<span class="text-amber-700 font-semibold">· รอส่งชีต</span>' : ''}
+          ${(c._syncPending || c.sheetSyncStatus === 'FAILED') ? '<span class="text-amber-700 font-semibold">· รอส่งชีต</span>' : ''}
         </div>
 
-        ${syms.length ? `<p class="text-xs font-semibold text-ink">${esc(syms.join(' · '))}</p>` : ''}
-        ${c.service ? `<p class="text-xs text-ink/90 whitespace-pre-line">การดูแล: ${esc(c.service)}</p>` : ''}
-        ${c.pathogen ? `<p class="text-xs font-bold text-rose-700">โรค/ATK: ${esc(c.pathogen)}</p>` : ''}
-        ${careList.length ? `<p class="text-[11px] text-[#3F8897] font-semibold">การดูแลและส่งต่อ: ${esc(careList.join(' · '))}</p>` : ''}
-        ${c.hospital ? `<p class="text-[11px] text-muted">สถานพยาบาล: ${esc(c.hospital)}${c.referralReason ? ` (${esc(c.referralReason)})` : ''}</p>` : ''}
-        ${c.continuousCare ? `<p class="text-xs font-semibold text-rose-700">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
-        ${c.note ? `<p class="text-[11.5px] text-muted whitespace-pre-line">หมายเหตุ: ${esc(c.note)}</p>` : ''}
+        ${syms.length ? `<p class="text-[13.5px] font-bold text-ink leading-snug">${esc(syms.join(' · '))}</p>` : ''}
+        ${c.service ? `<p class="text-[13px] text-ink/90 whitespace-pre-line leading-relaxed">การดูแล: ${esc(c.service)}</p>` : ''}
+        ${c.pathogen ? `<p class="text-[13px] font-bold text-rose-700">โรค/ATK: ${esc(c.pathogen)}</p>` : ''}
+        ${careList.length ? `<p class="text-[12px] text-[#3F8897] font-semibold">การดูแลและส่งต่อ: ${esc(careList.join(' · '))}</p>` : ''}
+        ${c.hospital ? `<p class="text-[12px] text-muted">สถานพยาบาล: ${esc(c.hospital)}${c.referralReason ? ` (${esc(c.referralReason)})` : ''}</p>` : ''}
+        ${c.continuousCare ? `<p class="text-[13px] font-semibold text-rose-700">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
+        ${c.note ? `<p class="text-[12.5px] text-muted whitespace-pre-line">หมายเหตุ: ${esc(c.note)}</p>` : ''}
 
         ${this.getCaseActionButtonsHTML(c)}
       </article>
@@ -726,7 +728,7 @@ export const NurseRole = {
         <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.openEmergencyById('${esc(c.studentId || '')}');" class="w-full h-11 px-4 rounded-2xl bg-rose-50 text-rose-800 font-semibold flex items-center justify-between">
           <span>การ์ดฉุกเฉินส่ง รพ.</span><i data-lucide="chevron-right" class="w-4 h-4 text-rose-700"></i>
         </button>
-        ${c._syncPending ? `
+        ${(c._syncPending || c.sheetSyncStatus === 'FAILED') ? `
           <button type="button" onclick="APP.closeSheet(true);window.ROLE_NURSE.retrySyncCase('${esc(c.id)}');" class="w-full h-11 px-4 rounded-2xl bg-[#EBF1F6] text-ink font-semibold flex items-center justify-between">
             <span>ส่งลงตารางซ้ำ</span><i data-lucide="refresh-cw" class="w-4 h-4 text-muted"></i>
           </button>
@@ -944,42 +946,61 @@ export const NurseRole = {
     const mergedDraft = { ...c, status: nextStatus, closedTime };
     const nextCare = this.computeSuggestedCareActions(mergedDraft, prevStatus);
 
-    const payload = {
-      status: nextStatus,
-      careActions: nextCare,
-      ...(isClosing ? { closedTime } : {})
-    };
-    await updateDoc(doc(FB.db, 'infirmaryCases', caseId), payload);
-    if (c.sheetRowKey) {
-      FB.syncInfirmaryCaseToSheet({ ...c, ...payload, id: caseId }).catch(() => {});
+    this.app.showSavingPill?.('กำลังอัปเดตสถานะ...');
+    try {
+      const mergedPayload = {
+        ...c,
+        status: nextStatus,
+        careActions: nextCare,
+        referral: nextCare,
+        ...(isClosing ? { closedTime } : {})
+      };
+      delete mergedPayload.id;
+      const res = await FB.saveInfirmaryCase(caseId, mergedPayload);
+      this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
+      updateMonthlyRollupCase(this.dateISO, c.dormId, c.studentId, c.studentNameNoTitle, c.className, nextStatus, c.temp, Number(this.app.getCfg().feverThreshold) || 37.5).catch(() => {});
+      this.app.toast(res?.sheetOk ? `เปลี่ยนสถานะเป็น "${nextStatus}" แล้วค่ะ` : `เปลี่ยนสถานะแล้ว (รอซิงก์ชีต)`, 'success');
+    } catch (err) {
+      this.app.toast(`เปลี่ยนสถานะไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
     }
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    await this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
-    await updateMonthlyRollupCase(this.dateISO, c.dormId, c.studentId, c.studentNameNoTitle, c.className, nextStatus, c.temp, Number(this.app.getCfg().feverThreshold) || 37.5);
-    await FB.recomputeMonthlyStatsForMonth(this.dateISO.slice(0, 7), symMaster).catch(() => {});
-    this.app.toast(`เปลี่ยนสถานะเป็น "${nextStatus}" แล้วค่ะ`, 'success');
   },
 
   async retrySyncCase(caseId) {
     const c = this.cases.find(x => x.id === caseId);
     if (!c) return;
+    this.app.showSavingPill?.('กำลังส่งข้อมูลลงชีต...');
     try {
-      await FB.syncInfirmaryCaseToSheet({ ...c, id: caseId });
-      await updateDoc(doc(FB.db, 'infirmaryCases', caseId), { _syncPending: false });
-      this.app.toast('ส่งข้อมูลลงตารางสำเร็จแล้วค่ะ', 'success');
+      const payload = { ...c };
+      delete payload.id;
+      const res = await FB.saveInfirmaryCase(caseId, payload);
+      if (res?.sheetOk) {
+        await updateDoc(doc(FB.db, 'infirmaryCases', caseId), { _syncPending: false }).catch(() => {});
+        this.app.toast('ส่งข้อมูลลงตารางสำเร็จแล้วค่ะ', 'success');
+      } else {
+        this.app.toast(res?.error || 'ยังส่งลงชีตไม่สำเร็จค่ะ', 'error');
+      }
     } catch (err) {
       this.app.toast(`ส่งซ้ำไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
     }
   },
 
   async deleteCase(caseId) {
     const c = this.cases.find(x => x.id === caseId);
     if (!c) return;
-    await deleteDoc(doc(FB.db, 'infirmaryCases', caseId));
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    await this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
-    await FB.recomputeMonthlyStatsForMonth(this.dateISO.slice(0, 7), symMaster).catch(() => {});
-    this.app.toast('ลบเคสเรียบร้อยแล้วค่ะ', 'info');
+    this.app.showSavingPill?.('กำลังลบเคส...');
+    try {
+      const res = await FB.deleteInfirmaryCase(c);
+      this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
+      this.app.toast(`ลบเคสเรียบร้อย (${res?.sheetNote || ''})`, 'info');
+    } catch (err) {
+      this.app.toast(`ลบเคสไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
+    }
   },
 
   /* ========================================================================
@@ -1422,6 +1443,7 @@ export const NurseRole = {
     this.savingCase = true;
     const btn = document.getElementById('btnSaveNurseCase');
     if (btn) { btn.disabled = true; btn.textContent = 'กำลังบันทึก...'; }
+    this.app.showSavingPill?.('กำลังบันทึกและส่งลงชีต...');
 
     try {
       if (!d.studentId && d.studentSearch.trim()) {
@@ -1453,9 +1475,13 @@ export const NurseRole = {
         ? (d.referrerName.trim() ? `ครู: ${d.referrerName.trim()}` : 'ครู')
         : d.referrerType;
 
-      const allDiseases = [...(d.pathogens || []), ...(d.otherPathogen.trim() ? [d.otherPathogen.trim()] : [])];
+      const atkDis = (d.pathogens || []).filter(p => ATK_DISEASES.includes(p));
+      const contDis = (d.pathogens || []).filter(p => CONTAGIOUS_DISEASES.includes(p));
+      const otherDis = (d.otherPathogen || '').trim();
+      const allDiseases = [...atkDis, ...contDis, ...(otherDis ? [otherDis] : [])];
       const pathogenStr = allDiseases.join(', ');
       const careActions = this.computeSuggestedCareActions(d, '');
+      const dormName = d.dormId && d.dormId !== 'day' ? getDorm(d.dormId).short : 'ไป-กลับ';
 
       const record = {
         date: d.date || this.dateISO,
@@ -1463,6 +1489,7 @@ export const NurseRole = {
         closedTime: CLOSED_STATUSES.includes(d.status) ? (d.closedTime || nowHHMM()) : (d.closedTime || ''),
         studentId: d.studentId || '',
         dormId: d.dormId || 'chai1',
+        dormitory: dormName,
         className: d.className || '',
         studentNameNoTitle: d.studentNameNoTitle || '',
         studentName: d.studentName || d.studentNameNoTitle || '',
@@ -1470,67 +1497,42 @@ export const NurseRole = {
         weight: d.weight || '',
         temp: d.temp || '',
         referrer: referrerStr,
-        symptoms: (d.symptoms || []).join(', '),
+        sender: referrerStr,
+        symptoms: [...(d.symptoms || [])],
         service: (d.service || '').trim(),
         status: d.status,
         careActions,
+        referral: careActions,
         hospital: hospName,
         referralReason: d.referralReason || 'เจ็บป่วย',
         pathogen: pathogenStr,
+        atkResult: atkDis.length ? 'POSITIVE' : '',
+        atkDiseases: atkDis,
+        contagiousDiseases: contDis,
+        otherDisease: otherDis,
         continuousCare: (d.continuousCare || '').trim(),
-        note: (d.note || '').trim(),
-        updatedAt: serverTimestamp()
+        note: (d.note || '').trim()
       };
 
-      let docId = d.id;
-      if (docId) {
-        await updateDoc(doc(FB.db, 'infirmaryCases', docId), record);
-      } else {
-        record.createdAt = serverTimestamp();
-        const ref = await addDoc(collection(FB.db, 'infirmaryCases'), record);
-        docId = ref.id;
-      }
-
-      // ปิดหน้าต่างทันทีหลังบันทึกหลักสำเร็จ เพื่อไม่ให้ค้างหรือกดซ้ำ
+      const docId = d.id || ('C' + Date.now());
+      // ปิดหน้าต่างทันทีเพื่อไม่ให้ผู้ใช้กดซ้ำระหว่างรอชีตตอบกลับ
       this.app.closeSheet(true);
-      this.app.toast('บันทึกเคสเรียบร้อยแล้วค่ะ', 'success');
 
-      // งานรองทำงานเบื้องหลังแบบไม่บล็อก UI
-      if (allDiseases.length) {
-        const existsLog = this.pathogenLogs.some(p => p.date === record.date && p.studentId === record.studentId && p.pathogen === pathogenStr);
-        if (!existsLog) {
-          FB.addCollectionDoc('pathogenLogs', {
-            date: record.date,
-            studentId: record.studentId,
-            studentName: `${record.nickname || record.studentNameNoTitle} (${record.className || '-'})`,
-            dormId: record.dormId,
-            className: record.className,
-            diseases: allDiseases,
-            pathogen: pathogenStr,
-            source: 'เรือนพยาบาล'
-          }).catch(() => {});
-        }
-      }
-
-      FB.syncInfirmaryCaseToSheet({ ...record, id: docId, sheetRowKey: d.sheetRowKey || '' })
-        .then(async (res) => {
-          if (res?.sheetRowKey && res.sheetRowKey !== d.sheetRowKey) {
-            await updateDoc(doc(FB.db, 'infirmaryCases', docId), { sheetRowKey: res.sheetRowKey, _syncPending: false }).catch(() => {});
-          }
-        })
-        .catch(async () => {
-          await updateDoc(doc(FB.db, 'infirmaryCases', docId), { _syncPending: true }).catch(() => {});
-        });
-
-      const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+      const res = await FB.saveInfirmaryCase(docId, record);
       this.refreshDormSummaryForDate(record.date, record.dormId).catch(() => {});
       updateMonthlyRollupCase(record.date, record.dormId, record.studentId, record.studentNameNoTitle, record.className, record.status, record.temp, Number(this.app.getCfg().feverThreshold) || 37.5).catch(() => {});
-      FB.recomputeMonthlyStatsForMonth(record.date.slice(0, 7), symMaster).catch(() => {});
+
+      if (res?.sheetOk) {
+        this.app.toast('บันทึกเคสและลงตารางเรียบร้อยแล้วค่ะ', 'success');
+      } else {
+        this.app.toast(res?.queued ? 'บันทึกในระบบแล้ว (ค้างส่งชีตอัตโนมัติ)' : `บันทึกในระบบแล้ว (${res?.error || 'รอส่งชีต'})`, 'info');
+      }
     } catch (err) {
       this.app.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
       if (btn) { btn.disabled = false; btn.textContent = 'บันทึกเคส'; }
     } finally {
       this.savingCase = false;
+      this.app.hideSavingPill?.();
     }
   },
 
@@ -1594,7 +1596,7 @@ export const NurseRole = {
 
     const flagged = this.allStudentsIndex.filter(st => {
       if (st.isDayStudent) return false;
-      if (q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort}`.toLowerCase().includes(q)) return false;
+      // filter via DOM
       const dayCase = this.cases.find(c => c.studentId === st.id);
       const t = parseFloat(dayCase?.temp);
       return (!isNaN(t) && t >= feverTh) || Boolean((dayCase?.note || '').trim()) || Boolean((dayCase?.continuousCare || '').trim());
@@ -1622,7 +1624,7 @@ export const NurseRole = {
 
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-          <input type="text" value="${esc(this.screeningSearch)}" oninput="window.ROLE_NURSE.screeningSearch=this.value;window.APP.render();" placeholder="ค้นหานักเรียน..." class="w-full h-10 bg-white rounded-2xl pl-9 pr-3 text-xs text-ink outline-none shadow-2xs" />
+          <input type="text" value="${esc(this.screeningSearch)}" oninput="window.ROLE_NURSE.filterScreeningDom(this.value)" placeholder="ค้นหานักเรียน..." class="w-full h-10 bg-white rounded-2xl pl-9 pr-3 text-xs text-ink outline-none shadow-2xs" />
         </div>
 
         <section class="soft-card p-4 space-y-2.5">
@@ -1656,7 +1658,7 @@ export const NurseRole = {
               const dayCase = this.cases.find(c => c.studentId === st.id);
               const alreadyCalled = Boolean(dayCase?.calledToInfirmary || dayCase?.manualCall);
               return `
-                <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
+                <div data-scr-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2.5 min-w-0">
                     ${avatarHTML(st, 'sm')}
                     <div class="min-w-0">
@@ -1779,7 +1781,7 @@ export const NurseRole = {
     const filtered = this.pathogenLogs.filter(p => {
       const disList = p.diseases || (p.pathogen ? [p.pathogen] : []);
       if (this.pathogenDiseaseFilter !== 'ทั้งหมด' && !disList.includes(this.pathogenDiseaseFilter)) return false;
-      if (q && !`${p.studentName || ''} ${p.className || ''} ${disList.join(' ')} ${p.source || ''}`.toLowerCase().includes(q)) return false;
+      // filter via DOM
       return true;
     });
 
@@ -1822,7 +1824,7 @@ export const NurseRole = {
           <div class="flex items-center gap-2">
             <div class="relative flex-1">
               <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="text" value="${esc(this.pathogenSearch)}" oninput="window.ROLE_NURSE.pathogenSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อ ห้อง หรือโรค..." class="w-full h-10 bg-white rounded-2xl pl-9 pr-3 text-xs text-ink outline-none shadow-2xs" />
+              <input type="text" value="${esc(this.pathogenSearch)}" oninput="window.ROLE_NURSE.filterPathogenDom(this.value)" placeholder="ค้นหาชื่อ ห้อง หรือโรค..." class="w-full h-10 bg-white rounded-2xl pl-9 pr-3 text-xs text-ink outline-none shadow-2xs" />
             </div>
             <button type="button" onclick="window.ROLE_NURSE.pathogenGroupByDisease=!window.ROLE_NURSE.pathogenGroupByDisease;window.APP.render();" class="shrink-0 h-10 px-3 rounded-2xl bg-white text-ink font-semibold shadow-2xs">
               ${this.pathogenGroupByDisease ? 'เรียงตามวัน' : 'จัดกลุ่มโรค'}
@@ -1849,7 +1851,7 @@ export const NurseRole = {
     return list.map(p => {
       const disList = p.diseases || (p.pathogen ? [p.pathogen] : []);
       return `
-        <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
+        <div data-path-row data-hay="${esc(`${p.studentName || ''} ${p.className || ''} ${disList.join(' ')} ${p.source || ''}`.toLowerCase())}" class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
           <div class="min-w-0">
             <p class="font-bold text-sm text-ink truncate">${esc(p.studentName || '-')} <span class="font-normal text-xs text-muted">${esc(p.className || '')}</span></p>
             <p class="text-[11px] text-muted">${formatThaiDate(p.date)} · ${esc(p.source || 'เรือนพยาบาล')}</p>
@@ -2018,14 +2020,7 @@ export const NurseRole = {
       return;
     }
 
-    const q = (this.historySearch || '').trim().toLowerCase();
     const classOptions = [...new Set(this.allStudentsIndex.map(s => s.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th'));
-    const list = this.allStudentsIndex.filter(st => {
-      if (this.historyDormFilter !== 'all' && st.dormId !== this.historyDormFilter) return false;
-      if (this.historyClassFilter !== 'all' && st.className !== this.historyClassFilter) return false;
-      if (q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort || ''}`.toLowerCase().includes(q)) return false;
-      return true;
-    }).slice(0, 40);
 
     root.innerHTML = `
       <div class="space-y-3 text-xs">
@@ -2033,37 +2028,71 @@ export const NurseRole = {
           <h2 class="font-bold text-sm text-ink">ค้นหาประวัติการเจ็บป่วยรายบุคคล</h2>
           <div class="relative">
             <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-            <input type="text" value="${esc(this.historySearch)}" oninput="window.ROLE_NURSE.historySearch=this.value;window.APP.render();" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้อง..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl pl-9 pr-3 text-xs text-ink outline-none" />
+            <input type="text" value="${esc(this.historySearch)}" oninput="window.ROLE_NURSE.filterHistoryDom(this.value)" placeholder="พิมพ์ชื่อเล่น ชื่อจริง หรือห้อง..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl pl-9 pr-3 text-xs text-ink outline-none" />
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <select onchange="window.ROLE_NURSE.historyDormFilter=this.value;window.APP.render();" class="h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
+            <select onchange="window.ROLE_NURSE.historyDormFilter=this.value;window.ROLE_NURSE.filterHistoryDom(window.ROLE_NURSE.historySearch);" class="h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
               <option value="all" ${this.historyDormFilter==='all'?'selected':''}>ทุกหอนอน</option>
               ${DORMS.map(dm => `<option value="${dm.id}" ${this.historyDormFilter===dm.id?'selected':''}>หอ${dm.short}</option>`).join('')}
               <option value="day" ${this.historyDormFilter==='day'?'selected':''}>ไป-กลับ</option>
             </select>
-            <select onchange="window.ROLE_NURSE.historyClassFilter=this.value;window.APP.render();" class="h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
+            <select onchange="window.ROLE_NURSE.historyClassFilter=this.value;window.ROLE_NURSE.filterHistoryDom(window.ROLE_NURSE.historySearch);" class="h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold text-ink outline-none">
               <option value="all" ${this.historyClassFilter==='all'?'selected':''}>ทุกห้องเรียน</option>
               ${classOptions.map(cn => `<option value="${esc(cn)}" ${this.historyClassFilter===cn?'selected':''}>${esc(cn)}</option>`).join('')}
             </select>
           </div>
         </section>
 
-        <section class="soft-card overflow-hidden divide-y divide-line/60">
-          ${list.map(st => `
-            <button type="button" onclick="window.ROLE_NURSE.openStudentHistoryById('${esc(st.id)}')" class="w-full py-3 px-4 flex items-center justify-between gap-2 text-left hover:bg-[#F2F7FD] transition">
-              <div class="flex items-center gap-2.5 min-w-0">
-                ${avatarHTML(st, 'sm')}
-                <div class="min-w-0">
-                  <p class="font-bold text-ink truncate">${esc(st.nickname)} <span class="font-normal text-muted">${esc(st.className)} · ${st.isDayStudent ? 'ไป-กลับ' : `หอ${esc(st.dormShort || '')}`}</span></p>
-                  <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle)}</p>
-                </div>
-              </div>
-              <i data-lucide="chevron-right" class="w-4 h-4 text-muted shrink-0"></i>
-            </button>
-          `).join('') || '<p class="text-center text-muted py-6">ไม่พบรายชื่อนักเรียนที่ตรงกับตัวกรอง</p>'}
-        </section>
+        <section id="nurseHistoryListBox" class="soft-card overflow-hidden divide-y divide-line/60"></section>
       </div>
     `;
+    this.filterHistoryDom(this.historySearch);
+  },
+
+
+  filterScreeningDom(qVal) {
+    this.screeningSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-scr-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  filterPathogenDom(qVal) {
+    this.pathogenSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-path-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  filterHistoryDom(qVal) {
+    this.historySearch = qVal || '';
+    const box = document.getElementById('nurseHistoryListBox');
+    if (!box) return;
+    const q = this.historySearch.trim().toLowerCase();
+    const list = this.allStudentsIndex.filter(st => {
+      if (this.historyDormFilter !== 'all' && st.dormId !== this.historyDormFilter) return false;
+      if (this.historyClassFilter !== 'all' && st.className !== this.historyClassFilter) return false;
+      if (q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort || ''}`.toLowerCase().includes(q)) return false;
+      return true;
+    }).slice(0, 50);
+
+    box.innerHTML = list.map(st => `
+      <button type="button" onclick="window.ROLE_NURSE.openStudentHistoryById('${esc(st.id)}')" class="w-full py-3 px-4 bg-white flex items-center justify-between gap-2 text-left hover:bg-[#F2F7FD] transition">
+        <div class="flex items-center gap-2.5 min-w-0">
+          ${avatarHTML(st, 'sm')}
+          <div class="min-w-0">
+            <p class="font-bold text-ink truncate">${esc(st.nickname)} <span class="font-normal text-muted">${esc(st.className)} · ${st.isDayStudent ? 'ไป-กลับ' : `หอ${esc(st.dormShort || '')}`}</span></p>
+            <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle)}</p>
+          </div>
+        </div>
+        <i data-lucide="chevron-right" class="w-4 h-4 text-muted shrink-0"></i>
+      </button>
+    `).join('') || '<p class="text-center text-muted py-6 bg-white">ไม่พบรายชื่อนักเรียนที่ตรงกับตัวกรอง</p>';
+    if (window.lucide) lucide.createIcons();
   },
 
   async loadHistoryForStudent(sid) {
@@ -2693,6 +2722,7 @@ export const NurseRole = {
     if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel ค่ะ', 'error');
     if (this.exportingExcel) return;
     this.exportingExcel = true;
+    this.app.showLoadingOverlay?.('กำลังสร้างไฟล์ Excel', 'กำลังรวบรวมรายการเคส...');
     this.app.render();
 
     try {
@@ -2739,6 +2769,7 @@ export const NurseRole = {
       this.app.toast(`ส่งออก Excel ไม่สำเร็จ: ${err.message}`, 'error');
     } finally {
       this.exportingExcel = false;
+      this.app.hideLoadingOverlay?.();
       this.app.render();
       if (this.tab === 'stats' && this.statsSubTab === 'sar') this.renderSarCharts();
     }

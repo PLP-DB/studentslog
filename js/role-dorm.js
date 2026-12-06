@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.4)
+ * js/role-dorm.js (v4.9.5)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Wizard 3 ขั้นตอนสอดคล้องกันทั้งช่วงเช้าและช่วงเย็น–ก่อนนอน
  * - ขั้นที่ 1: ยอดเด็ก & ยา (ตอนเย็นวางยาเย็นและยาก่อนนอนคู่กันในแถวเดียว)
@@ -17,7 +17,7 @@ import {
   avatarHTML, resolveActiveDormTeam, exportCardAsPng, parseKnownMultiSelect,
   updateDailySummaryDorm, updateMonthlyRollupDay, sortStudentsMap,
   renderDatePickerBarHTML, showUndoToast, openEmergencyCardSheet,
-  userHasRole, isSubDormActive, THAI_WEEKDAYS_SHORT, DOCTOR_SPECS, getWeekDatesISO, isRealAllergy, addMonthsISO
+  userHasRole, isSubDormActive, THAI_WEEKDAYS_SHORT, DOCTOR_SPECS, getWeekDatesISO, isRealAllergy, addMonthsISO, weekSwipeAttrs
 } from './shared-utils.js';
 
 const HK_LEVELS = ['ดีมาก', 'ดี', 'ควรปรับปรุง'];
@@ -1135,6 +1135,7 @@ export const DormRole = {
       }
     });
 
+    this.app.showSavingPill?.(confirmMorning ? 'กำลังส่งรายงานเช้า...' : confirmEvening ? 'กำลังส่งรายงานเย็น...' : 'กำลังบันทึกข้อมูล...');
     try {
       await FB.saveDocMerge(['dailyDormPublic', dateKey], {
         date: this.dateISO,
@@ -1208,6 +1209,8 @@ export const DormRole = {
     } catch (err) {
       console.error(err);
       this.app.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
     }
   },
 
@@ -1313,7 +1316,7 @@ export const DormRole = {
     const circ = 2 * Math.PI * r;
 
     return `
-      <section class="soft-card px-2.5 py-2 flex items-center gap-1">
+      <section ${weekSwipeAttrs('window.ROLE_DORM')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none">
         <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
           ${days.map((iso, i) => {
             const st = this.weekStatusMap[iso] || {};
@@ -1359,50 +1362,20 @@ export const DormRole = {
           bg: '#CDE59F',
           title: done ? `ส่งยอดเช้าแล้ว (${this.draftPub.confirmedAt || '-'} น.)` : 'บันทึกงานรอบเช้า',
           cta: done ? 'ดู / แก้ไขรอบเช้า' : 'เริ่มกรอกรอบเช้า',
-          svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-            <g>
-              <animateTransform attributeName="transform" type="rotate" from="0 58 50" to="360 58 50" dur="24s" repeatCount="indefinite"/>
-              <path d="M58 17V24M34 27L39 32M82 27L77 32M25 50H32M84 50H91" stroke="#F59E0B" stroke-width="4" stroke-linecap="round"/>
-            </g>
-            <circle cx="58" cy="50" r="20" fill="#FBBF24"/>
-            <circle cx="58" cy="50" r="15" fill="#FDE047"/>
-            <g>
-              <animateTransform attributeName="transform" type="translate" values="0 0; 4 0; 0 0" dur="5s" repeatCount="indefinite"/>
-              <path d="M22 72C22 66 27 62 33 62C35 57 40 54 46 55C51 55 55 58 56 63C61 63 65 66 65 72H22Z" fill="#FFFFFF" opacity="0.94"/>
-            </g>
-          </svg>`
+          svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/partly-cloudy-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="58" cy="50" r="20" fill="#FBBF24"/><path d="M22 72C22 66 27 62 33 62C35 57 40 54 46 55C51 55 55 58 56 63C61 63 65 66 65 72H22Z" fill="#FFFFFF" opacity="0.94"/></svg>`
         }
       : isNoon
         ? {
             bg: '#FAD564',
             title: 'ตรวจยามื้อกลางวัน',
             cta: 'เช็กยามื้อกลางวัน',
-            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-            <g>
-              <animateTransform attributeName="transform" type="rotate" from="0 56 48" to="360 56 48" dur="20s" repeatCount="indefinite"/>
-              <path d="M56 15V22M56 74V81M23 48H30M82 48H89M33 25L38 30M74 66L79 71M79 25L74 30M38 66L33 71" stroke="#EA580C" stroke-width="3.8" stroke-linecap="round"/>
-            </g>
-            <circle cx="56" cy="48" r="20" fill="#F97316"/>
-            <circle cx="56" cy="48" r="15" fill="#FDBA74"/>
-          </svg>`
+            svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/clear-day.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><circle cx="56" cy="48" r="20" fill="#F97316"/></svg>`
           }
         : {
             bg: '#CABAEE',
             title: done ? `ส่งยอดเย็นแล้ว (${this.draftPub.confirmedEveningAt || '-'} น.)` : 'บันทึกงานรอบเย็น',
             cta: done ? 'ดู / แก้ไขรอบเย็น' : 'เริ่มกรอกรอบเย็น',
-            svg: `<svg class="w-24 h-24" viewBox="0 0 100 100" fill="none">
-            <g>
-              <animateTransform attributeName="transform" type="translate" values="0 0; 0 -3; 0 0" dur="4.5s" repeatCount="indefinite"/>
-              <path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047" stroke="#F59E0B" stroke-width="2" stroke-linejoin="round"/>
-            </g>
-            <path d="M74 24L76 29L81 31L76 33L74 38L72 33L67 31L72 29L74 24Z" fill="#FEF08A">
-              <animate attributeName="opacity" values="1;0.35;1" dur="2.6s" repeatCount="indefinite"/>
-            </path>
-            <path d="M31 28L32.3 31.2L35.5 32.5L32.3 33.8L31 37L29.7 33.8L26.5 32.5L29.7 31.2L31 28Z" fill="#FFFFFF">
-              <animate attributeName="opacity" values="0.35;1;0.35" dur="3.2s" repeatCount="indefinite"/>
-            </path>
-            <circle cx="82" cy="48" r="2.5" fill="#FFFFFF" opacity="0.85"/>
-          </svg>`
+            svg: `<img src="https://cdn.jsdelivr.net/gh/basmilius/weather-icons@production/fill/all/starry-night.svg" alt="" class="w-24 h-24 object-contain" onerror="this.style.display='none';this.nextElementSibling.style.display='block';" /><svg style="display:none;" class="w-24 h-24" viewBox="0 0 100 100" fill="none"><path d="M69 58A22 22 0 1 1 51 23a17 17 0 0 0 18 35z" fill="#FDE047"/></svg>`
           };
 
     return `
@@ -2541,9 +2514,28 @@ export const DormRole = {
   /* ========================================================================
    * แท็บ 2: รับเข้า–ส่งออกหอนอน (พร้อม Undo)
    * ======================================================================== */
+
+  filterInOutDom(qVal) {
+    this.inOutSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-inout-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  filterWalletDom(qVal) {
+    this.walletSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    document.querySelectorAll('[data-wallet-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
   renderInOutTab(root) {
     const q = (this.inOutSearch || '').trim().toLowerCase();
-    const matchQ = (st) => !q || `${st.nickname || ''} ${st.fullNameNoTitle || ''} ${st.fullName || ''} ${st.className || ''}`.toLowerCase().includes(q);
+    const matchQ = () => true;
     const pendingEntries = Object.entries(this.draftPriv.pendingItems || {}).filter(([sid, item]) => {
       if (!q) return true;
       const st = this.students.find(x => x.id === sid);
@@ -2558,7 +2550,7 @@ export const DormRole = {
       <div class="space-y-4 text-xs">
         <div class="relative">
           <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-          <input type="text" value="${esc(this.inOutSearch || '')}" oninput="window.ROLE_DORM.inOutSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm text-ink outline-none shadow-2xs" />
+          <input type="text" value="${esc(this.inOutSearch || '')}" oninput="window.ROLE_DORM.filterInOutDom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm text-ink outline-none shadow-2xs" />
         </div>
 
         ${pendingEntries.length ? `
@@ -2583,7 +2575,7 @@ export const DormRole = {
             const daysAway = since ? daysBetweenISO(since, this.dateISO) : 0;
             const needAtk = daysAway >= atkDaysLimit;
             return `
-              <div class="p-3 rounded-2xl ${needAtk ? 'bg-amber-50/80' : 'bg-[#F2F7FD]'} flex items-center justify-between gap-2">
+              <div data-inout-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3 rounded-2xl ${needAtk ? 'bg-amber-50/80' : 'bg-[#F2F7FD]'} flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
@@ -2602,7 +2594,7 @@ export const DormRole = {
           <h3 class="font-bold text-sm text-ink tnums">ส่งนักเรียนกลับบ้าน (${inDormList.length} คน)</h3>
           <div class="space-y-2 max-h-80 overflow-y-auto">
             ${inDormList.map(st => `
-              <div class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
+              <div data-inout-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
@@ -3086,7 +3078,7 @@ export const DormRole = {
 
     const q = this.walletSearch.trim().toLowerCase();
     const filteredStudents = this.students.filter(st => {
-      if (q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q)) return false;
+      // filter via DOM
       if (this.walletFilter === 'debt') return (Number(wallets[st.id]?.balance) || 0) < 0;
       if (this.walletFilter === 'incomplete') return this.isBelongingsIncomplete(st, belongings[st.id]);
       return true;
@@ -3128,7 +3120,7 @@ export const DormRole = {
 
             <div class="relative">
               <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-              <input type="text" value="${esc(this.walletSearch)}" oninput="window.ROLE_DORM.walletSearch=this.value;window.APP.render();" placeholder="ค้นหาชื่อเล่นหรือห้องเรียน..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl pl-10 pr-4 text-sm outline-none" />
+              <input type="text" value="${esc(this.walletSearch)}" oninput="window.ROLE_DORM.filterWalletDom(this.value)" placeholder="ค้นหาชื่อเล่นหรือห้องเรียน..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl pl-10 pr-4 text-sm outline-none" />
             </div>
 
             <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
@@ -3151,7 +3143,7 @@ export const DormRole = {
               const pillTxt = bal < 0 ? `${bal.toLocaleString()} ฿ · ค้างหอ` : `${bal.toLocaleString()} ฿`;
 
               return `
-                <div class="p-3.5 bg-white space-y-2.5">
+                <div data-wallet-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3.5 bg-white space-y-2.5">
                   <div class="flex items-center justify-between gap-2">
                     <button type="button" onclick="window.ROLE_DORM.openWalletTxSheet('${esc(st.id)}')" class="flex items-center gap-2.5 min-w-0 text-left">
                       ${avatarHTML(st, 'sm')}
@@ -3534,6 +3526,11 @@ export const DormRole = {
     const isMorning = this.reportPeriod === 'morning';
     const isConfirmed = isMorning ? Boolean(this.draftPub?.confirmedMorning) : Boolean(this.draftPub?.confirmedEvening);
     if (!isConfirmed) return this.app.toast('กรุณากดยืนยันยอดก่อนบันทึกภาพส่ง LINE ค่ะ', 'error');
-    await exportCardAsPng(this.buildDormReportCardHTML(), `รายงานหอ_${this.dormId}_${this.reportPeriod}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
+    this.app.showLoadingOverlay?.('กำลังสร้างภาพส่ง LINE', 'กรุณารอสักครู่...');
+    try {
+      await exportCardAsPng(this.buildDormReportCardHTML(), `รายงานหอ_${this.dormId}_${this.reportPeriod}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
+    } finally {
+      this.app.hideLoadingOverlay?.();
+    }
   }
 };

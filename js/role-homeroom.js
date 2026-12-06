@@ -1,5 +1,5 @@
 /**
- * js/role-homeroom.js (v4.9.3 Thai Waterlily Native UI)
+ * js/role-homeroom.js (v4.9.5 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูประจำชั้น (3 แท็บ: ห้องเรียน · ยาและพยบ. · ส่งกลับ)
  * - แท็บ 1 ห้องเรียน: รวมเด็กทั้งห้อง (ประจำ + ไป-กลับ + เรียนบ้าน), แถบเตือนอยู่เรือนพยาบาล, กล่องรอข้อมูลป้อมยาม, แตะดูข้อมูลเช้า
  * - แท็บ 2 ยาและพยบ.: ยากลางวัน (ปุ่มวงกลม) + สถานะเคสเรือนพยาบาลวันนี้ของห้อง
@@ -11,7 +11,7 @@ import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-fires
 import {
   DORMS, esc, todayISO, nowHHMM, addDaysISO, daysBetweenISO, formatThaiDate,
   avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap,
-  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO
+  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO, isWeekendISO, getHolidayLabel, weekSwipeAttrs
 } from './shared-utils.js';
 
 const GUARDIAN_TYPES = ['บิดา', 'มารดา', 'ปู่/ย่า/ตา/ยาย', 'พี่น้อง', 'รับจ้างรับ-ส่ง', 'อื่นๆ'];
@@ -161,7 +161,7 @@ export const HomeroomRole = {
     const today = todayISO();
 
     return `
-      <section class="soft-card px-2.5 py-2 flex items-center gap-1">
+      <section ${weekSwipeAttrs('window.ROLE_HOMEROOM')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none">
         <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
           ${days.map((iso, i) => {
             const isSel = iso === this.dateISO;
@@ -194,9 +194,22 @@ export const HomeroomRole = {
     const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
     const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
 
+    const isWknd = isWeekendISO(this.dateISO);
+    const holLabel = getHolidayLabel(this.dateISO, this.app.getCfg().holidays || []);
     root.innerHTML = `
       <div class="space-y-4">
         ${this.renderWeeklyStripHTML()}
+        ${isWknd ? `
+          <div class="soft-card p-3.5 bg-rose-50 text-rose-900 flex items-center gap-2.5 text-xs">
+            <i data-lucide="lock" class="w-4 h-4 text-rose-600 shrink-0"></i>
+            <div><p class="font-bold">วันหยุดเสาร์–อาทิตย์</p><p class="text-[11px] text-rose-800">ปิดการบันทึกเช็คชื่อและรับกลับก่อนเวลาในวันเสาร์–อาทิตย์ค่ะ</p></div>
+          </div>
+        ` : holLabel ? `
+          <div class="soft-card p-3.5 bg-amber-50 text-amber-950 flex items-center gap-2.5 text-xs">
+            <i data-lucide="calendar-off" class="w-4 h-4 text-amber-600 shrink-0"></i>
+            <div><p class="font-bold">แจ้งเตือนวันหยุด: ${esc(holLabel)}</p><p class="text-[11px] text-amber-800">วันนี้ตรงกับวันหยุดโรงเรียน/ราชการในปฏิทินระบบ</p></div>
+          </div>
+        ` : ''}
         <div id="hrTabMount"></div>
       </div>
     `;
@@ -566,6 +579,7 @@ export const HomeroomRole = {
   },
 
   openEarlyLeaveSheet(sid) {
+    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const st = this.getMyStudents().find(x => x.id === sid);
     if (!st) return;
     const old = this.gateDoc?.records?.[sid] || {};
@@ -712,6 +726,7 @@ export const HomeroomRole = {
   },
 
   async markDayStatus(sid, status) {
+    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const prevRec = { ...(this.gateDoc?.records?.[sid] || { status: '', arrivedAt: '' }) };
     const patch = status === 'LATE' ? { status: 'LATE', arrivedAt: nowHHMM(), checkedBy: this.app.profile?.name || 'ครูประจำชั้น' } : { status };
     await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [sid]: patch } });
@@ -737,6 +752,7 @@ export const HomeroomRole = {
   },
 
   async markNoonMed(sid, status) {
+    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     await FB.saveDocMerge(['dailyGate', this.dateISO], {
       date: this.dateISO,
       records: { [sid]: { noonMedStatus: status, noonMedAt: nowHHMM() } }
