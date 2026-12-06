@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#203A3C" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="ดูแลหอนอน" />
+  <meta name="apple-mobile-web-app-title" content="PLP Care" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/svg+xml" href="./icons/app-icon.svg" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
-  <title>ระบบดูแลหอนอนและสุขภาพนักเรียน — โรงเรียนพิษณุโลกปัญญานุกูล</title>
+  <title>PLP Care — ระบบดูแลนักเรียน โรงเรียนพิษณุโลกปัญญานุกูล</title>
 
   <!-- หัวข้อ: Playpen Sans Thai | เนื้อความ: Google Sans -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -141,6 +141,20 @@
       z-index: -1;
     }
 
+
+    @keyframes lotusFloat {
+      0%, 100% { transform: translateY(0px) scale(1); }
+      50% { transform: translateY(-6px) scale(1.03); }
+    }
+    .anim-lotus { animation: lotusFloat 2.8s ease-in-out infinite; }
+    @keyframes pulseDot {
+      0%, 80%, 100% { opacity: .28; transform: scale(.8); }
+      40% { opacity: 1; transform: scale(1.1); }
+    }
+    .dot-1 { animation: pulseDot 1.3s infinite 0s; }
+    .dot-2 { animation: pulseDot 1.3s infinite .2s; }
+    .dot-3 { animation: pulseDot 1.3s infinite .4s; }
+
     #manualPrintArea { display: none; }
 
     @media print {
@@ -168,6 +182,50 @@
 </head>
 
 <body class="min-h-screen antialiased">
+
+  <!-- 0. App Splash Screen (PLP Care · Thai Waterlily) -->
+  <div id="splashScreen" class="no-print fixed inset-0 z-[100] flex flex-col items-center justify-center p-6 text-center transition-opacity duration-500" style="background:linear-gradient(155deg,#F2F7FD 0%,#DCF0F3 45%,#E7F5CC 100%);">
+    <div class="w-24 h-24 rounded-[30px] bg-white/95 shadow-[0_14px_36px_rgba(32,58,60,0.12)] flex items-center justify-center mb-5 anim-lotus">
+      <svg class="w-14 h-14" viewBox="0 0 64 64" fill="none">
+        <path d="M32 10C26 20 24 30 32 42C40 30 38 20 32 10Z" fill="#3F8897"/>
+        <path d="M32 42C20 36 14 26 16 17C24 21 29 29 32 42Z" fill="#CABAEE"/>
+        <path d="M32 42C44 36 50 26 48 17C40 21 35 29 32 42Z" fill="#CABAEE"/>
+        <path d="M32 43C18 44 10 38 9 30C17 31 25 35 32 43Z" fill="#CDE59F"/>
+        <path d="M32 43C46 44 54 38 55 30C47 31 39 35 32 43Z" fill="#CDE59F"/>
+        <ellipse cx="32" cy="48" rx="18" ry="4" fill="#203A3C" opacity="0.14"/>
+      </svg>
+    </div>
+    <h1 class="font-hero font-bold text-3xl text-ink tracking-tight">PLP Care</h1>
+    <p class="text-sm font-semibold text-muted mt-1">ระบบดูแลนักเรียน</p>
+    <p class="text-xs text-muted/85 mt-0.5">โรงเรียนพิษณุโลกปัญญานุกูล</p>
+    <div class="flex items-center gap-1.5 mt-7">
+      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-1"></span>
+      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-2"></span>
+      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-3"></span>
+    </div>
+  </div>
+
+  <!-- Saving Pill (ลอยด้านบนสำหรับงานที่เสร็จไว) -->
+  <div id="savingPill" class="no-print hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
+    <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#203A3C] text-white text-xs font-bold shadow-lg">
+      <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-[#CDE59F]"></i>
+      <span id="savingPillText">กำลังบันทึก...</span>
+    </div>
+  </div>
+
+  <!-- Loading Overlay (กลางจอสำหรับงานซิงก์หนัก / ส่งออกไฟล์) -->
+  <div id="loadingOverlay" class="no-print hidden fixed inset-0 z-[80] bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-6">
+    <div class="soft-card p-6 w-full max-w-[260px] text-center space-y-3">
+      <div class="w-12 h-12 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center mx-auto">
+        <i data-lucide="loader-2" class="w-6 h-6 animate-spin"></i>
+      </div>
+      <div>
+        <p id="loadingOverlayTitle" class="font-bold text-sm text-ink">กำลังดำเนินการ</p>
+        <p id="loadingOverlaySub" class="text-xs text-muted mt-0.5">กรุณารอสักครู่...</p>
+      </div>
+    </div>
+  </div>
+
 
   <!-- 1. หน้าจอโหลด / ล็อกอิน Google / ไม่มีสิทธิ์ -->
   <section id="authGate" class="no-print min-h-screen flex items-center justify-center p-5">
@@ -244,18 +302,18 @@
     import { FB } from './js/firebase-core.js';
     import { SANDBOX } from './js/sandbox-mode.js';
     import { buildRoleManualHTML } from './js/user-manuals.js';
-    import { doc, setDoc, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import { doc, setDoc, addDoc, collection, serverTimestamp, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.4';
-    import { DormRole } from './js/role-dorm.js?v=4.9.4';
-    import { DutyRole } from './js/role-duty.js?v=4.9.4';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.4';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.4';
-    import { GovRole } from './js/role-gov.js?v=4.9.4';
+    } from './js/shared-utils.js?v=4.9.5';
+    import { DormRole } from './js/role-dorm.js?v=4.9.5';
+    import { DutyRole } from './js/role-duty.js?v=4.9.5';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.5';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.5';
+    import { GovRole } from './js/role-gov.js?v=4.9.5';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -332,6 +390,9 @@
       batchDrafts: {},
       batchDirtyIds: {},
       holDraft: null,
+      subDormReqDraft: null,
+      newAccessDraft: null,
+      newAccessSubmitted: false,
       syncBusy: false,
       saving: false,
       sheetDirty: false,
@@ -344,6 +405,7 @@
 
       init() {
         SANDBOX.init(this);
+        setTimeout(() => this.hideSplash(), 4500);
         if (window.lucide) lucide.createIcons();
 
         // ลงทะเบียน Service Worker สำหรับ PWA
@@ -399,6 +461,100 @@
           () => this.renderLoginScreen(),
           (email, errMsg) => this.renderUnauthorizedScreen(email, errMsg)
         );
+      },
+
+
+      hideSplash() {
+        const el = document.getElementById('splashScreen');
+        if (!el || el.dataset.hidden === '1') return;
+        el.dataset.hidden = '1';
+        el.style.opacity = '0';
+        setTimeout(() => { el.classList.add('hidden'); }, 450);
+      },
+
+      showSavingPill(msg = 'กำลังบันทึก...') {
+        const el = document.getElementById('savingPill');
+        const txt = document.getElementById('savingPillText');
+        if (txt) txt.textContent = msg;
+        if (el) el.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+      },
+
+      hideSavingPill() {
+        const el = document.getElementById('savingPill');
+        if (el) el.classList.add('hidden');
+      },
+
+      showLoadingOverlay(title = 'กำลังดำเนินการ', sub = 'กรุณารอสักครู่...') {
+        const el = document.getElementById('loadingOverlay');
+        const t = document.getElementById('loadingOverlayTitle');
+        const s = document.getElementById('loadingOverlaySub');
+        if (t) t.textContent = title;
+        if (s) s.textContent = sub;
+        if (el) el.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+      },
+
+      hideLoadingOverlay() {
+        const el = document.getElementById('loadingOverlay');
+        if (el) el.classList.add('hidden');
+      },
+
+      getOrderedRoles(roleIds) {
+        const email = this.profile?.email || '';
+        if (!email || !Array.isArray(roleIds)) return roleIds || [];
+        try {
+          const saved = JSON.parse(localStorage.getItem(`plp_role_order_${email}`) || '[]');
+          if (!Array.isArray(saved) || !saved.length) return roleIds;
+          const ordered = saved.filter(r => roleIds.includes(r));
+          const rest = roleIds.filter(r => !ordered.includes(r));
+          return [...ordered, ...rest];
+        } catch (_) {
+          return roleIds;
+        }
+      },
+
+      moveUserRoleOrder(rid, delta) {
+        const email = this.profile?.email || '';
+        if (!email) return;
+        const isAdmin = userHasRole(this.profile, 'admin');
+        const base = isAdmin ? ROLES.map(r => r.id) : getEffectiveRoles(this.profile);
+        const list = this.getOrderedRoles(base);
+        const i = list.indexOf(rid);
+        const j = i + delta;
+        if (i < 0 || j < 0 || j >= list.length) return;
+        [list[i], list[j]] = [list[j], list[i]];
+        try { localStorage.setItem(`plp_role_order_${email}`, JSON.stringify(list)); } catch (_) {}
+        this.openAccountSheet();
+      },
+
+      showWelcomeCardIfNeeded() {
+        const email = this.profile?.email;
+        if (!email) return;
+        const k = `plp_welcomed_${email}`;
+        if (localStorage.getItem(k)) return;
+        localStorage.setItem(k, '1');
+        const rolesTxt = getEffectiveRoles(this.profile).map(r => getRoleMeta(r).label).join(' · ');
+        const showInstall = !this.isRunningStandalone();
+        setTimeout(() => {
+          this.openSheet(`
+            <div class="p-5 text-center space-y-4 sheet-safe-pb">
+              <div class="w-14 h-14 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center mx-auto">
+                <i data-lucide="sparkles" class="w-7 h-7"></i>
+              </div>
+              <div class="space-y-1">
+                <h3 class="font-hero font-bold text-xl text-ink">ยินดีต้อนรับสู่ PLP Care</h3>
+                <p class="text-xs text-muted">สวัสดีคุณ <b>${esc(this.profile?.name || email)}</b></p>
+                <p class="text-xs text-[#3F8897] font-bold pt-1">ตำแหน่งของคุณ: ${esc(rolesTxt)}</p>
+              </div>
+              <div class="space-y-2 pt-1">
+                ${showInstall ? `<button type="button" onclick="APP.closeSheet(true);APP.triggerPwaInstall();" class="w-full h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="smartphone" class="w-4 h-4"></i> ติดตั้งแอปลงหน้าจอมือถือ</button>` : ''}
+                <button type="button" onclick="APP.closeSheet(true);APP.openRoleManualSheet(APP.viewRole || 'general');" class="w-full h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1.5"><i data-lucide="book-open" class="w-4 h-4"></i> อ่านคู่มือการใช้งาน</button>
+                <button type="button" onclick="APP.closeSheet(true)" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">เริ่มใช้งานเลย</button>
+              </div>
+            </div>
+          `, false);
+        }, 500);
       },
 
       getCfg() {
@@ -496,6 +652,7 @@
        * 1. หน้าล็อกอิน Google & หน้าไม่มีสิทธิ์
        * ====================================================================== */
       renderLoginScreen(errorText = '') {
+        this.hideSplash();
         this.clearRoleListeners();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
@@ -506,7 +663,8 @@
             <i data-lucide="school" class="w-7 h-7"></i>
           </div>
           <div class="space-y-1">
-            <h1 class="font-display font-bold text-xl text-ink">ระบบดูแลหอนอนและสุขภาพ</h1>
+            <h1 class="font-hero font-bold text-2xl text-ink">PLP Care</h1>
+            <p class="text-xs font-semibold text-ink/80">ระบบดูแลนักเรียน</p>
             <p class="text-xs text-muted">โรงเรียนพิษณุโลกปัญญานุกูล</p>
           </div>
           ${inLine ? `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs text-left leading-relaxed"><b>เปิดผ่านแอป LINE อยู่:</b> หากเข้าสู่ระบบไม่ได้ ให้แตะปุ่มจุด 3 จุดมุมขวา แล้วเลือก <b>"เปิดในเบราว์เซอร์เริ่มต้น"</b> (Chrome / Safari) ค่ะ</div>` : ''}
@@ -536,19 +694,162 @@
       },
 
       renderUnauthorizedScreen(email, errMsg = '') {
+        this.hideSplash();
         document.getElementById('appShell').classList.add('hidden');
         document.getElementById('authGate').classList.remove('hidden');
-        document.getElementById('authCard').innerHTML = `
-          <div class="w-14 h-14 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center mx-auto"><i data-lucide="shield-alert" class="w-7 h-7"></i></div>
-          <div class="space-y-1.5"><h1 class="font-display font-bold text-lg text-ink">ยังไม่มีสิทธิ์เข้าใช้งานระบบ</h1><p class="text-xs text-muted">กรุณาส่งอีเมลด้านล่างให้ผู้ดูแลระบบเพิ่มสิทธิ์ก่อนนะคะ</p></div>
-          <div class="bg-canvas border border-line rounded-2xl p-3 flex items-center justify-between gap-2 text-xs">
-            <span class="font-semibold text-ink truncate">${esc(email)}</span>
-            <button onclick="APP.copyText('${esc(email)}')" class="shrink-0 px-2.5 py-1 rounded-xl bg-white border border-line font-semibold text-ink">คัดลอก</button>
+
+        if (!this.newAccessDraft || this.newAccessDraft.email !== email) {
+          this.newAccessDraft = {
+            email: email || '',
+            name: '',
+            particle: 'ค่ะ',
+            roles: ['general'],
+            dormId: 'chai1',
+            className: '',
+            reason: ''
+          };
+          this.newAccessSubmitted = false;
+        }
+        this.renderNewAccessCard(errMsg);
+      },
+
+      toggleNewAccessRole(rid) {
+        const arr = this.newAccessDraft.roles;
+        const i = arr.indexOf(rid);
+        if (i === -1) arr.push(rid);
+        else if (arr.length > 1) arr.splice(i, 1);
+        else return this.toast('ต้องเลือกอย่างน้อย 1 ตำแหน่งค่ะ', 'info');
+        this.renderNewAccessCard();
+      },
+
+      renderNewAccessCard(errMsg = '') {
+        const d = this.newAccessDraft;
+        const card = document.getElementById('authCard');
+        if (!card) return;
+
+        if (this.newAccessSubmitted) {
+          card.innerHTML = `
+            <div class="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center mx-auto"><i data-lucide="clock" class="w-7 h-7"></i></div>
+            <div class="space-y-1.5">
+              <h1 class="font-hero font-bold text-xl text-ink">ส่งคำขอเข้าใช้งานแล้ว</h1>
+              <p class="text-xs text-muted">คำขอของคุณถูกส่งไปยังผู้ดูแลระบบเรียบร้อยแล้ว เมื่อได้รับอนุมัติจะสามารถเข้าใช้งาน <b>PLP Care</b> ได้ทันทีค่ะ</p>
+            </div>
+            <div class="bg-[#F2F7FD] rounded-2xl p-3 text-xs text-left space-y-1">
+              <p><b>ชื่อ:</b> ${esc(d.name)} (${esc(d.particle)})</p>
+              <p><b>อีเมล:</b> ${esc(d.email)}</p>
+              <p><b>ตำแหน่ง:</b> ${d.roles.map(r => getRoleMeta(r).label).join(', ')}</p>
+            </div>
+            <div class="space-y-2">
+              <button type="button" onclick="window.location.reload()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ตรวจสอบสถานะอีกครั้ง</button>
+              <button type="button" onclick="FB.logout().finally(()=>APP.renderLoginScreen())" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-ink font-semibold text-xs">เปลี่ยนบัญชี Google</button>
+            </div>
+          `;
+          if (window.lucide) lucide.createIcons();
+          return;
+        }
+
+        const assignable = ROLES.filter(r => r.id !== 'admin');
+        const hasDorm = d.roles.includes('dorm');
+        const hasHr = d.roles.includes('homeroom');
+
+        card.innerHTML = `
+          <div class="space-y-1">
+            <span class="inline-block px-3 py-1 rounded-full bg-[#E6F1F4] text-[#3F8897] text-[11px] font-bold">ผู้ใช้งานใหม่ · PLP Care</span>
+            <h1 class="font-hero font-bold text-xl text-ink pt-1">ขอสิทธิ์เข้าใช้งานระบบ</h1>
+            <p class="text-xs text-muted">กรอกข้อมูลด้านล่างเพื่อส่งให้ผู้ดูแลระบบอนุมัติสิทธิ์ค่ะ</p>
           </div>
-          ${errMsg ? `<p class="text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-left">${esc(errMsg)}</p>` : ''}
-          <button onclick="APP.renderLoginScreen()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">เข้าสู่ระบบด้วยบัญชีอื่น</button>
+
+          ${errMsg ? `<p class="text-[11px] text-rose-700 bg-rose-50 rounded-xl p-2.5 text-left">${esc(errMsg)}</p>` : ''}
+
+          <div class="space-y-2.5 text-left text-xs">
+            <div class="bg-[#EBF1F6] rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+              <span class="font-semibold text-ink truncate">${esc(d.email)}</span>
+              <span class="text-[10.5px] text-emerald-700 font-bold shrink-0">Google ✓</span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div class="col-span-2">
+                <label class="text-muted block mb-1">ชื่อ–สกุล</label>
+                <input type="text" value="${esc(d.name)}" oninput="APP.newAccessDraft.name=this.value;" placeholder="เช่น ครูสมใจ ใจดี" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
+              </div>
+              <div>
+                <label class="text-muted block mb-1">คำลงท้าย</label>
+                <select onchange="APP.newAccessDraft.particle=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-2 text-sm outline-none">
+                  <option value="ค่ะ" ${d.particle==='ค่ะ'?'selected':''}>ค่ะ</option>
+                  <option value="ครับ" ${d.particle==='ครับ'?'selected':''}>ครับ</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <label class="font-bold text-ink block">ตำแหน่งที่ปฏิบัติหน้าที่ (เลือกได้หลายข้อ)</label>
+              <div class="flex flex-wrap gap-1.5">
+                ${assignable.map(r => {
+                  const on = d.roles.includes(r.id);
+                  return `<button type="button" onclick="APP.toggleNewAccessRole('${r.id}')" class="px-2.5 h-8 rounded-full font-bold text-[11px] transition ${on ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${on ? '✓ ' : ''}${r.label}</button>`;
+                }).join('')}
+              </div>
+            </div>
+
+            ${hasDorm ? `
+              <div>
+                <label class="text-muted block mb-1">หอนอนที่รับผิดชอบ</label>
+                <select onchange="APP.newAccessDraft.dormId=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none">
+                  ${DORMS.map(dm => `<option value="${dm.id}" ${d.dormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}
+                </select>
+              </div>
+            ` : ''}
+
+            ${hasHr ? `
+              <div>
+                <label class="text-muted block mb-1">ห้องเรียนที่ประจำชั้น</label>
+                <input type="text" value="${esc(d.className)}" oninput="APP.newAccessDraft.className=this.value;" placeholder="เช่น ป.6/1" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
+              </div>
+            ` : ''}
+
+            <div>
+              <label class="text-muted block mb-1">หมายเหตุ (ถ้ามี)</label>
+              <input type="text" value="${esc(d.reason)}" oninput="APP.newAccessDraft.reason=this.value;" placeholder="เช่น ย้ายมาใหม่ / เปลี่ยนอีเมล..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-xs outline-none" />
+            </div>
+          </div>
+
+          <div class="space-y-2 pt-1">
+            <button type="button" onclick="APP.submitNewAccessRequest()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ส่งคำขอเข้าใช้งาน</button>
+            <button type="button" onclick="FB.logout().finally(()=>APP.renderLoginScreen())" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-muted font-semibold text-xs">เปลี่ยนบัญชี Google</button>
+          </div>
         `;
         if (window.lucide) lucide.createIcons();
+      },
+
+      async submitNewAccessRequest() {
+        const d = this.newAccessDraft;
+        if (!d.name.trim()) return this.toast('กรุณากรอกชื่อ–สกุลก่อนส่งคำขอค่ะ', 'error');
+        this.showSavingPill('กำลังส่งคำขอเข้าใช้งาน...');
+        try {
+          await addDoc(collection(FB.db, 'profileRequests'), {
+            requestType: 'NEW_ACCESS',
+            requesterEmail: d.email,
+            currentName: '',
+            currentEmail: d.email,
+            currentRoles: [],
+            requestedName: d.name.trim(),
+            requestedEmail: d.email,
+            requestedParticle: d.particle || 'ค่ะ',
+            requestedRoles: [...d.roles],
+            requestedDormId: d.roles.includes('dorm') ? d.dormId : '',
+            requestedClassName: d.roles.includes('homeroom') ? d.className.trim() : '',
+            reason: d.reason.trim() || 'ขอสิทธิ์เข้าใช้งานระบบใหม่',
+            status: 'PENDING',
+            createdAt: serverTimestamp()
+          });
+          this.newAccessSubmitted = true;
+          this.renderNewAccessCard();
+          this.toast('ส่งคำขอเข้าใช้งานเรียบร้อยแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`ส่งคำขอไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
+        }
       },
 
       /* ======================================================================
@@ -635,10 +936,12 @@
           });
         }
 
-        const effRoles = getEffectiveRoles(profile);
+        this.hideSplash();
+        const effRoles = this.getOrderedRoles(getEffectiveRoles(profile));
         const savedRole = localStorage.getItem(`plp_role_${profile.email}`);
         const initialRole = (savedRole && (isAdmin || effRoles.includes(savedRole))) ? savedRole : (effRoles[0] || 'general');
         this.switchActiveViewRole(initialRole, true);
+        this.showWelcomeCardIfNeeded();
       },
 
       switchActiveViewRole(targetRole, skipGuard = false) {
@@ -815,7 +1118,7 @@
         const myRoles = getEffectiveRoles(p);
         const isAdmin = userHasRole(p, 'admin');
         const subActive = isSubDormActive(p.subDorm) ? p.subDorm : null;
-        const rolesToList = isAdmin ? ROLES.map(r => r.id) : myRoles;
+        const rolesToList = this.getOrderedRoles(isAdmin ? ROLES.map(r => r.id) : myRoles);
         const mod = this.getActiveModule();
         const accent = mod ? mod.getTheme().main : '#2C3E50';
 
@@ -841,19 +1144,25 @@
             <div class="space-y-1">
               <p class="text-[11px] font-semibold text-muted px-1">${rolesToList.length > 1 ? 'สลับตำแหน่งปฏิบัติงาน' : 'ตำแหน่งปัจจุบัน'}</p>
               <div class="bg-white rounded-2xl border border-line/80 divide-y divide-line/60 overflow-hidden">
-                ${rolesToList.map(rid => {
+                ${rolesToList.map((rid, idxPos) => {
                   const r = getRoleMeta(rid);
                   const on = this.viewRole === rid;
                   const isSubBadge = rid === 'dorm' && subActive && !getUserRoles(p).includes('dorm');
                   const lbl = isSubBadge ? `นอนหอแทน (${getDorm(subActive.dormId).short})` : r.label;
                   return `
-                    <button type="button" onclick="APP.switchActiveViewRole('${rid}')" class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-canvas/60 active:bg-canvas transition">
-                      <div class="flex items-center gap-2.5 min-w-0">
+                    <div class="px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-canvas/60 transition">
+                      <button type="button" onclick="APP.switchActiveViewRole('${rid}')" class="flex-1 flex items-center gap-2.5 min-w-0 text-left py-0.5">
                         <i data-lucide="${r.icon}" class="w-4 h-4 shrink-0" style="color:${on ? accent : '#647082'};"></i>
                         <span class="text-sm ${on ? 'font-bold text-ink' : 'font-medium text-ink/85'} truncate">${esc(lbl)}</span>
-                      </div>
-                      ${on ? `<i data-lucide="check" class="w-4 h-4 shrink-0" style="color:${accent};"></i>` : ''}
-                    </button>
+                        ${on ? `<i data-lucide="check" class="w-4 h-4 shrink-0" style="color:${accent};"></i>` : ''}
+                      </button>
+                      ${rolesToList.length > 1 ? `
+                        <div class="flex items-center gap-1 shrink-0">
+                          <button type="button" ${idxPos === 0 ? 'disabled' : ''} onclick="APP.moveUserRoleOrder('${rid}',-1)" class="w-7 h-7 rounded-lg bg-[#EBF1F6] text-ink/80 flex items-center justify-center disabled:opacity-30" title="เลื่อนขึ้น"><i data-lucide="chevron-up" class="w-3.5 h-3.5"></i></button>
+                          <button type="button" ${idxPos === rolesToList.length - 1 ? 'disabled' : ''} onclick="APP.moveUserRoleOrder('${rid}',1)" class="w-7 h-7 rounded-lg bg-[#EBF1F6] text-ink/80 flex items-center justify-center disabled:opacity-30" title="เลื่อนลง"><i data-lucide="chevron-down" class="w-3.5 h-3.5"></i></button>
+                        </div>
+                      ` : ''}
+                    </div>
                   `;
                 }).join('')}
               </div>
@@ -916,6 +1225,14 @@
 
             <!-- เมนูแบบ iOS Settings (Neutral ขาว-เทา-ดำ) -->
             <div class="bg-white rounded-2xl border border-line/80 divide-y divide-line/60 overflow-hidden">
+              <button type="button" onclick="APP.openSubDormRequestSheet()" class="w-full px-3.5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-canvas/60 active:bg-canvas transition">
+                <div class="flex items-center gap-3 min-w-0">
+                  <i data-lucide="bed-double" class="w-4 h-4 text-muted shrink-0"></i>
+                  <span class="text-sm font-medium text-ink">ขอนอนหอแทน (ส่งให้แอดมินอนุมัติ)</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-muted shrink-0"></i>
+              </button>
+
               <button type="button" onclick="APP.openRoleManualSheet(APP.viewRole || 'general')" class="w-full px-3.5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-canvas/60 active:bg-canvas transition">
                 <div class="flex items-center gap-3 min-w-0">
                   <i data-lucide="book-open" class="w-4 h-4 text-muted shrink-0"></i>
@@ -943,12 +1260,87 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.4</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.5</p>
           </div>
         `, false);
       },
 
       /* --- ฟอร์มส่งคำขอแก้ไขข้อมูลส่วนตัวและตำแหน่ง --- */
+
+      openSubDormRequestSheet() {
+        const today = todayISO();
+        this.subDormReqDraft = {
+          dormId: 'chai1',
+          startDate: today,
+          endDate: addDaysISO(today, 1),
+          replacingName: '',
+          reason: ''
+        };
+        this.renderSubDormRequestSheet();
+      },
+
+      renderSubDormRequestSheet() {
+        const d = this.subDormReqDraft;
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+            <div>
+              <h3 class="font-bold text-base text-ink">ขอนอนหอแทน</h3>
+              <p class="text-xs text-muted">ส่งคำขอให้ผู้ดูแลระบบอนุมัติเพื่อเปิดสิทธิ์หอนอนชั่วคราว</p>
+            </div>
+            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="p-4 space-y-3 text-xs">
+            <div>
+              <label class="font-bold text-ink block mb-1">หอนอนที่ไปนอนแทน</label>
+              <select onchange="APP.subDormReqDraft.dormId=this.value;" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3 text-sm font-semibold outline-none">
+                ${DORMS.map(dm => `<option value="${dm.id}" ${d.dormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}
+              </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-muted block mb-1">ตั้งแต่วันที่</label><input type="date" value="${esc(d.startDate)}" onchange="APP.subDormReqDraft.startDate=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold outline-none" /></div>
+              <div><label class="text-muted block mb-1">ถึงวันที่</label><input type="date" value="${esc(d.endDate)}" onchange="APP.subDormReqDraft.endDate=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold outline-none" /></div>
+            </div>
+            <div>
+              <label class="text-muted block mb-1">แทนครูท่านใด</label>
+              <input type="text" list="staffNameDatalist" value="${esc(d.replacingName)}" oninput="APP.subDormReqDraft.replacingName=this.value;" placeholder="พิมพ์หรือเลือกชื่อครู..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
+            </div>
+            <div>
+              <label class="text-muted block mb-1">หมายเหตุ (ถ้ามี)</label>
+              <input type="text" value="${esc(d.reason)}" oninput="APP.subDormReqDraft.reason=this.value;" placeholder="เช่น ครูติดราชการ / ลาป่วย..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-xs outline-none" />
+            </div>
+          </div>
+          <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+            <button type="button" onclick="APP.submitSubDormRequest()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ส่งคำขอนอนหอแทน</button>
+          </div>
+        `, false);
+      },
+
+      async submitSubDormRequest() {
+        const d = this.subDormReqDraft;
+        if (!d.startDate || !d.endDate || d.startDate > d.endDate) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
+        this.showSavingPill('กำลังส่งคำขอนอนหอแทน...');
+        try {
+          await FB.submitProfileRequest({
+            requestType: 'SUB_DORM',
+            currentName: this.profile.name || '',
+            currentEmail: this.profile.email || '',
+            requestedName: this.profile.name || '',
+            requestedEmail: this.profile.email || '',
+            requestedDormId: d.dormId,
+            startDate: d.startDate,
+            endDate: d.endDate,
+            replacingName: d.replacingName.trim(),
+            reason: d.reason.trim()
+          });
+          this.closeSheet(true);
+          this.toast('ส่งคำขอนอนหอแทนให้ผู้ดูแลระบบอนุมัติแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`ส่งคำขอไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
+        }
+      },
+
       openProfileRequestSheet() {
         const p = this.profile;
         this.profileReqDraft = {
@@ -1229,6 +1621,7 @@
       async saveSettings() {
         if (this.saving) return;
         this.saving = true;
+        this.showSavingPill('กำลังบันทึกการตั้งค่า...');
         try {
           await FB.saveDocMerge(['config', 'main'], this.settingsDraft);
           await FB.logAudit(`อัปเดตการตั้งค่าระบบ (ปี ${this.settingsDraft.academicYear} เทอม ${this.settingsDraft.term})`);
@@ -1239,6 +1632,7 @@
           this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.saving = false;
+          this.hideSavingPill();
         }
       },
 
@@ -1445,8 +1839,8 @@
           </div>
           <div class="p-4 space-y-3 text-xs">
             <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-              <button type="button" onclick="APP.holDraft.mode='single';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl font-bold ${d.mode==='single'?'bg-[#203A3C] text-white':'text-muted'}">วันเดียว</button>
-              <button type="button" onclick="APP.holDraft.mode='range';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl font-bold ${d.mode==='range'?'bg-[#203A3C] text-white':'text-muted'}">ช่วงวัน (Interval)</button>
+              <button type="button" onclick="APP.holDraft.mode='single';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl transition ${d.mode==='single'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">วันเดียว</button>
+              <button type="button" onclick="APP.holDraft.mode='range';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl transition ${d.mode==='range'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ช่วงวัน (Interval)</button>
             </div>
             <div class="grid ${d.mode==='range'?'grid-cols-2':'grid-cols-1'} gap-2">
               <div><label class="text-muted block mb-1">${d.mode==='range'?'วันเริ่มต้น':'วันที่หยุด'}</label><input type="date" value="${esc(d.date)}" onchange="APP.holDraft.date=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 font-semibold outline-none" /></div>
@@ -1704,6 +2098,7 @@
       async saveRoster() {
         if (this.saving) return;
         this.saving = true;
+        this.showSavingPill('กำลังบันทึกตารางเวร...');
         try {
           await FB.saveDocMerge(['config', 'roster'], this.rosterDraft);
           await FB.logAudit(`บันทึกตารางเวรหอนอน (${this.rosterDraft.schedule.length} รอบ)`);
@@ -1714,6 +2109,7 @@
           this.toast(`ไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.saving = false;
+          this.hideSavingPill();
         }
       },
 
@@ -1733,8 +2129,8 @@
             ` : ''}
 
             <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-              <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl font-bold transition ${this.rosterSubTab==='calendar'?'bg-[#203A3C] text-white':'text-muted'}">ปฏิทินรวม</button>
-              <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl font-bold transition ${this.rosterSubTab==='manage'?'bg-[#203A3C] text-white':'text-muted'}">จัดการเวร</button>
+              <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='calendar'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ปฏิทินรวม</button>
+              <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='manage'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">จัดการเวร</button>
             </div>
             <div id="adminRosterMount"></div>
           </div>
@@ -1987,7 +2383,7 @@
           await FB.logAudit('อัปเดตลิงก์เชื่อมต่อ Google Sheets Bridge');
           this.toast(res.message || 'บันทึกและทดสอบการเชื่อมต่อสำเร็จค่ะ', 'success');
         } catch (err) { this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error'); }
-        finally { this.syncBusy = false; this.render(); }
+        finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
       async testGasBridge() {
@@ -1999,10 +2395,11 @@
           const res = await FB.callBridgeGet('ping');
           this.toast(res.message || 'เชื่อมต่อสำเร็จค่ะ', 'success');
         } catch (err) { this.toast(`เชื่อมต่อไม่สำเร็จ: ${err.message}`, 'error'); }
-        finally { this.syncBusy = false; this.render(); }
+        finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
       async saveBridgeSettingsAndSyncStudents() {
+        this.showLoadingOverlay('กำลังอัปเดตรายชื่อนักเรียน', 'กรุณารอสักครู่...');
         const { url, sec } = this.getBridgeInputs();
         if (!url) return this.toast('ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต กรุณากางกล่อง "ตั้งค่าการเชื่อมต่อขั้นสูง" ด้านบนค่ะ', 'error');
         this.syncBusy = true; this.render();
@@ -2015,7 +2412,7 @@
           await FB.logAudit(`ซิงก์ข้อมูลนักเรียนจาก StudentData สำเร็จ (${res.total} คน)`);
           this.toast(`ซิงก์นักเรียนสำเร็จ ${res.total} คน แล้วค่ะ`, 'success');
         } catch (err) { this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error'); }
-        finally { this.syncBusy = false; this.render(); }
+        finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
       /* --- ซิงก์บุคลากรสองทางกับแท็บ StaffData (แบบ A: ตรวจเทียบและเลือกเวอร์ชันรายอีเมล) --- */
@@ -2079,6 +2476,7 @@
       },
 
       async previewStaffImport() {
+        this.showLoadingOverlay('กำลังดึงรายชื่อครูจาก StaffData', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
@@ -2210,10 +2608,11 @@
           `, false, true);
           this.updateStaffImportSummaryLabel();
         } catch (err) { this.toast(`ดึงข้อมูล StaffData ไม่สำเร็จ: ${err.message}`, 'error'); }
-        finally { this.syncBusy = false; this.render(); }
+        finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
       async commitStaffImport() {
+        this.showLoadingOverlay('กำลังซิงก์ข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         const pv = this.staffImportPreview;
         if (!pv) return;
         this.closeSheet(true);
@@ -2281,6 +2680,7 @@
       },
 
       async pushAllStaffToSheetAction() {
+        this.showLoadingOverlay('กำลังส่งรายชื่อครูลง StaffData', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
@@ -2315,6 +2715,7 @@
 
       /* --- ซิงก์ชีตเรือนพยาบาล 3 โหมด: เฉพาะวันนี้ / ช่วงวันที่ / ทั้งหมด --- */
       async syncInfirmaryByMode(mode) {
+        this.showLoadingOverlay('กำลังซิงก์ประวัติเรือนพยาบาล', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
@@ -2344,10 +2745,11 @@
           await FB.logAudit(`ซิงก์ประวัติเจ็บป่วย (${label}: ${res.count} เคส)`);
           this.toast(`ซิงก์ประวัติเจ็บป่วย (${label}) สำเร็จ ${res.count} เคส ค่ะ`, 'success');
         } catch (err) { this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error'); }
-        finally { this.syncBusy = false; this.render(); }
+        finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
       async rebuildMonthlyStatsAction() {
+        this.showLoadingOverlay('กำลังคำนวณสถิติรายเดือนใหม่', 'กรุณารอสักครู่...');
         this.syncBusy = true; this.render();
         try {
           const symMaster = this.getCfg().symptomsList?.length ? this.getCfg().symptomsList : DEFAULT_SYMPTOMS;
@@ -2361,23 +2763,62 @@
         }
       },
 
-      /* --- หน้าอนุมัติคำขอแก้ไขข้อมูลส่วนตัว/ตำแหน่ง --- */
+      /* --- หน้าอนุมัติคำขอ (แก้ไขข้อมูล / ขอสิทธิ์ผู้ใช้ใหม่ + จับคู่ noEmailStaff / ขอนอนหอแทน) --- */
       openApproveRequestSheet(reqId) {
         const req = this.profileRequests.find(r => r.id === reqId);
         if (!req) return;
-        const oldRoles = (req.currentRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
-        const newRoles = (req.requestedRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+        const type = req.requestType || 'PROFILE_EDIT';
+        const noEmailList = this.staffDirectory?.noEmailStaff || [];
+        const stripTitle = (s) => String(s || '').replace(/^(ครู|นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\.)\s*/g, '').trim().toLowerCase();
+        const reqNorm = stripTitle(req.requestedName);
+        const autoMatch = type === 'NEW_ACCESS'
+          ? noEmailList.find(x => stripTitle(x.name) === reqNorm || (reqNorm && stripTitle(x.name).includes(reqNorm)))
+          : null;
 
-        this.openSheet(`
-          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-            <div>
-              <h3 class="font-display font-bold text-base text-ink">ตรวจสอบคำขอแก้ไขข้อมูล</h3>
-              <p class="text-xs text-muted">ส่งโดย ${esc(req.requesterEmail)}</p>
+        let title = 'ตรวจสอบคำขอแก้ไขข้อมูล';
+        let detailHtml = '';
+        let approveBtnText = 'อนุมัติการเปลี่ยนแปลง';
+
+        if (type === 'SUB_DORM') {
+          title = 'ตรวจสอบคำขอนอนหอแทน';
+          approveBtnText = 'อนุมัติเปิดสิทธิ์นอนหอแทน';
+          detailHtml = `
+            <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-1.5">
+              <p><span class="text-muted">ผู้ขอ:</span> <b>${esc(req.currentName || req.requesterEmail)}</b></p>
+              <p><span class="text-muted">หอนอน:</span> <b class="text-[#5B21B6]">หอ${getDorm(req.requestedDormId).full}</b></p>
+              <p><span class="text-muted">ช่วงวันที่:</span> <b class="tnums">${formatThaiDate(req.startDate)} – ${formatThaiDate(req.endDate)}</b></p>
+              ${req.replacingName ? `<p><span class="text-muted">แทนครู:</span> <b>${esc(req.replacingName)}</b></p>` : ''}
+              ${req.reason ? `<p><span class="text-muted">หมายเหตุ:</span> ${esc(req.reason)}</p>` : ''}
             </div>
-            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
-          </div>
-          <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-            <div class="bg-canvas rounded-2xl p-3.5 border border-line space-y-2">
+          `;
+        } else if (type === 'NEW_ACCESS') {
+          title = 'ตรวจสอบคำขอสิทธิ์ผู้ใช้งานใหม่';
+          approveBtnText = autoMatch ? 'อนุมัติและผูกอีเมลเข้าชื่อเดิม' : 'อนุมัติสิทธิ์เข้าใช้งาน';
+          const newRoles = (req.requestedRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+          detailHtml = `
+            <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-1.5">
+              <p><span class="text-muted">ชื่อ–สกุล:</span> <b>${esc(req.requestedName)}</b> (${esc(req.requestedParticle || 'ค่ะ')})</p>
+              <p><span class="text-muted">อีเมล Google:</span> <b class="text-emerald-700">${esc(req.requestedEmail)}</b></p>
+              <p><span class="text-muted">ตำแหน่งที่ขอ:</span> <b>${esc(newRoles)}</b></p>
+              ${req.requestedRoles?.includes('dorm') ? `<p><span class="text-muted">หอนอน:</span> <b>หอ${getDorm(req.requestedDormId).full}</b></p>` : ''}
+              ${req.requestedRoles?.includes('homeroom') ? `<p><span class="text-muted">ห้องเรียน:</span> <b>${esc(req.requestedClassName || '-')}</b></p>` : ''}
+              ${req.reason ? `<p><span class="text-muted">หมายเหตุ:</span> ${esc(req.reason)}</p>` : ''}
+            </div>
+            ${noEmailList.length ? `
+              <div class="p-3 rounded-2xl ${autoMatch ? 'bg-sky-50 text-sky-950' : 'bg-[#F2F7FD] text-ink'} space-y-2">
+                <p class="font-bold">${autoMatch ? `พบรายชื่อเดิมที่ยังไม่ผูกอีเมล: ${esc(autoMatch.name)}` : 'ผูกเข้ากับรายชื่อเดิมที่ยังไม่ผูกอีเมล (ถ้ามี)'}</p>
+                <select id="selLinkNoEmail" class="w-full h-10 bg-white rounded-xl px-2.5 text-xs font-semibold outline-none">
+                  <option value="">— สร้างเป็นบุคลากรใหม่ (ไม่ผูกกับชื่อเดิม) —</option>
+                  ${noEmailList.map(x => `<option value="${esc(x.name)}" ${autoMatch && autoMatch.name === x.name ? 'selected' : ''}>ผูกกับ: ${esc(x.name)} (${(x.roles||[]).map(r=>getRoleMeta(r).label).join(', ')})</option>`).join('')}
+                </select>
+              </div>
+            ` : ''}
+          `;
+        } else {
+          const oldRoles = (req.currentRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+          const newRoles = (req.requestedRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+          detailHtml = `
+            <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-2">
               <div><span class="text-muted">ชื่อ–สกุล:</span><p class="font-semibold text-ink">${esc(req.currentName)} → <b class="text-emerald-700">${esc(req.requestedName)}</b></p></div>
               <div><span class="text-muted">อีเมล:</span><p class="font-semibold text-ink">${esc(req.currentEmail)} → <b class="text-emerald-700">${esc(req.requestedEmail)}</b></p></div>
               <div><span class="text-muted">ตำแหน่ง:</span><p class="font-semibold text-ink">${esc(oldRoles)} → <b class="text-emerald-700">${esc(newRoles)}</b></p></div>
@@ -2385,14 +2826,27 @@
               ${req.requestedRoles?.includes('homeroom') ? `<div><span class="text-muted">ห้องเรียน:</span> <b>${esc(req.requestedClassName || '-')}</b></div>` : ''}
               ${req.reason ? `<div class="pt-1 border-t border-line"><span class="text-muted">เหตุผล:</span> <b class="text-amber-900">${esc(req.reason)}</b></div>` : ''}
             </div>
+          `;
+        }
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+            <div>
+              <h3 class="font-bold text-base text-ink">${title}</h3>
+              <p class="text-xs text-muted">ส่งโดย ${esc(req.requesterEmail)}</p>
+            </div>
+            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+            ${detailHtml}
             <div>
               <label class="text-muted block mb-1">เหตุผลกรณีไม่อนุมัติ (ไม่บังคับ)</label>
-              <input id="inpRejectReason" type="text" placeholder="ระบุเหตุผลแจ้งกลับผู้ใช้..." class="w-full h-10 bg-canvas border border-line rounded-xl px-3 text-sm outline-none" />
+              <input id="inpRejectReason" type="text" placeholder="ระบุเหตุผลแจ้งกลับผู้ใช้..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
             </div>
           </div>
-          <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
-            <button onclick="APP.doRejectProfileRequest('${esc(req.id)}')" class="flex-1 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-sm">ไม่อนุมัติ</button>
-            <button onclick="APP.doApproveProfileRequest('${esc(req.id)}')" class="flex-[1.4] h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm">อนุมัติการเปลี่ยนแปลง</button>
+          <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb flex gap-2">
+            <button type="button" onclick="APP.doRejectProfileRequest('${esc(req.id)}')" class="flex-1 h-11 rounded-2xl bg-rose-50 text-rose-700 font-bold text-sm">ไม่อนุมัติ</button>
+            <button type="button" onclick="APP.doApproveProfileRequest('${esc(req.id)}')" class="flex-[1.5] h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm">${approveBtnText}</button>
           </div>
         `, false);
       },
@@ -2400,22 +2854,59 @@
       async doApproveProfileRequest(reqId) {
         const req = this.profileRequests.find(r => r.id === reqId);
         if (!req) return;
-        const ex = this.staffList.find(u => u.id === req.requesterEmail);
+        const type = req.requestType || 'PROFILE_EDIT';
+        this.showSavingPill('กำลังอนุมัติคำขอ...');
         try {
+          if (type === 'SUB_DORM') {
+            const subEmail = String(req.requesterEmail || '').toLowerCase();
+            const subName = req.currentName || subEmail;
+            const subId = `sub_${Date.now()}`;
+            const startDt = new Date(req.startDate + 'T00:00:00');
+            const endDt = new Date(req.endDate + 'T23:59:59');
+
+            await FB.saveDocMerge(['users', subEmail], {
+              subDorm: {
+                id: subId, active: true, dormId: req.requestedDormId,
+                startDate: req.startDate, endDate: req.endDate,
+                startTs: FB.Timestamp.fromDate(startDt), endTs: FB.Timestamp.fromDate(endDt),
+                replacingName: req.replacingName || ''
+              }
+            });
+            const nextSubs = [
+              ...(this.rosterDraft?.substitutions || []).filter(s => s.subEmail !== subEmail || s.dormId !== req.requestedDormId),
+              { id: subId, subEmail, subName, dormId: req.requestedDormId, startDate: req.startDate, endDate: req.endDate, replacingName: req.replacingName || '', active: true }
+            ];
+            if (this.rosterDraft) this.rosterDraft.substitutions = nextSubs;
+            await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
+            await FB.saveDocMerge(['profileRequests', req.id], { status: 'APPROVED', reviewedBy: this.profile?.name || this.profile?.email });
+            await FB.logAudit(`อนุมัติคำขอนอนหอแทน: ${subName} อยู่หอ${getDorm(req.requestedDormId).short}`);
+            this.closeSheet(true);
+            this.toast('อนุมัติสิทธิ์นอนหอแทนเรียบร้อยแล้วค่ะ', 'success');
+            return;
+          }
+
+          const linkedNoEmailName = document.getElementById('selLinkNoEmail')?.value || '';
+          const ex = this.staffList.find(u => u.id === req.requesterEmail);
           const updated = await FB.approveProfileRequest(req, ex);
-          await this.syncStaffDirectoryDoc(updated);
+          let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+          if (linkedNoEmailName) {
+            nextNoEmail = nextNoEmail.filter(x => x.name !== linkedNoEmailName);
+          }
+          await this.syncStaffDirectoryDoc(updated, nextNoEmail);
           await FB.syncStaffRowToSheet(
             {
               name: updated.name, email: updated.email, roles: updated.roles,
               dormId: updated.dormId || '', className: updated.className || '',
               particle: updated.particle || 'ค่ะ', active: true
             },
-            { prevEmail: req.requesterEmail, prevName: req.currentName || '' }
+            { prevEmail: type === 'NEW_ACCESS' ? '' : req.requesterEmail, prevName: linkedNoEmailName || req.currentName || '' }
           );
           this.closeSheet(true);
-          this.toast('อนุมัติคำขอ อัปเดตสิทธิ์ และซิงก์ลง StaffData เรียบร้อยแล้วค่ะ', 'success');
+          this.toast('อนุมัติคำขอและซิงก์ลง StaffData เรียบร้อยแล้วค่ะ', 'success');
         } catch (err) {
           this.toast(`ดำเนินการไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
         }
       },
 
@@ -2521,6 +3012,7 @@
       },
 
       async saveBatchStaffEdits() {
+        this.showLoadingOverlay('กำลังบันทึกข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         const dirtyKeys = Object.keys(this.batchDirtyIds || {});
         if (!dirtyKeys.length) return this.toast('ยังไม่มีรายการที่แก้ไขค่ะ', 'info');
         this.syncBusy = true;
@@ -2556,6 +3048,7 @@
           this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
           this.syncBusy = false;
+          this.hideLoadingOverlay();
           this.render();
         }
       },
@@ -2563,7 +3056,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.4',
+          version: 'v4.9.5',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
@@ -2600,9 +3093,9 @@
 
           root.innerHTML = `
             <div class="space-y-4 text-xs">
-              <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1">
-                <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted">บุคลากร (${this.staffList.length})</button>
-                <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">ซิงก์ชีต & ดูแลระบบ</button>
+              <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+                <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">บุคลากร (${this.staffList.length})</button>
+                <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ซิงก์ชีต & ดูแลระบบ</button>
               </div>
 
               <!-- 🟢 โซน 1: สถานะการเชื่อมต่อ & คู่มือส่งมอบงาน -->
@@ -2772,9 +3265,9 @@
 
         root.innerHTML = `
           <div class="space-y-3.5 text-xs">
-            <div class="bg-white p-1.5 rounded-2xl border border-line grid grid-cols-2 gap-1">
-              <button onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold bg-brand text-white">บุคลากร (${totalStaff})</button>
-              <button onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted">ซิงก์ชีต & นำเข้า</button>
+            <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+              <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">บุคลากร (${totalStaff})</button>
+              <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ซิงก์ชีต & ดูแลระบบ</button>
             </div>
 
             <!-- กล่องคำขอแก้ไขข้อมูลที่รออนุมัติ -->
@@ -2787,7 +3280,7 @@
                   <div class="bg-white rounded-2xl p-3 border border-amber-200 flex items-center justify-between gap-2">
                     <div class="min-w-0">
                       <p class="font-bold text-sm text-ink truncate">${esc(req.currentName || req.requesterEmail)}</p>
-                      <p class="text-amber-800 truncate">ขอแก้เป็น: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}</p>
+                      <p class="text-amber-800 truncate">${req.requestType==='SUB_DORM' ? `ขอนอนหอแทน: หอ${getDorm(req.requestedDormId).short} (${formatThaiDate(req.startDate)}–${formatThaiDate(req.endDate)})` : req.requestType==='NEW_ACCESS' ? `ขอสิทธิ์ใหม่: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}` : `ขอแก้เป็น: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`}</p>
                     </div>
                     <button onclick="APP.openApproveRequestSheet('${esc(req.id)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 text-white font-semibold">ตรวจสอบ</button>
                   </div>
