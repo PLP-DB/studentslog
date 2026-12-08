@@ -542,94 +542,219 @@ export const DormRole = {
 
   /* ========================================================================
    * ตั้งต้นสถานะนักเรียนกลางเทอม (Baseline Setup)
+   * - ค้นหาชื่อได้แบบสด (ไม่หลุดโฟกัส)
+   * - คลิกชิปอัปเดตเฉพาะการ์ดเดิม ไม่เด้งกลับบนสุด
+   * - มีปุ่ม Apply ทั้งหมด และเลือก "ไม่ทราบ" ในช่องกลับบ้านตั้งแต่วันที่ได้
    * ======================================================================== */
   openBaselineSetupSheet() {
     const curMap = { ...(this.draftPub?.statuses || {}) };
     const homeSinceMap = { ...(this.currentStatusDoc?.homeSince || {}) };
     this.baselineDraft = { statuses: {}, homeSince: {} };
+    this.baselineSearch = '';
     this.students.forEach(st => {
       const s = curMap[st.id] || 'IN_SCHOOL';
       this.baselineDraft.statuses[st.id] = s;
-      if (s === 'AT_HOME') this.baselineDraft.homeSince[st.id] = homeSinceMap[st.id] || this.dateISO;
+      if (s === 'AT_HOME') {
+        this.baselineDraft.homeSince[st.id] = Object.prototype.hasOwnProperty.call(homeSinceMap, st.id)
+          ? homeSinceMap[st.id]
+          : this.dateISO;
+      }
     });
     this.renderBaselineSetupSheet();
+  },
+
+  buildBaselineCardInnerHTML(st, dm) {
+    const d = this.baselineDraft;
+    const s = d.statuses[st.id] || 'IN_SCHOOL';
+    const hasSinceKey = Object.prototype.hasOwnProperty.call(d.homeSince, st.id);
+    const since = hasSinceKey ? d.homeSince[st.id] : this.dateISO;
+    const isUnknown = since === '';
+
+    return `
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+          <p class="text-muted">${esc(st.className)}</p>
+        </div>
+        <div class="flex gap-1 shrink-0">
+          ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','อยู่บ้าน'],['HOSPITAL','อยู่ รพ.'],['INFIRMARY','เรือนพยบ.']].map(([k, lbl]) => `
+            <button type="button" onclick="window.ROLE_DORM.setBaselineStudent('${esc(st.id)}','${k}')" class="px-2 py-1 rounded-lg font-semibold border transition active:scale-95 ${s === k ? 'text-white border-transparent' : 'bg-canvas text-ink border-line'}" style="${s === k ? `background:${dm.main};` : ''}">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>
+      ${s === 'AT_HOME' ? `
+        <div class="flex items-center justify-between gap-2 flex-wrap pt-1.5 border-t border-amber-200/70">
+          <span class="text-amber-900 font-semibold text-[11px]">กลับบ้านตั้งแต่ (นับ 7 วันตรวจ ATK):</span>
+          <div class="flex items-center gap-1.5">
+            <input type="date" value="${esc(since)}" onchange="window.ROLE_DORM.setBaselineHomeSince('${esc(st.id)}',this.value)" class="h-8 bg-white border border-amber-200 rounded-lg px-2 text-xs outline-none ${isUnknown ? 'opacity-55' : ''}" />
+            <button type="button" onclick="window.ROLE_DORM.toggleBaselineHomeUnknown('${esc(st.id)}')" class="h-8 px-2.5 rounded-lg text-[11px] font-bold border transition active:scale-95 ${isUnknown ? 'bg-[#203A3C] text-white border-transparent' : 'bg-white text-amber-900 border-amber-200'}">${isUnknown ? '✓ ไม่ทราบ' : 'ไม่ทราบ'}</button>
+          </div>
+        </div>
+      ` : ''}
+    `;
+  },
+
+  updateBaselineSummaryDom() {
+    const d = this.baselineDraft;
+    if (!d) return;
+    let inCnt = 0, homeCnt = 0, hospCnt = 0, infCnt = 0;
+    this.students.forEach(st => {
+      const s = d.statuses[st.id] || 'IN_SCHOOL';
+      if (s === 'AT_HOME') homeCnt++;
+      else if (s === 'HOSPITAL') hospCnt++;
+      else if (s === 'INFIRMARY') infCnt++;
+      else inCnt++;
+    });
+    const elIn = document.getElementById('blCntIn');
+    const elHome = document.getElementById('blCntHome');
+    const elHosp = document.getElementById('blCntHosp');
+    const elInf = document.getElementById('blCntInf');
+    if (elIn) elIn.textContent = inCnt;
+    if (elHome) elHome.textContent = homeCnt;
+    if (elHosp) elHosp.textContent = hospCnt;
+    if (elInf) elInf.textContent = infCnt;
+  },
+
+  updateBaselineCardDom(sid) {
+    const st = this.students.find(x => x.id === sid);
+    const el = document.getElementById(`baselineCard_${sid}`);
+    if (!st || !el) return;
+    const dm = getDorm(this.dormId);
+    const s = this.baselineDraft.statuses[sid] || 'IN_SCHOOL';
+    el.className = `p-3 rounded-2xl border ${s === 'IN_SCHOOL' ? 'bg-white border-line' : 'bg-amber-50/55 border-amber-200'} space-y-2`;
+    el.innerHTML = this.buildBaselineCardInnerHTML(st, dm);
+  },
+
+  filterBaselineDom(qVal) {
+    this.baselineSearch = qVal || '';
+    const q = this.baselineSearch.trim().toLowerCase();
+    let visible = 0;
+    document.querySelectorAll('[data-baseline-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      const show = !q || hay.includes(q);
+      el.style.display = show ? '' : 'none';
+      if (show) visible++;
+    });
+    const emptyEl = document.getElementById('baselineSearchEmpty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', visible > 0);
+  },
+
+  applyAllBaselineStatus(status) {
+    const labelMap = { IN_SCHOOL: 'อยู่หอ', AT_HOME: 'อยู่บ้าน', HOSPITAL: 'อยู่ รพ.', INFIRMARY: 'เรือนพยบ.' };
+    this.students.forEach(st => {
+      this.baselineDraft.statuses[st.id] = status;
+      if (status === 'AT_HOME' && !Object.prototype.hasOwnProperty.call(this.baselineDraft.homeSince, st.id)) {
+        this.baselineDraft.homeSince[st.id] = this.dateISO;
+      }
+      this.updateBaselineCardDom(st.id);
+    });
+    this.updateBaselineSummaryDom();
+    this.app.toast(`ตั้งสถานะทั้งหมดเป็น "${labelMap[status] || status}" แล้วค่ะ`, 'info');
+  },
+
+  setBaselineHomeSince(sid, val) {
+    this.baselineDraft.homeSince[sid] = val || '';
+    this.updateBaselineCardDom(sid);
+  },
+
+  toggleBaselineHomeUnknown(sid) {
+    const cur = this.baselineDraft.homeSince[sid];
+    this.baselineDraft.homeSince[sid] = (cur === '') ? this.dateISO : '';
+    this.updateBaselineCardDom(sid);
   },
 
   renderBaselineSetupSheet() {
     const d = this.baselineDraft;
     const dm = getDorm(this.dormId);
-    const awayCnt = this.students.filter(st => (d.statuses[st.id] || 'IN_SCHOOL') !== 'IN_SCHOOL').length;
 
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
-        <div>
-          <h3 class="font-display font-bold text-base text-ink">ตั้งต้นสถานะนักเรียนปัจจุบัน · หอ${dm.short}</h3>
-          <p class="text-xs text-muted">ทุกคนตั้งไว้เป็น "อยู่หอ" แล้ว แตะเลือกเฉพาะคนที่ไม่อยู่หอวันนี้ค่ะ</p>
+        <div class="min-w-0">
+          <h3 class="font-display font-bold text-base text-ink truncate">ตั้งต้นสถานะนักเรียนปัจจุบัน · หอ${dm.short}</h3>
+          <p class="text-xs text-muted">ค้นหาชื่อ หรือแตะเลือกสถานะทีละคน / ตั้งทั้งหมดได้เลยค่ะ</p>
         </div>
-        <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
 
-      <div class="p-4 space-y-2.5 overflow-y-auto flex-1 text-xs">
-        <div class="p-3 rounded-2xl bg-sky-50 border border-sky-200 text-sky-950 flex items-center justify-between">
-          <span>อยู่หอปกติ: <b>${this.students.length - awayCnt} คน</b></span>
-          <span>ไม่อยู่หอ: <b class="text-amber-800">${awayCnt} คน</b></span>
+      <!-- แถบควบคุมตรึงด้านบน (สรุปยอด + ค้นหา + Apply ทั้งหมด) -->
+      <div class="px-4 py-3 bg-[#F2F7FD] border-b border-line/70 space-y-2.5 shrink-0 text-xs">
+        <div class="grid grid-cols-4 gap-1.5 text-center tnums">
+          <div class="bg-white rounded-xl py-1.5 px-1"><b id="blCntIn" class="text-sm text-ink">0</b><p class="text-[10px] text-muted">อยู่หอ</p></div>
+          <div class="bg-white rounded-xl py-1.5 px-1"><b id="blCntHome" class="text-sm text-amber-800">0</b><p class="text-[10px] text-muted">อยู่บ้าน</p></div>
+          <div class="bg-white rounded-xl py-1.5 px-1"><b id="blCntHosp" class="text-sm text-rose-700">0</b><p class="text-[10px] text-muted">อยู่ รพ.</p></div>
+          <div class="bg-white rounded-xl py-1.5 px-1"><b id="blCntInf" class="text-sm text-[#3F8897]">0</b><p class="text-[10px] text-muted">เรือนพยบ.</p></div>
         </div>
 
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input type="text" value="${esc(this.baselineSearch || '')}" oninput="window.ROLE_DORM.filterBaselineDom(this.value)" placeholder="ค้นหาชื่อเล่น ชื่อจริง หรือห้องเรียน..." class="w-full h-9 bg-white rounded-xl pl-9 pr-3 text-xs text-ink outline-none" />
+        </div>
+
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span class="text-[11px] font-bold text-muted shrink-0">Apply ทั้งหมด:</span>
+          ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','อยู่บ้าน'],['HOSPITAL','อยู่ รพ.'],['INFIRMARY','เรือนพยบ.']].map(([k, lbl]) => `
+            <button type="button" onclick="window.ROLE_DORM.applyAllBaselineStatus('${k}')" class="shrink-0 h-7 px-2.5 rounded-full bg-white text-ink font-bold text-[11px] border border-line active:scale-95 transition">${lbl}</button>
+          `).join('')}
+        </div>
+      </div>
+
+      <div id="baselineListWrap" class="p-4 space-y-2.5 overflow-y-auto flex-1 text-xs">
         ${this.students.map(st => {
           const s = d.statuses[st.id] || 'IN_SCHOOL';
-          const since = d.homeSince[st.id] || this.dateISO;
+          const hay = `${st.nickname || ''} ${st.fullNameNoTitle || ''} ${st.fullName || ''} ${st.className || ''}`.toLowerCase();
           return `
-            <div class="p-3 rounded-2xl border ${s === 'IN_SCHOOL' ? 'bg-white border-line' : 'bg-amber-50/50 border-amber-200'} space-y-2">
-              <div class="flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
-                  <p class="text-muted">${esc(st.className)}</p>
-                </div>
-                <div class="flex gap-1 shrink-0">
-                  ${[['IN_SCHOOL','อยู่หอ'],['AT_HOME','อยู่บ้าน'],['HOSPITAL','อยู่ รพ.'],['INFIRMARY','เรือนพยบ.']].map(([k, lbl]) => `
-                    <button type="button" onclick="window.ROLE_DORM.setBaselineStudent('${esc(st.id)}','${k}')" class="px-2 py-1 rounded-lg font-semibold border ${s === k ? 'text-white border-transparent' : 'bg-canvas text-ink border-line'}" style="${s === k ? `background:${dm.main};` : ''}">${lbl}</button>
-                  `).join('')}
-                </div>
-              </div>
-              ${s === 'AT_HOME' ? `
-                <div class="flex items-center justify-between gap-2 pt-1 border-t border-amber-200/70">
-                  <span class="text-amber-900 font-semibold">กลับบ้านตั้งแต่วันที่ (ไว้นับ 7 วันตรวจ ATK):</span>
-                  <input type="date" value="${since}" onchange="window.ROLE_DORM.baselineDraft.homeSince['${esc(st.id)}']=this.value;" class="h-8 bg-white border border-amber-200 rounded-lg px-2 outline-none" />
-                </div>
-              ` : ''}
+            <div id="baselineCard_${esc(st.id)}" data-baseline-row data-hay="${esc(hay)}" class="p-3 rounded-2xl border ${s === 'IN_SCHOOL' ? 'bg-white border-line' : 'bg-amber-50/55 border-amber-200'} space-y-2">
+              ${this.buildBaselineCardInnerHTML(st, dm)}
             </div>
           `;
         }).join('')}
+        <p id="baselineSearchEmpty" class="hidden text-center text-muted py-6">ไม่พบรายชื่อนักเรียนที่ตรงกับคำค้นหา</p>
       </div>
 
       <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
-        <button onclick="window.ROLE_DORM.saveBaselineSetup()" class="w-full h-12 rounded-2xl text-white font-display font-bold text-sm" style="background:${dm.main};">
+        <button type="button" onclick="window.ROLE_DORM.saveBaselineSetup()" class="w-full h-12 rounded-2xl text-white font-display font-bold text-sm active:scale-[0.99] transition" style="background:${dm.main};">
           บันทึกสถานะตั้งต้นและใช้ต่อเนื่องทุกวัน
         </button>
       </div>
     `, false, true);
+
+    this.updateBaselineSummaryDom();
   },
 
   setBaselineStudent(sid, status) {
     this.baselineDraft.statuses[sid] = status;
-    if (status === 'AT_HOME' && !this.baselineDraft.homeSince[sid]) {
+    if (status === 'AT_HOME' && !Object.prototype.hasOwnProperty.call(this.baselineDraft.homeSince, sid)) {
       this.baselineDraft.homeSince[sid] = this.dateISO;
     }
-    this.renderBaselineSetupSheet();
+    this.updateBaselineCardDom(sid);
+    this.updateBaselineSummaryDom();
   },
 
   async saveBaselineSetup() {
     const d = this.baselineDraft;
-    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
-      dormId: this.dormId,
-      initialized: true,
-      statuses: d.statuses,
-      homeSince: d.homeSince
+    const cleanHomeSince = {};
+    this.students.forEach(st => {
+      if ((d.statuses[st.id] || 'IN_SCHOOL') === 'AT_HOME') {
+        cleanHomeSince[st.id] = Object.prototype.hasOwnProperty.call(d.homeSince, st.id) ? d.homeSince[st.id] : '';
+      }
     });
-    this.draftPub.statuses = { ...d.statuses };
-    this.app.closeSheet(true);
-    await this.saveDaily(false);
-    this.app.toast('บันทึกสถานะตั้งต้นเรียบร้อยแล้ว ระบบจะส่งต่อสถานะให้อัตโนมัติทุกวันค่ะ', 'success');
+    this.app.showSavingPill?.('กำลังบันทึกสถานะตั้งต้น...');
+    try {
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+        dormId: this.dormId,
+        initialized: true,
+        statuses: d.statuses,
+        homeSince: cleanHomeSince
+      });
+      this.draftPub.statuses = { ...d.statuses };
+      this.app.closeSheet(true);
+      await this.saveDaily(false);
+      this.app.toast('บันทึกสถานะตั้งต้นเรียบร้อยแล้ว ระบบจะส่งต่อสถานะให้อัตโนมัติทุกวันค่ะ', 'success');
+    } catch (err) {
+      this.app.toast(`บันทึกสถานะตั้งต้นไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
+    }
   },
 
   /* ========================================================================
