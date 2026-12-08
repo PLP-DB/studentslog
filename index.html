@@ -308,12 +308,12 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.9';
-    import { DormRole } from './js/role-dorm.js?v=4.9.9';
-    import { DutyRole } from './js/role-duty.js?v=4.9.9';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.9';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.9';
-    import { GovRole } from './js/role-gov.js?v=4.9.9';
+    } from './js/shared-utils.js?v=4.9.10';
+    import { DormRole } from './js/role-dorm.js?v=4.9.10';
+    import { DutyRole } from './js/role-duty.js?v=4.9.10';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.10';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.10';
+    import { GovRole } from './js/role-gov.js?v=4.9.10';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -741,7 +741,7 @@
             </div>
             <div class="space-y-2">
               <button type="button" onclick="window.location.reload()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ตรวจสอบสถานะอีกครั้ง</button>
-              <button type="button" onclick="FB.logout().finally(()=>APP.renderLoginScreen())" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-ink font-semibold text-xs">เปลี่ยนบัญชี Google</button>
+              <button type="button" onclick="APP.switchGoogleAccount()" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-ink font-semibold text-xs">เปลี่ยนบัญชี Google</button>
             </div>
           `;
           if (window.lucide) lucide.createIcons();
@@ -815,7 +815,7 @@
 
           <div class="space-y-2 pt-1">
             <button type="button" onclick="APP.submitNewAccessRequest()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ส่งคำขอเข้าใช้งาน</button>
-            <button type="button" onclick="FB.logout().finally(()=>APP.renderLoginScreen())" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-muted font-semibold text-xs">เปลี่ยนบัญชี Google</button>
+            <button type="button" onclick="APP.switchGoogleAccount()" class="w-full h-10 rounded-2xl bg-[#EBF1F6] text-muted font-semibold text-xs">เปลี่ยนบัญชี Google</button>
           </div>
         `;
         if (window.lucide) lucide.createIcons();
@@ -983,12 +983,43 @@
         else this.guardUnsaved(proceed);
       },
 
+      async switchGoogleAccount() {
+        this.showSavingPill('กำลังสลับบัญชี Google...');
+        try {
+          this.clearRoleListeners();
+          this.newAccessDraft = null;
+          this.newAccessSubmitted = false;
+          await FB.logout();
+        } catch (err) {
+          console.error('Switch account error:', err);
+        } finally {
+          this.hideSavingPill();
+          this.profile = null;
+          this.viewRole = null;
+          this.renderLoginScreen();
+        }
+      },
+
       async doLogout() {
         this.guardUnsaved(async () => {
           this.closeSheet(true);
-          this.clearRoleListeners();
-          await FB.logout();
-          this.toast('ออกจากระบบเรียบร้อยแล้วค่ะ', 'info');
+          this.showSavingPill('กำลังออกจากระบบ...');
+          try {
+            this.clearRoleListeners();
+            this.settingsDirty = false;
+            this.rosterDirty = false;
+            this.sheetDirty = false;
+            DormRole.dirty = false;
+            await FB.logout();
+          } catch (err) {
+            console.error('Logout error:', err);
+          } finally {
+            this.hideSavingPill();
+            this.profile = null;
+            this.viewRole = null;
+            this.renderLoginScreen();
+            this.toast('ออกจากระบบเรียบร้อยแล้วค่ะ', 'info');
+          }
         });
       },
 
@@ -1260,7 +1291,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.9</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.10</p>
           </div>
         `, false);
       },
@@ -1445,6 +1476,7 @@
         if (!d.requestedName.trim() || !d.requestedEmail.includes('@')) {
           return this.toast('กรุณากรอกชื่อและอีเมลให้ถูกต้องค่ะ', 'error');
         }
+        this.showSavingPill('กำลังส่งคำขอแก้ไขข้อมูล...');
         try {
           await FB.submitProfileRequest({
             currentName: this.profile.name || '',
@@ -1458,6 +1490,8 @@
           this.toast('ส่งคำขอเรียบร้อยแล้ว รอผู้ดูแลระบบอนุมัตินะคะ', 'success');
         } catch (err) {
           this.toast(`ส่งคำขอไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
         }
       },
 
@@ -1608,18 +1642,25 @@
         this.closeSheet(true);
         this.render();
 
-        if (oldName && oldName !== newName && typeof FB.renameHospitalInCases === 'function') {
-          try {
+        this.showSavingPill('กำลังอัปเดตชื่อสถานพยาบาล...');
+        try {
+          await FB.saveDocMerge(['config', 'main'], { hospitals: this.settingsDraft.hospitals });
+          this.settingsDirty = false;
+          if (oldName && oldName !== newName && typeof FB.renameHospitalInCases === 'function') {
             const cnt = await FB.renameHospitalInCases(oldName, newName);
-            this.toast(`อัปเดตชื่อโรงพยาบาลในเคสเดิมแล้ว ${cnt} รายการค่ะ`, 'success');
-          } catch (e) {
+            this.toast(`อัปเดตชื่อโรงพยาบาลและเคสเดิมแล้ว ${cnt} รายการค่ะ`, 'success');
+          } else {
             this.toast('อัปเดตรายชื่อโรงพยาบาลแล้วค่ะ', 'success');
           }
+        } catch (err) {
+          this.toast(`อัปเดตไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
         }
       },
 
       async saveSettings() {
-        if (this.saving) return;
+        if (this.saving) return false;
         this.saving = true;
         this.showSavingPill('กำลังบันทึกการตั้งค่า...');
         try {
@@ -1628,8 +1669,10 @@
           this.settingsDirty = false;
           this.toast('บันทึกการตั้งค่าเรียบร้อยแล้วค่ะ', 'success');
           this.render();
+          return true;
         } catch (err) {
           this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+          return false;
         } finally {
           this.saving = false;
           this.hideSavingPill();
@@ -1812,7 +1855,7 @@
           </div>
           <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">${body}</div>
           <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
-            <button type="button" onclick="APP.saveSettings().then(()=>APP.closeSheet(true))" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกการตั้งค่า</button>
+            <button type="button" onclick="APP.saveSettings().then(ok=>{if(ok)APP.closeSheet(true);})" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกการตั้งค่า</button>
           </div>
         `, false);
       },
@@ -1869,7 +1912,7 @@
         list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
         this.settingsDraft.holidays = list;
         this.settingsDirty = true;
-        this.saveSettings().then(() => this.closeSheet(true));
+        this.saveSettings().then(ok => { if (ok) this.closeSheet(true); });
       },
 
       /* ======================================================================
@@ -2046,6 +2089,7 @@
       },
 
       async confirmSubDorm() {
+        if (this.saving) return;
         const d = this.subDormFormDraft;
         if (!d.subEmail || !d.startDate || !d.endDate || d.startDate > d.endDate) {
           return this.toast('กรุณาเลือกครูและช่วงวันที่ให้ถูกต้องค่ะ', 'error');
@@ -2053,34 +2097,39 @@
         const u = this.staffList.find(x => x.id === d.subEmail);
         const subName = u?.name || d.subEmail;
         const subId = `sub_${Date.now()}`;
-
         const startDt = new Date(d.startDate + 'T00:00:00');
         const endDt = new Date(d.endDate + 'T23:59:59');
 
-        // 1. บันทึกสิทธิ์ชั่วคราวลงเอกสารผู้ใช้ (Auto-expire ด้วย startTs / endTs ใน Security Rules)
-        await FB.saveDocMerge(['users', d.subEmail], {
-          subDorm: {
-            id: subId,
-            active: true,
-            dormId: d.dormId,
-            startDate: d.startDate,
-            endDate: d.endDate,
-            startTs: FB.Timestamp.fromDate(startDt),
-            endTs: FB.Timestamp.fromDate(endDt),
-            replacingName: d.replacingName.trim()
-          }
-        });
-
-        // 2. เก็บรายการไว้ใน config/roster.substitutions เพื่อแสดงในหน้า Admin และรายงาน LINE
-        const nextSubs = [
-          ...(this.rosterDraft?.substitutions || []).filter(s => s.subEmail !== d.subEmail || s.dormId !== d.dormId),
-          { id: subId, subEmail: d.subEmail, subName, dormId: d.dormId, startDate: d.startDate, endDate: d.endDate, replacingName: d.replacingName.trim(), active: true }
-        ];
-        this.rosterDraft.substitutions = nextSubs;
-        await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
-        await FB.logAudit(`มอบหมายครูนอนหอแทน: ${subName} อยู่หอ${getDorm(d.dormId).short} (${formatThaiDate(d.startDate)}–${formatThaiDate(d.endDate)})`);
-        this.closeSheet(true);
-        this.toast(`เปิดสิทธิ์นอนหอแทนให้ ${subName} เรียบร้อยแล้วค่ะ`, 'success');
+        this.saving = true;
+        this.showSavingPill('กำลังเปิดสิทธิ์นอนหอแทน...');
+        try {
+          await FB.saveDocMerge(['users', d.subEmail], {
+            subDorm: {
+              id: subId,
+              active: true,
+              dormId: d.dormId,
+              startDate: d.startDate,
+              endDate: d.endDate,
+              startTs: FB.Timestamp.fromDate(startDt),
+              endTs: FB.Timestamp.fromDate(endDt),
+              replacingName: d.replacingName.trim()
+            }
+          });
+          const nextSubs = [
+            ...(this.rosterDraft?.substitutions || []).filter(s => s.subEmail !== d.subEmail || s.dormId !== d.dormId),
+            { id: subId, subEmail: d.subEmail, subName, dormId: d.dormId, startDate: d.startDate, endDate: d.endDate, replacingName: d.replacingName.trim(), active: true }
+          ];
+          this.rosterDraft.substitutions = nextSubs;
+          await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
+          await FB.logAudit(`มอบหมายครูนอนหอแทน: ${subName} อยู่หอ${getDorm(d.dormId).short} (${formatThaiDate(d.startDate)}–${formatThaiDate(d.endDate)})`);
+          this.closeSheet(true);
+          this.toast(`เปิดสิทธิ์นอนหอแทนให้ ${subName} เรียบร้อยแล้วค่ะ`, 'success');
+        } catch (err) {
+          this.toast(`เปิดสิทธิ์ไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.saving = false;
+          this.hideSavingPill();
+        }
       },
 
       async revokeSubDorm(subId) {
@@ -2937,9 +2986,16 @@
 
       async doRejectProfileRequest(reqId) {
         const reason = document.getElementById('inpRejectReason')?.value.trim() || '';
-        await FB.rejectProfileRequest(reqId, reason);
-        this.closeSheet(true);
-        this.toast('บันทึกการไม่อนุมัติคำขอแล้วค่ะ', 'info');
+        this.showSavingPill('กำลังบันทึกการไม่อนุมัติ...');
+        try {
+          await FB.rejectProfileRequest(reqId, reason);
+          this.closeSheet(true);
+          this.toast('บันทึกการไม่อนุมัติคำขอแล้วค่ะ', 'info');
+        } catch (err) {
+          this.toast(`ดำเนินการไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.hideSavingPill();
+        }
       },
 
       filterStaffDomList(qVal) {
@@ -3081,7 +3137,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.9',
+          version: 'v4.9.10',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
@@ -3511,58 +3567,81 @@
       },
 
       async deleteNoEmailStaff(origName) {
-        const nextNoEmail = (this.staffDirectory?.noEmailStaff || []).filter(x => x.name !== origName);
-        await this.syncStaffDirectoryDoc(null, nextNoEmail);
-        await FB.deleteStaffRowFromSheet(origName, '');
-        this.closeSheet(true);
-        this.toast('ลบรายชื่อออกจากระบบและ StaffData แล้วค่ะ', 'info');
+        if (this.saving) return;
+        this.saving = true;
+        this.showSavingPill('กำลังลบรายชื่อบุคลากร...');
+        try {
+          const nextNoEmail = (this.staffDirectory?.noEmailStaff || []).filter(x => x.name !== origName);
+          await this.syncStaffDirectoryDoc(null, nextNoEmail);
+          this.closeSheet(true);
+          await FB.deleteStaffRowFromSheet(origName, '');
+          this.toast('ลบรายชื่อออกจากระบบและ StaffData แล้วค่ะ', 'info');
+        } catch (err) {
+          this.toast(`ลบรายชื่อไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.saving = false;
+          this.hideSavingPill();
+        }
       },
 
       async saveStaffForm() {
+        if (this.saving) return;
         const d = this.staffFormDraft;
         const name = (d.name || '').trim();
         const email = (d.email || '').trim().toLowerCase();
         if (!name) return this.toast('กรุณากรอกชื่อ–สกุลให้ครบค่ะ', 'error');
         if (email && !email.includes('@')) return this.toast('รูปแบบอีเมลไม่ถูกต้องค่ะ', 'error');
 
-        const roles = d.roles.length ? d.roles : ['general'];
-        let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
-        let sheetRes = { sheetOk: false, skipped: true };
+        this.saving = true;
+        this.showSavingPill('กำลังบันทึกสิทธิ์บุคลากร...');
+        try {
+          const roles = d.roles.length ? d.roles : ['general'];
+          let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+          let sheetRes = { sheetOk: false, skipped: true };
 
-        if (email) {
-          const payload = {
-            name, role: roles[0], roles,
-            dormId: roles.includes('dorm') ? d.dormId : '',
-            className: roles.includes('homeroom') ? d.className.trim() : '',
-            particle: d.particle || 'ค่ะ', active: Boolean(d.active)
-          };
-          await FB.saveDocMerge(['users', email], payload);
-          nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
-          await this.syncStaffDirectoryDoc({ email, ...payload }, nextNoEmail);
-          sheetRes = await FB.syncStaffRowToSheet(
-            { email, ...payload },
-            { prevEmail: d.isEdit && !d.isNoEmailOrigin ? email : '', prevName: d.origName || '' }
+          if (email) {
+            const payload = {
+              name, role: roles[0], roles,
+              dormId: roles.includes('dorm') ? d.dormId : '',
+              className: roles.includes('homeroom') ? d.className.trim() : '',
+              particle: d.particle || 'ค่ะ', active: Boolean(d.active)
+            };
+            await FB.saveDocMerge(['users', email], payload);
+            nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
+            await this.syncStaffDirectoryDoc({ email, ...payload }, nextNoEmail);
+            this.closeSheet(true);
+            this.showSavingPill('กำลังซิงก์ลง StaffData...');
+            sheetRes = await FB.syncStaffRowToSheet(
+              { email, ...payload },
+              { prevEmail: d.isEdit && !d.isNoEmailOrigin ? email : '', prevName: d.origName || '' }
+            );
+            await FB.logAudit(`บันทึกสิทธิ์ ${name} (${email}) → ${roles.map(r => getRoleMeta(r).label).join(' + ')}`);
+          } else {
+            nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
+            const item = {
+              id: 'noemail_' + Date.now(), name, roles,
+              dormId: roles.includes('dorm') ? d.dormId : '',
+              className: roles.includes('homeroom') ? d.className.trim() : '',
+              particle: d.particle || 'ค่ะ'
+            };
+            nextNoEmail.push(item);
+            await this.syncStaffDirectoryDoc(null, nextNoEmail);
+            this.closeSheet(true);
+            this.showSavingPill('กำลังซิงก์ลง StaffData...');
+            sheetRes = await FB.syncStaffRowToSheet({ email: '', ...item, active: true }, { prevName: d.origName || '' });
+            await FB.logAudit(`เพิ่มรายชื่อบุคลากร (ยังไม่ผูกอีเมล): ${name}`);
+          }
+
+          this.toast(
+            sheetRes.sheetOk ? 'บันทึกและอัปเดตลง StaffData เรียบร้อยแล้วค่ะ' : 'บันทึกในระบบเรียบร้อยแล้วค่ะ',
+            'success'
           );
-          await FB.logAudit(`บันทึกสิทธิ์ ${name} (${email}) → ${roles.map(r => getRoleMeta(r).label).join(' + ')}`);
-        } else {
-          nextNoEmail = nextNoEmail.filter(x => x.name !== d.origName && x.name.toLowerCase() !== name.toLowerCase());
-          const item = {
-            id: 'noemail_' + Date.now(), name, roles,
-            dormId: roles.includes('dorm') ? d.dormId : '',
-            className: roles.includes('homeroom') ? d.className.trim() : '',
-            particle: d.particle || 'ค่ะ'
-          };
-          nextNoEmail.push(item);
-          await this.syncStaffDirectoryDoc(null, nextNoEmail);
-          sheetRes = await FB.syncStaffRowToSheet({ email: '', ...item, active: true }, { prevName: d.origName || '' });
-          await FB.logAudit(`เพิ่มรายชื่อบุคลากร (ยังไม่ผูกอีเมล): ${name}`);
+        } catch (err) {
+          this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.saving = false;
+          this.hideSavingPill();
         }
-
-        this.closeSheet(true);
-        this.toast(
-          sheetRes.sheetOk ? 'บันทึกและอัปเดตลง StaffData เรียบร้อยแล้วค่ะ' : 'บันทึกในระบบเรียบร้อยแล้วค่ะ',
-          'success'
-        );
       },
 
       renderAdminAudit(root) {
@@ -4036,12 +4115,22 @@
       },
 
       async confirmUnlock() {
+        if (this.saving) return;
         const d = this.unlockFormDraft;
         const key = `${d.date}_${d.targetId}`;
-        const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel: `หอ${getDorm(d.targetId).full}`, note: d.note, by: this.profile.name || this.profile.email } };
-        await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
-        this.closeSheet(true);
-        this.toast('ปลดล็อกแก้ไขย้อนหลังแล้วค่ะ', 'success');
+        this.saving = true;
+        this.showSavingPill('กำลังบันทึกการปลดล็อก...');
+        try {
+          const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel: `หอ${getDorm(d.targetId).full}`, note: d.note, by: this.profile.name || this.profile.email } };
+          await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
+          this.closeSheet(true);
+          this.toast('ปลดล็อกแก้ไขย้อนหลังแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`ปลดล็อกไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.saving = false;
+          this.hideSavingPill();
+        }
       },
 
       async revokeUnlock(key) {
