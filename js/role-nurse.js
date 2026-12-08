@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.7 Thai Waterlily Native UI)
+ * js/role-nurse.js (v4.9.9 Thai Waterlily Native UI)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - 5 แท็บบน Dark Pill Dock บรรทัดเดียว: คัดกรอง · เรือนพยบ. · เฝ้าระวัง · ประวัติ · สถิติ
  * - แถบวันที่ 7 วัน (วันที่เลือกเป็นพื้นเทาอมฟ้าเต็มช่อง ไม่มีวงกลมขาว) + ปุ่มปฏิทิน
@@ -1097,7 +1097,7 @@ export const NurseRole = {
         closedTime: ex.closedTime || '',
         studentId: ex.studentId || '',
         studentSearch: st ? `${st.nickname} · ${st.fullNameNoTitle} (${st.className})` : (ex.studentNameNoTitle || ''),
-        dormId: ex.dormId || st?.dormId || 'chai1',
+        dormId: ex.dormId || st?.dormId || '',
         className: ex.className || st?.className || '',
         studentNameNoTitle: ex.studentNameNoTitle || st?.fullNameNoTitle || '',
         studentName: ex.studentName || st?.fullName || '',
@@ -1127,7 +1127,7 @@ export const NurseRole = {
         closedTime: '',
         studentId: '',
         studentSearch: '',
-        dormId: 'chai1',
+        dormId: '',
         className: '',
         studentNameNoTitle: '',
         studentName: '',
@@ -1194,8 +1194,8 @@ export const NurseRole = {
     }
     const matched = this.allStudentsIndex.filter(st => `${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.dormShort}`.toLowerCase().includes(q)).slice(0, 8);
     if (!matched.length) {
-      listBox.classList.add('hidden');
-      listBox.innerHTML = '';
+      listBox.classList.remove('hidden');
+      listBox.innerHTML = `<div class="p-3 text-center text-xs text-rose-700 bg-rose-50/70 font-semibold">ไม่พบรายชื่อนักเรียนในระบบ — กรุณาแจ้งผู้ดูแลระบบเพื่อเพิ่มชื่อนักเรียนค่ะ</div>`;
       return;
     }
     listBox.classList.remove('hidden');
@@ -1217,7 +1217,7 @@ export const NurseRole = {
     if (!st) return;
     this.caseDraft.studentId = st.id;
     this.caseDraft.studentSearch = `${st.nickname} · ${st.fullNameNoTitle} (${st.className})`;
-    this.caseDraft.dormId = st.dormId || this.caseDraft.dormId;
+    this.caseDraft.dormId = st.dormId || (st.isDayStudent ? 'day' : '');
     this.caseDraft.className = st.className || '';
     this.caseDraft.studentNameNoTitle = st.fullNameNoTitle || '';
     this.caseDraft.studentName = st.fullName || st.fullNameNoTitle || '';
@@ -1498,8 +1498,8 @@ export const NurseRole = {
     if (this.savingCase) return;
     const d = this.caseDraft;
     if (!d) return;
-    if (!d.studentId && !d.studentSearch.trim()) {
-      return this.app.toast('กรุณาเลือกหรือพิมพ์ชื่อนักเรียนค่ะ', 'error');
+    if (!d.studentId) {
+      return this.app.toast('กรุณากดเลือกนักเรียนจากรายการค่ะ (หากไม่พบชื่อ กรุณาแจ้งผู้ดูแลระบบ)', 'error');
     }
     if (!d.status) {
       return this.app.toast('กรุณาเลือกสถานะเคสก่อนบันทึกค่ะ', 'error');
@@ -1511,23 +1511,6 @@ export const NurseRole = {
     this.app.showSavingPill?.('กำลังบันทึกและส่งลงชีต...');
 
     try {
-      if (!d.studentId && d.studentSearch.trim()) {
-        const hit = this.allStudentsIndex.find(st => `${st.nickname} ${st.fullNameNoTitle}`.toLowerCase().includes(d.studentSearch.trim().toLowerCase()));
-        if (hit) {
-          d.studentId = hit.id;
-          d.dormId = hit.dormId || d.dormId;
-          d.className = hit.className || d.className;
-          d.studentNameNoTitle = hit.fullNameNoTitle || hit.nickname;
-          d.studentName = hit.fullName || hit.fullNameNoTitle;
-          d.nickname = hit.nickname || hit.fullNameNoTitle;
-          if (!d.weight && hit.weight) d.weight = hit.weight;
-        } else {
-          d.studentNameNoTitle = d.studentSearch.trim();
-          d.studentName = d.studentSearch.trim();
-          d.nickname = d.studentSearch.trim().split(' ')[0];
-        }
-      }
-
       const careActions = this.computeSuggestedCareActions(d, '');
       const isHospitalRefer = d.status === 'รอส่งต่อ รพ.' || careActions.some(x => x.startsWith('ส่งต่อโรงพยาบาล'));
       const hospName = isHospitalRefer ? (d.hospital || '').trim() : '';
@@ -1547,14 +1530,17 @@ export const NurseRole = {
       const otherDis = (d.otherPathogen || '').trim();
       const allDiseases = [...atkDis, ...contDis, ...(otherDis ? [otherDis] : [])];
       const pathogenStr = allDiseases.join(', ');
-      const dormName = d.dormId && d.dormId !== 'day' ? getDorm(d.dormId).short : 'ไป-กลับ';
+      const matchedStu = d.studentId ? this.findStudentById(d.studentId) : null;
+      const finalDormId = matchedStu ? (matchedStu.dormId || (matchedStu.isDayStudent ? 'day' : '')) : (d.dormId || '');
+      const isKnownDorm = DORMS.some(dm => dm.id === finalDormId);
+      const dormName = isKnownDorm ? getDorm(finalDormId).short : (finalDormId === 'day' ? 'ไป-กลับ' : '-');
 
       const record = {
         date: d.date || this.dateISO,
         time: d.time || nowHHMM(),
         closedTime: CLOSED_STATUSES.includes(d.status) ? (d.closedTime || nowHHMM()) : (d.closedTime || ''),
         studentId: d.studentId || '',
-        dormId: d.dormId || 'chai1',
+        dormId: finalDormId,
         dormitory: dormName,
         className: d.className || '',
         studentNameNoTitle: d.studentNameNoTitle || '',
@@ -1955,7 +1941,7 @@ export const NurseRole = {
         time: nowT,
         closedTime: '',
         studentId: it.studentId || '',
-        dormId: it.dormId || st?.dormId || 'chai1',
+        dormId: it.dormId || st?.dormId || '',
         dormitory: it.dormShort || 'ไป-กลับ',
         className: it.className || st?.className || '',
         studentNameNoTitle: it.fullNameNoTitle || st?.fullNameNoTitle || '',
