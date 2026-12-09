@@ -302,18 +302,18 @@
     import { FB } from './js/firebase-core.js';
     import { SANDBOX } from './js/sandbox-mode.js';
     import { buildRoleManualHTML } from './js/user-manuals.js';
-    import { doc, setDoc, addDoc, collection, serverTimestamp, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import { doc, setDoc, addDoc, deleteDoc, getDocs, query, writeBatch, collection, serverTimestamp, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.11';
-    import { DormRole } from './js/role-dorm.js?v=4.9.11';
-    import { DutyRole } from './js/role-duty.js?v=4.9.11';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.11';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.11';
-    import { GovRole } from './js/role-gov.js?v=4.9.11';
+    } from './js/shared-utils.js?v=4.9.13';
+    import { DormRole } from './js/role-dorm.js?v=4.9.13';
+    import { DutyRole } from './js/role-duty.js?v=4.9.13';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.13';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.13';
+    import { GovRole } from './js/role-gov.js?v=4.9.13';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -1291,7 +1291,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.11</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.13</p>
           </div>
         `, false);
       },
@@ -1779,6 +1779,16 @@
             <div class="p-3 rounded-2xl bg-[#F2F7FD] text-muted space-y-1">
               <p>• <b>ตัดมาสาย:</b> เด็กไป-กลับที่เข้าป้อมยามหลังเวลานี้นับเป็นมาสาย</p>
               <p>• <b>เปลี่ยนเวรอาทิตย์:</b> สลับชื่อครูเวรหอในภาพ LINE อัตโนมัติหลังเวลานี้</p>
+            </div>
+            <div class="grid grid-cols-1 gap-2">
+              <div class="bg-[#E6F1F4] rounded-2xl p-3 flex items-center justify-between gap-2">
+                <div><label class="font-bold text-ink block">ตัดรอบยอดเช้าหอนอน</label><span class="text-[10.5px] text-muted">รับเข้า–ออกหลังเวลานี้จะไม่รวมในยอดเช้า</span></div>
+                <input type="time" value="${d.morningCutoffTime || '08:00'}" onchange="APP.updateSettingField('morningCutoffTime',this.value)" class="h-9 bg-white rounded-xl px-2.5 font-bold text-sm text-ink outline-none tnums shrink-0" />
+              </div>
+              <div class="bg-[#EDE6FA] rounded-2xl p-3 flex items-center justify-between gap-2">
+                <div><label class="font-bold text-[#4A2D82] block">ตัดรอบยอดเย็น/ดึกหอนอน</label><span class="text-[10.5px] text-[#4A2D82]/80">หลังเวลานี้ (หรือหลังกดยืนยันเย็น) จะทบไปยอดเช้าพรุ่งนี้</span></div>
+                <input type="time" value="${d.eveningCutoffTime || '20:00'}" onchange="APP.updateSettingField('eveningCutoffTime',this.value)" class="h-9 bg-white rounded-xl px-2.5 font-bold text-sm text-[#4A2D82] outline-none tnums shrink-0" />
+              </div>
             </div>
             <div class="grid grid-cols-2 gap-2.5">
               <div class="bg-[#EBF1F6] rounded-2xl p-3"><label class="text-muted block">ตัดมาสาย</label><input type="time" value="${d.lateTime}" onchange="APP.updateSettingField('lateTime',this.value)" class="w-full font-bold text-base bg-transparent outline-none mt-1 tnums" /></div>
@@ -3137,7 +3147,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.11',
+          version: 'v4.9.13',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
@@ -3304,6 +3314,12 @@
 
                 ${z.danger ? `
                   <div class="space-y-3 pt-2 border-t border-rose-200/70">
+                    <div class="p-3 rounded-2xl bg-white border border-rose-200 space-y-2">
+                      <p class="font-display font-bold text-sm text-rose-900">0. รีเซตข้อมูลแบบคัสตอม (Custom Reset)</p>
+                      <p class="text-muted leading-snug">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะรายการที่ต้องการได้อย่างละเอียด (เหมาะสำหรับช่วงทดลองระบบหรือแก้ไขข้อมูลที่กรอกผิด)</p>
+                      <button type="button" onclick="APP.openCustomResetSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือรีเซตข้อมูลแบบคัสตอม</button>
+                    </div>
+
                     <div class="p-3 rounded-2xl bg-white border border-rose-200 space-y-2">
                       <p class="font-display font-bold text-sm text-rose-900">1. ปิดปีการศึกษา & ล้างข้อมูลรายวันปีเก่า (Year-End Archive)</p>
                       <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าเพื่อให้ระบบเบาและอยู่แผนฟรีตลอดไป โดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
@@ -3699,6 +3715,310 @@
             </section>
           </div>
         `;
+      },
+
+      /* ======================================================================
+       * เครื่องมือรีเซตข้อมูลแบบคัสตอม (Admin Custom Reset — เลือกหอ/วันที่/ฟิลด์ละเอียด)
+       * ====================================================================== */
+      openCustomResetSheet() {
+        this.customResetDraft = {
+          date: todayISO(),
+          dorms: [DORMS[0].id],
+          opts: {
+            // หมวด A: รายวันหอนอน
+            confirmMorning: false,
+            confirmEvening: false,
+            inOutLogs: false,
+            mTemps: false, mNotes: false, mFeverCare: false,
+            eTemps: false, eNotes: false, eFeverCare: false,
+            overnightFollowUp: false,
+            morningMoods: false,
+            sleepEntries: false,
+            medMorning: false, medAfternoon: false, medEvening: false, medBedtime: false,
+            hkMorning: false, hkNoon: false, hkEvening: false,
+            dailyNote: false, pendingItems: false,
+            // หมวด B: ข้อมูลสะสมหอนอน
+            resetStatuses: false,
+            keepHomeSince: true,
+            keepHomeReasons: true,
+            clearHomeSince: false,
+            clearHomeReasons: false,
+            clearInitialized: false,
+            belMed: false, belIdCard: false, belDisCard: false, belItems: false,
+            clearAppointments: false,
+            clearWallets: false,
+            clearRepairs: false,
+            // หมวด C: งานอื่นรายวัน
+            nurseCalls: false,
+            dailyGate: false,
+            dailySport: false,
+            infirmaryCases: false
+          },
+          confirmWord: '',
+          busy: false
+        };
+        this.renderCustomResetSheet();
+      },
+
+      toggleCustomResetDorm(dormId) {
+        const arr = this.customResetDraft.dorms;
+        const i = arr.indexOf(dormId);
+        if (i === -1) arr.push(dormId);
+        else arr.splice(i, 1);
+        this.renderCustomResetSheet();
+      },
+
+      setAllCustomResetDorms(all) {
+        this.customResetDraft.dorms = all ? DORMS.map(d => d.id) : [];
+        this.renderCustomResetSheet();
+      },
+
+      toggleCustomResetOpt(key) {
+        this.customResetDraft.opts[key] = !this.customResetDraft.opts[key];
+        this.renderCustomResetSheet();
+      },
+
+      getCustomResetSelectedLabels() {
+        const o = this.customResetDraft?.opts || {};
+        const map = {
+          confirmMorning: 'ยืนยันยอดเช้า', confirmEvening: 'ยืนยันยอดเย็น', inOutLogs: 'ประวัติเข้า–ออกระหว่างวัน',
+          mTemps: 'อุณหภูมิเช้า', mNotes: 'โน้ตอาการเช้า', mFeverCare: 'ดูแลไข้เช้า',
+          eTemps: 'อุณหภูมิเย็น', eNotes: 'โน้ตอาการเย็น', eFeverCare: 'ดูแลไข้เย็น',
+          overnightFollowUp: 'เช็กซ้ำเมื่อคืน', morningMoods: 'อารมณ์ตอนตื่น', sleepEntries: 'เวลานอน–ตื่น',
+          medMorning: 'ยาเช้า', medAfternoon: 'ยากลางวัน', medEvening: 'ยาเย็น', medBedtime: 'ยาก่อนนอน',
+          hkMorning: 'แม่บ้านเช้า', hkNoon: 'แม่บ้านกลางวัน', hkEvening: 'แม่บ้านเย็น',
+          dailyNote: 'โน้ตประจำวัน', pendingItems: 'ของค้างที่หอ',
+          resetStatuses: 'รีเซตสถานะกลับอยู่หอ', clearHomeSince: 'วันที่กลับบ้าน', clearHomeReasons: 'สาเหตุกลับบ้าน',
+          clearInitialized: 'สถานะตั้งต้นหอ',
+          belMed: 'ของใช้:ยา', belIdCard: 'ของใช้:บัตรปชช.', belDisCard: 'ของใช้:บัตรคนพิการ', belItems: 'ของใช้:ส่วนตัว',
+          clearAppointments: 'วันนัดพบแพทย์', clearWallets: 'ยอดเงินค่าขนม', clearRepairs: 'รายการแจ้งซ่อม',
+          nurseCalls: 'คิวเรียกพบพยาบาล', dailyGate: 'บันทึกป้อมยาม', dailySport: 'บันทึกกีฬาเย็น', infirmaryCases: 'เคสเรือนพยาบาล(ในแอป)'
+        };
+        return Object.keys(map).filter(k => o[k]).map(k => map[k]);
+      },
+
+      updateCustomResetConfirmBtn() {
+        const d = this.customResetDraft;
+        const btn = document.getElementById('btnExecCustomReset');
+        if (!d || !btn) return;
+        const labels = this.getCustomResetSelectedLabels();
+        const canRun = !d.busy && labels.length > 0 && d.confirmWord.trim() === 'รีเซต';
+        btn.disabled = !canRun;
+        btn.className = `w-full h-11 rounded-2xl font-display font-bold text-sm transition ${canRun ? 'bg-rose-600 text-white shadow-sm' : 'bg-line text-muted'}`;
+      },
+
+      renderCustomResetSheet() {
+        const d = this.customResetDraft;
+        const o = d.opts;
+        const labels = this.getCustomResetSelectedLabels();
+        const canRun = !d.busy && labels.length > 0 && d.confirmWord.trim() === 'รีเซต';
+        const chip = (key, lbl) => `
+          <button type="button" onclick="APP.toggleCustomResetOpt('${key}')" class="px-2.5 py-1.5 rounded-xl text-[11px] font-bold border transition ${o[key] ? 'bg-rose-600 text-white border-transparent' : 'bg-white text-ink border-line'}">${o[key] ? '✓ ' : ''}${lbl}</button>
+        `;
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="font-display font-bold text-base text-rose-800 truncate">รีเซตข้อมูลแบบคัสตอม (Custom Reset)</h3>
+              <p class="text-xs text-muted">เลือกหอ วันที่ และติ๊กเฉพาะรายการที่ต้องการล้าง</p>
+            </div>
+            <button type="button" onclick="APP.closeSheet(true)" ${d.busy ? 'disabled' : ''} class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+
+          <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+            <!-- ขั้นที่ 1: วันที่ & หอนอน -->
+            <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
+              <p class="font-bold text-sm text-ink">1. เลือกวันที่และหอนอน</p>
+              <input type="date" value="${esc(d.date)}" onchange="APP.customResetDraft.date=this.value;" class="w-full h-10 bg-white rounded-xl px-3 font-bold text-ink outline-none" />
+              <div class="flex items-center justify-between">
+                <span class="text-muted font-semibold">หอนอน (${d.dorms.length}/6 หอ)</span>
+                <div class="flex gap-1.5">
+                  <button type="button" onclick="APP.setAllCustomResetDorms(true)" class="text-[#3F8897] font-bold">เลือกทั้ง 6 หอ</button>
+                  <span class="text-muted">·</span>
+                  <button type="button" onclick="APP.setAllCustomResetDorms(false)" class="text-muted font-bold">ล้างการเลือก</button>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${DORMS.map(dm => {
+                  const on = d.dorms.includes(dm.id);
+                  return `<button type="button" onclick="APP.toggleCustomResetDorm('${dm.id}')" class="px-3 py-1.5 rounded-full font-bold text-[11px] transition ${on ? 'text-white' : 'bg-white text-ink'}" style="${on ? `background:${dm.main};` : ''}">${on ? '✓ ' : ''}${dm.short}</button>`;
+                }).join('')}
+              </div>
+            </div>
+
+            <!-- หมวด A: รายงานประจำวันของหอนอน -->
+            <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
+              <p class="font-bold text-sm text-ink">หมวด A: รายงานประจำวันของหอนอน (${formatThaiDate(d.date)})</p>
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-muted">การยืนยันยอด & เคลื่อนไหว</p>
+                <div class="flex flex-wrap gap-1.5">${chip('confirmMorning','ยืนยันยอดเช้า')}${chip('confirmEvening','ยืนยันยอดเย็น')}${chip('inOutLogs','ประวัติเข้า–ออก')}</div>
+              </div>
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-muted">อุณหภูมิ & อาการ</p>
+                <div class="flex flex-wrap gap-1.5">${chip('mTemps','ไข้เช้า')}${chip('mNotes','โน้ตเช้า')}${chip('mFeverCare','ดูแลไข้เช้า')}${chip('eTemps','ไข้เย็น')}${chip('eNotes','โน้ตเย็น')}${chip('eFeverCare','ดูแลไข้เย็น')}${chip('overnightFollowUp','เช็กซ้ำเมื่อคืน')}</div>
+              </div>
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-muted">อารมณ์ การนอน & การกินยา</p>
+                <div class="flex flex-wrap gap-1.5">${chip('morningMoods','อารมณ์ตื่น')}${chip('sleepEntries','เวลานอน–ตื่น')}${chip('medMorning','ยาเช้า')}${chip('medAfternoon','ยากลางวัน')}${chip('medEvening','ยาเย็น')}${chip('medBedtime','ยาก่อนนอน')}</div>
+              </div>
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-muted">แม่บ้าน & โน้ตประจำวัน</p>
+                <div class="flex flex-wrap gap-1.5">${chip('hkMorning','แม่บ้านเช้า')}${chip('hkNoon','แม่บ้านกลางวัน')}${chip('hkEvening','แม่บ้านเย็น')}${chip('dailyNote','โน้ตประจำวัน')}${chip('pendingItems','ของค้างที่หอ')}</div>
+              </div>
+            </div>
+
+            <!-- หมวด B: ข้อมูลสะสมของหอนอน -->
+            <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
+              <p class="font-bold text-sm text-ink">หมวด B: ข้อมูลสะสมของหอนอน (dormCurrentStatus)</p>
+              <div class="flex flex-wrap gap-1.5">${chip('resetStatuses','รีเซตสถานะเป็นอยู่หอ')}${chip('clearHomeSince','ล้างวันที่กลับบ้าน')}${chip('clearHomeReasons','ล้างสาเหตุกลับบ้าน')}${chip('clearInitialized','ล้างสถานะตั้งต้น')}</div>
+              ${o.resetStatuses ? `
+                <div class="p-2.5 rounded-xl bg-amber-50 text-amber-950 space-y-1">
+                  <p class="font-bold text-[11px]">ข้อยกเว้นตอนรีเซตสถานะกลับเป็นอยู่หอ:</p>
+                  <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" ${o.keepHomeSince?'checked':''} onchange="APP.toggleCustomResetOpt('keepHomeSince')" class="w-4 h-4 accent-emerald-600" /><span>เก็บวันที่กลับบ้าน (homeSince) ไว้ ไม่ลบตาม</span></label>
+                  <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" ${o.keepHomeReasons?'checked':''} onchange="APP.toggleCustomResetOpt('keepHomeReasons')" class="w-4 h-4 accent-emerald-600" /><span>เก็บสาเหตุกลับบ้าน (homeReasons) ไว้ ไม่ลบตาม</span></label>
+                </div>
+              ` : ''}
+              <div class="space-y-1.5">
+                <p class="text-[11px] font-semibold text-muted">ของใช้หอ & อื่นๆ</p>
+                <div class="flex flex-wrap gap-1.5">${chip('belMed','ของใช้:ยา')}${chip('belIdCard','ของใช้:บัตรปชช.')}${chip('belDisCard','ของใช้:บัตรคนพิการ')}${chip('belItems','ของใช้:ส่วนตัว')}${chip('clearAppointments','วันนัดแพทย์')}${chip('clearWallets','เงินค่าขนม')}${chip('clearRepairs','รายการแจ้งซ่อม')}</div>
+              </div>
+            </div>
+
+            <!-- หมวด C: งานอื่นรายวัน -->
+            <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2">
+              <p class="font-bold text-sm text-ink">หมวด C: ข้อมูลรายวันอื่น ๆ (${formatThaiDate(d.date)} · ไม่ผูกหอ)</p>
+              <div class="flex flex-wrap gap-1.5">${chip('nurseCalls','คิวเรียกพบพยาบาล')}${chip('dailyGate','ป้อมยามไป-กลับ')}${chip('dailySport','กีฬาเย็น')}${chip('infirmaryCases','เคสเรือนพยบ.(เฉพาะในแอป)')}</div>
+            </div>
+
+            <!-- ขั้นที่ 3: สรุป & ยืนยัน -->
+            <div class="p-3.5 rounded-2xl bg-rose-50/80 border border-rose-200 space-y-2.5">
+              <p class="font-bold text-rose-900">สรุปรายการที่จะล้าง (${labels.length} รายการ):</p>
+              <p class="text-rose-950 leading-relaxed">${labels.length ? esc(labels.join(' · ')) : 'ยังไม่ได้ติ๊กเลือกรายการ'}</p>
+              <div>
+                <label class="text-rose-900 block mb-1">พิมพ์คำว่า <b>รีเซต</b> เพื่อเปิดปุ่มยืนยัน:</label>
+                <input type="text" value="${esc(d.confirmWord)}" oninput="APP.customResetDraft.confirmWord=this.value;APP.updateCustomResetConfirmBtn();" placeholder="พิมพ์คำว่า รีเซต" class="w-full h-10 bg-white border border-rose-300 rounded-xl px-3 text-sm outline-none" />
+              </div>
+              <button id="btnExecCustomReset" type="button" onclick="APP.executeCustomReset()" ${canRun ? '' : 'disabled'} class="w-full h-11 rounded-2xl font-display font-bold text-sm transition ${canRun ? 'bg-rose-600 text-white shadow-sm' : 'bg-line text-muted'}">
+                ${d.busy ? 'กำลังรีเซตข้อมูล...' : 'ยืนยันรีเซตข้อมูลที่เลือก'}
+              </button>
+            </div>
+          </div>
+        `, false, true);
+      },
+
+      async executeCustomReset() {
+        const d = this.customResetDraft;
+        if (!d || d.busy || d.confirmWord.trim() !== 'รีเซต') return;
+        const o = d.opts;
+        const labels = this.getCustomResetSelectedLabels();
+        if (!labels.length) return;
+
+        d.busy = true;
+        this.showSavingPill('กำลังรีเซตข้อมูลตามที่เลือก...');
+        this.renderCustomResetSheet();
+
+        try {
+          for (const dormId of d.dorms) {
+            const dateKey = `${d.date}_${dormId}`;
+            const pubPatch = {};
+            const privPatch = {};
+
+            if (o.confirmMorning) { pubPatch.confirmedMorning = false; pubPatch.confirmedAt = ''; pubPatch.morningSnapshot = null; }
+            if (o.confirmEvening) { pubPatch.confirmedEvening = false; pubPatch.confirmedEveningAt = ''; pubPatch.eveningSnapshot = null; }
+            if (o.inOutLogs) { pubPatch.inOutLogs = []; }
+            if (o.mTemps) { pubPatch.morningTemps = {}; }
+            if (o.mNotes) { pubPatch.morningNotes = {}; }
+            if (o.mFeverCare) { pubPatch.morningFeverCare = {}; }
+            if (o.eTemps) { pubPatch.eveningTemps = {}; privPatch.eveningTemps = {}; }
+            if (o.eNotes) { pubPatch.eveningNotes = {}; }
+            if (o.eFeverCare) { pubPatch.eveningFeverCare = {}; }
+            if (o.overnightFollowUp) { pubPatch.overnightFollowUp = {}; }
+            if (o.morningMoods) { pubPatch.morningMoods = {}; }
+            if (o.sleepEntries) { privPatch.sleepEntries = {}; }
+            if (o.dailyNote) { privPatch.dailyNote = ''; }
+            if (o.pendingItems) { privPatch.pendingItems = {}; }
+
+            if (o.medMorning || o.medAfternoon || o.medEvening || o.medBedtime) {
+              const curPriv = await FB.getDocOnce(['dailyDormPrivate', dateKey]).catch(() => null);
+              const nextMeds = { ...(curPriv?.medLogs || {}) };
+              if (o.medMorning) nextMeds.morning = {};
+              if (o.medAfternoon) nextMeds.afternoon = {};
+              if (o.medEvening) nextMeds.evening = {};
+              if (o.medBedtime) nextMeds.bedtime = {};
+              privPatch.medLogs = nextMeds;
+            }
+
+            if (o.hkMorning || o.hkNoon || o.hkEvening) {
+              const curPriv = await FB.getDocOnce(['dailyDormPrivate', dateKey]).catch(() => null);
+              const nextHk = { ...(curPriv?.hk || {}) };
+              const nextHkNotes = { ...(curPriv?.hkNotes || {}) };
+              if (o.hkMorning) { nextHk.morning = ''; nextHkNotes.morning = ''; }
+              if (o.hkNoon) { nextHk.noon = ''; nextHkNotes.noon = ''; }
+              if (o.hkEvening) { nextHk.evening = ''; nextHkNotes.evening = ''; }
+              privPatch.hk = nextHk;
+              privPatch.hkNotes = nextHkNotes;
+            }
+
+            if (Object.keys(pubPatch).length) {
+              await FB.saveDocMerge(['dailyDormPublic', dateKey], pubPatch);
+            }
+            if (Object.keys(privPatch).length) {
+              await FB.saveDocMerge(['dailyDormPrivate', dateKey], privPatch);
+            }
+
+            // หมวด B: dormCurrentStatus
+            const curPatch = {};
+            if (o.resetStatuses) {
+              curPatch.statuses = {};
+              if (!o.keepHomeSince) curPatch.homeSince = {};
+              if (!o.keepHomeReasons) curPatch.homeReasons = {};
+            }
+            if (o.clearHomeSince) curPatch.homeSince = {};
+            if (o.clearHomeReasons) curPatch.homeReasons = {};
+            if (o.clearInitialized) curPatch.initialized = false;
+            if (o.clearAppointments) curPatch.appointments = {};
+            if (o.clearWallets) curPatch.wallets = {};
+            if (o.clearRepairs) curPatch.repairs = [];
+
+            if (o.belMed || o.belIdCard || o.belDisCard || o.belItems) {
+              const curDoc = await FB.getDocOnce(['dormCurrentStatus', dormId]).catch(() => null);
+              const nextBel = JSON.parse(JSON.stringify(curDoc?.belongings || {}));
+              Object.keys(nextBel).forEach(sid => {
+                if (o.belMed) nextBel[sid].med = false;
+                if (o.belIdCard) nextBel[sid].idCard = false;
+                if (o.belDisCard) nextBel[sid].disCard = false;
+                if (o.belItems) nextBel[sid].items = false;
+              });
+              curPatch.belongings = nextBel;
+            }
+
+            if (Object.keys(curPatch).length) {
+              await FB.saveDocMerge(['dormCurrentStatus', dormId], curPatch);
+            }
+          }
+
+          // หมวด C: ข้อมูลรายวันอื่นๆ
+          if (o.nurseCalls) await deleteDoc(doc(FB.db, 'nurseCalls', d.date)).catch(() => {});
+          if (o.dailyGate) await deleteDoc(doc(FB.db, 'dailyGate', d.date)).catch(() => {});
+          if (o.dailySport) await deleteDoc(doc(FB.db, 'dailySport', d.date)).catch(() => {});
+          if (o.infirmaryCases) {
+            const snap = await getDocs(query(collection(FB.db, 'infirmaryCases'), where('date', '==', d.date)));
+            const batch = writeBatch(FB.db);
+            snap.docs.forEach(docSnap => batch.delete(docSnap.ref));
+            if (!snap.empty) await batch.commit();
+          }
+
+          const dormTxt = d.dorms.length ? d.dorms.map(id => getDorm(id).short).join(',') : 'ไม่ระบุหอ';
+          await FB.logAudit(`รีเซตข้อมูลแบบคัสตอม (${formatThaiDate(d.date)} · ${dormTxt}): ${labels.join(', ')}`, true);
+          this.closeSheet(true);
+          this.toast('รีเซตข้อมูลตามที่เลือกเรียบร้อยแล้วค่ะ', 'success');
+        } catch (err) {
+          this.toast(`รีเซตข้อมูลไม่สำเร็จ: ${err.message}`, 'error');
+          d.busy = false;
+          this.renderCustomResetSheet();
+        } finally {
+          this.hideSavingPill();
+        }
       },
 
       /* ======================================================================

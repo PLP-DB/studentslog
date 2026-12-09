@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.6)
+ * js/role-dorm.js (v4.9.13)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Wizard 3 ขั้นตอนสอดคล้องกันทั้งช่วงเช้าและช่วงเย็น–ก่อนนอน
  * - ขั้นที่ 1: ยอดเด็ก & ยา (ตอนเย็นวางยาเย็นและยาก่อนนอนคู่กันในแถวเดียว)
@@ -117,6 +117,8 @@ export const DormRole = {
   dirty: false,
   inOutDraft: null,
   baselineDraft: null,
+  reReportNotice: { morning: false, evening: false },
+  _reReportTimer: null,
 
   mount(app, dormId) {
     this.app = app;
@@ -277,7 +279,10 @@ export const DormRole = {
       overnightFollowUp: { ...(p.overnightFollowUp || {}) },
       eveningTemps: { ...(p.eveningTemps || pr.eveningTemps || {}) },
       eveningNotes: { ...(p.eveningNotes || {}) },
-      eveningFeverCare: JSON.parse(JSON.stringify(p.eveningFeverCare || {}))
+      eveningFeverCare: JSON.parse(JSON.stringify(p.eveningFeverCare || {})),
+      morningSnapshot: p.morningSnapshot ? JSON.parse(JSON.stringify(p.morningSnapshot)) : null,
+      eveningSnapshot: p.eveningSnapshot ? JSON.parse(JSON.stringify(p.eveningSnapshot)) : null,
+      inOutLogs: Array.isArray(p.inOutLogs) ? JSON.parse(JSON.stringify(p.inOutLogs)) : []
     };
 
     const def = this.getDefaultSleepTimes();
@@ -388,15 +393,43 @@ export const DormRole = {
     };
   },
 
-  computeCounts() {
-    const stMap = this.draftPub?.statuses || {};
-    const tMap = this.draftPub?.morningTemps || {};
+  getMorningCutoffTime() {
+    return this.app?.getCfg()?.morningCutoffTime || '08:00';
+  },
+
+  getEveningCutoffTime() {
+    return this.app?.getCfg()?.eveningCutoffTime || '20:00';
+  },
+
+  cancelReReportTimer() {
+    if (this._reReportTimer) {
+      clearTimeout(this._reReportTimer);
+      this._reReportTimer = null;
+    }
+  },
+
+  scheduleReReportNotice(periods = [], delayMs = 6200) {
+    const valid = periods.filter(p => p === 'morning' || p === 'evening');
+    if (!valid.length) return;
+    this.cancelReReportTimer();
+    const trigger = () => {
+      valid.forEach(p => { this.reReportNotice[p] = true; });
+      const lbl = valid.map(p => p === 'morning' ? 'รอบเช้า' : 'รอบเย็น').join('และ');
+      this.app.toast(`ยอด${lbl}มีการเปลี่ยนแปลง กรุณาพิจารณาส่งภาพรายงานใน LINE ใหม่อีกครั้ง`, 'info');
+      this.app.render();
+    };
+    if (delayMs <= 0) trigger();
+    else this._reReportTimer = setTimeout(trigger, delayMs);
+  },
+
+  computeCountsFromStatuses(stMap = {}, tMap = null) {
+    const tempSource = tMap || this.draftPub?.morningTemps || {};
     const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
     let total = this.students.length, inSchool = 0, sick = 0, hospital = 0, atHome = 0, fever = 0;
 
     this.students.forEach(st => {
       const s = stMap[st.id] || 'IN_SCHOOL';
-      const t = parseFloat(tMap[st.id]);
+      const t = parseFloat(tempSource[st.id]);
       if (!isNaN(t) && t >= feverTh) fever++;
       if (s === 'AT_HOME') atHome++;
       else if (s === 'HOSPITAL') hospital++;
@@ -404,6 +437,20 @@ export const DormRole = {
       else inSchool++;
     });
     return { total, inSchool, sick, hospital, atHome, fever };
+  },
+
+  computeCounts() {
+    return this.computeCountsFromStatuses(this.draftPub?.statuses || {}, this.draftPub?.morningTemps || {});
+  },
+
+  getMorningCounts() {
+    if (this.draftPub?.morningSnapshot?.counts) return this.draftPub.morningSnapshot.counts;
+    return this.computeCounts();
+  },
+
+  getEveningCounts() {
+    if (this.draftPub?.eveningSnapshot?.counts) return this.draftPub.eveningSnapshot.counts;
+    return this.computeCounts();
   },
 
   /* --- ดึงสรุปอาการตั้งแต่เมื่อคืนของเด็กแต่ละคน (สำหรับเช็กซ้ำตอนเช้า) --- */
@@ -433,6 +480,85 @@ export const DormRole = {
     this.draftPub.overnightFollowUp[sid] = this.draftPub.overnightFollowUp[sid] === statusVal ? '' : statusVal;
     this.dirty = true;
     this.app.render();
+  },
+
+  copyOvernightToMorning(sid) {
+    if (!this.canEditDate()) return;
+    const ov = this.getOvernightIssue(sid);
+    if (!ov) return;
+    const txt = ov.note || ov.summary;
+    this.draftPub.morningNotes[sid] = txt;
+    if (!this.draftPub.overnightFollowUp) this.draftPub.overnightFollowUp = {};
+    this.draftPub.overnightFollowUp[sid] = 'PERSISTING';
+    this.dirty = true;
+    const inp = document.getElementById(`mNoteInp_${sid}`);
+    if (inp) inp.value = txt;
+    this.app.toast('คัดลอกอาการจากเมื่อคืนลงรอบเช้าแล้วค่ะ', 'success');
+    this.app.refreshChrome();
+  },
+
+  copyAllOvernightToMorning() {
+    if (!this.canEditDate()) return;
+    let cnt = 0;
+    this.students.forEach(st => {
+      if ((this.draftPub.statuses[st.id] || 'IN_SCHOOL') === 'AT_HOME') return;
+      const ov = this.getOvernightIssue(st.id);
+      if (!ov) return;
+      const txt = ov.note || ov.summary;
+      this.draftPub.morningNotes[st.id] = txt;
+      if (!this.draftPub.overnightFollowUp) this.draftPub.overnightFollowUp = {};
+      this.draftPub.overnightFollowUp[st.id] = 'PERSISTING';
+      const inp = document.getElementById(`mNoteInp_${st.id}`);
+      if (inp) inp.value = txt;
+      cnt++;
+    });
+    if (cnt) {
+      this.dirty = true;
+      this.app.render();
+      this.app.toast(`คัดลอกอาการจากเมื่อคืนแล้ว ${cnt} คนค่ะ`, 'success');
+    }
+  },
+
+  copyMorningToEvening(sid) {
+    if (!this.canEditDate()) return;
+    const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
+    const mT = this.draftPub.morningTemps[sid] || '';
+    const mNote = (this.draftPub.morningNotes[sid] || '').trim();
+    const hasFev = !isNaN(parseFloat(mT)) && parseFloat(mT) >= feverTh;
+    const txt = mNote || (hasFev ? `มีไข้ต่อเนื่องจากเช้า (${mT}°C)` : '');
+    if (!txt) return;
+    this.draftPub.eveningNotes[sid] = txt;
+    this.dirty = true;
+    const inp = document.getElementById(`eNoteInp_${sid}`);
+    if (inp) inp.value = txt;
+    const btn = document.getElementById(`btnCopyM2E_${sid}`);
+    if (btn) {
+      btn.className = 'shrink-0 h-8 px-2.5 rounded-xl font-bold text-[11px] transition bg-[#203A3C] text-white';
+      btn.textContent = '✓ คัดลอกแล้ว';
+    }
+    this.app.toast('คัดลอกอาการจากรอบเช้าลงรอบเย็นแล้วค่ะ', 'success');
+    this.app.refreshChrome();
+  },
+
+  copyAllMorningToEvening() {
+    if (!this.canEditDate()) return;
+    const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
+    let cnt = 0;
+    this.students.forEach(st => {
+      if ((this.draftPub.statuses[st.id] || 'IN_SCHOOL') === 'AT_HOME') return;
+      const mT = this.draftPub.morningTemps[st.id] || '';
+      const mNote = (this.draftPub.morningNotes[st.id] || '').trim();
+      const hasFev = !isNaN(parseFloat(mT)) && parseFloat(mT) >= feverTh;
+      const txt = mNote || (hasFev ? `มีไข้ต่อเนื่องจากเช้า (${mT}°C)` : '');
+      if (!txt) return;
+      this.draftPub.eveningNotes[st.id] = txt;
+      cnt++;
+    });
+    if (cnt) {
+      this.dirty = true;
+      this.app.render();
+      this.app.toast(`คัดลอกอาการจากรอบเช้าลงรอบเย็นแล้ว ${cnt} คนค่ะ`, 'success');
+    }
   },
 
   /* ========================================================================
@@ -1134,6 +1260,15 @@ export const DormRole = {
     if (!this.canEditDate()) return this.app.toast('ไม่สามารถแก้ไขข้อมูลย้อนหลังเกิน 1 วันได้ กรุณาแจ้งผู้ดูแลระบบปลดล็อกค่ะ', 'error');
     if (bucket === 'status') {
       this.draftPub.statuses[sid] = val;
+      if (this.period === 'morning' && this.draftPub.morningSnapshot?.statuses) {
+        this.draftPub.morningSnapshot.statuses[sid] = val;
+        this.draftPub.morningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.morningSnapshot.statuses, this.draftPub.morningTemps);
+        if (this.draftPub.confirmedMorning) this.reReportNotice.morning = true;
+      } else if (this.period === 'evening' && this.draftPub.eveningSnapshot?.statuses) {
+        this.draftPub.eveningSnapshot.statuses[sid] = val;
+        this.draftPub.eveningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.eveningSnapshot.statuses, this.draftPub.eveningTemps);
+        if (this.draftPub.confirmedEvening) this.reReportNotice.evening = true;
+      }
       this.dirty = true;
       this.app.render();
       return;
@@ -1243,10 +1378,29 @@ export const DormRole = {
     if (confirmMorning) {
       this.draftPub.confirmedMorning = true;
       this.draftPub.confirmedAt = this.draftPub.confirmedAt || now;
+      const snapStatuses = this.draftPub.morningSnapshot?.statuses
+        ? { ...this.draftPub.morningSnapshot.statuses }
+        : { ...this.draftPub.statuses };
+      this.draftPub.morningSnapshot = {
+        statuses: snapStatuses,
+        counts: this.computeCountsFromStatuses(snapStatuses, this.draftPub.morningTemps),
+        total: this.students.length,
+        at: this.draftPub.confirmedAt
+      };
+    }
+    if (confirmMorning) {
+      this.reReportNotice.morning = false;
     }
     if (confirmEvening) {
       this.draftPub.confirmedEvening = true;
       this.draftPub.confirmedEveningAt = this.draftPub.confirmedEveningAt || now;
+      this.draftPub.eveningSnapshot = {
+        statuses: { ...this.draftPub.statuses },
+        counts: this.computeCountsFromStatuses(this.draftPub.statuses, this.draftPub.eveningTemps),
+        total: this.students.length,
+        at: this.draftPub.confirmedEveningAt
+      };
+      this.reReportNotice.evening = false;
     }
 
     // sync eveningTemps mirror
@@ -1313,9 +1467,10 @@ export const DormRole = {
         fever: counts.fever
       });
 
+      const rollupStatuses = this.draftPub.morningSnapshot?.statuses || this.draftPub.statuses;
       await updateMonthlyRollupDay(
         this.dateISO, this.dormId, this.students,
-        this.draftPub.statuses, this.draftPub.morningTemps,
+        rollupStatuses, this.draftPub.morningTemps,
         Number(this.app.getCfg().feverThreshold) || 37.5
       );
 
@@ -1565,25 +1720,47 @@ export const DormRole = {
     const eMedsDone = eMeds.filter(st => this.draftPriv.medLogs?.evening?.[st.id]).length;
     const bMedsDone = bMeds.filter(st => this.draftPriv.medLogs?.bedtime?.[st.id]).length;
 
+    const mCounts = this.getMorningCounts();
+    const morningLockedDone = Boolean(this.draftPub.confirmedMorning);
     const checklistItems = this.period === 'morning'
       ? [
-          { step: 1, title: 'ยอดนักเรียน & ยามื้อเช้า', sub: `อยู่หอ ${counts.inSchool}/${counts.total} · ยา ${mMedsDone}/${mMeds.length}`, done: this.attConfirmedMorning && (mMeds.length === 0 || mMedsDone === mMeds.length) },
-          { step: 2, title: 'ไข้ · อารมณ์ · การนอน', sub: `วัดไข้ ${mTempsFilled}/${presentStudents.length}${counts.fever ? ` · มีไข้ ${counts.fever}` : ''}`, done: presentStudents.length > 0 && mTempsFilled === presentStudents.length },
-          { step: 3, title: 'แม่บ้านเช้า & ส่งยอด', sub: this.draftPub.confirmedMorning ? `ยืนยันแล้ว (${this.draftPub.confirmedAt} น.)` : (this.draftPriv.hk?.morning ? `แม่บ้าน: ${this.draftPriv.hk.morning}` : 'รอยืนยันส่งยอดเช้า'), done: Boolean(this.draftPub.confirmedMorning) }
+          { step: 1, title: 'ยอดนักเรียน & ยามื้อเช้า', sub: `อยู่หอ ${mCounts.inSchool}/${mCounts.total} · ยา ${mMedsDone}/${mMeds.length}`, done: morningLockedDone || (this.attConfirmedMorning && (mMeds.length === 0 || mMedsDone === mMeds.length)) },
+          { step: 2, title: 'ไข้ · อารมณ์ · การนอน', sub: `วัดไข้ ${mTempsFilled}/${presentStudents.length}${mCounts.fever ? ` · มีไข้ ${mCounts.fever}` : ''}`, done: morningLockedDone || (presentStudents.length > 0 && mTempsFilled === presentStudents.length) },
+          { step: 3, title: 'แม่บ้านเช้า & ส่งยอด', sub: morningLockedDone ? `ยืนยันแล้ว (${this.draftPub.confirmedAt} น.)` : (this.draftPriv.hk?.morning ? `แม่บ้าน: ${this.draftPriv.hk.morning}` : 'รอยืนยันส่งยอดเช้า'), done: morningLockedDone }
         ]
       : this.period === 'noon'
         ? [
             { step: 1, title: 'ยามื้อกลางวัน', sub: nMeds.length ? `เช็กแล้ว ${nMedsDone}/${nMeds.length} คน` : 'ไม่มีรายการยามื้อกลางวัน', done: nMeds.length === 0 || nMedsDone === nMeds.length }
           ]
-        : [
-            { step: 1, title: 'ยอดกลับหอ & ยาเย็น/ก่อนนอน', sub: `ยาเย็น ${eMedsDone}/${eMeds.length} · ก่อนนอน ${bMedsDone}/${bMeds.length}`, done: this.attConfirmedEvening && (eMedsDone === eMeds.length) && (bMedsDone === bMeds.length) },
-            { step: 2, title: 'ไข้ · อาการ', sub: `วัดไข้ ${eTempsFilled}/${presentStudents.length}`, done: presentStudents.length > 0 && eTempsFilled === presentStudents.length },
-            { step: 3, title: 'แม่บ้านกลางวัน–เย็น & ปิดวัน', sub: this.draftPub.confirmedEvening ? `ยืนยันแล้ว (${this.draftPub.confirmedEveningAt} น.)` : 'รอยืนยันส่งยอดเย็น', done: Boolean(this.draftPub.confirmedEvening) }
-          ];
+        : (() => {
+            const eveningLockedDone = Boolean(this.draftPub.confirmedEvening);
+            return [
+              { step: 1, title: 'ยอดกลับหอ & ยาเย็น/ก่อนนอน', sub: `ยาเย็น ${eMedsDone}/${eMeds.length} · ก่อนนอน ${bMedsDone}/${bMeds.length}`, done: eveningLockedDone || (this.attConfirmedEvening && (eMedsDone === eMeds.length) && (bMedsDone === bMeds.length)) },
+              { step: 2, title: 'ไข้ · อาการ', sub: `วัดไข้ ${eTempsFilled}/${presentStudents.length}`, done: eveningLockedDone || (presentStudents.length > 0 && eTempsFilled === presentStudents.length) },
+              { step: 3, title: 'แม่บ้านกลางวัน–เย็น & ปิดวัน', sub: eveningLockedDone ? `ยืนยันแล้ว (${this.draftPub.confirmedEveningAt} น.)` : 'รอยืนยันส่งยอดเย็น', done: eveningLockedDone }
+            ];
+          })();
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
         ${this.renderWeeklyStripHTML()}
+
+        ${(this.reReportNotice?.morning || this.reReportNotice?.evening) ? (() => {
+          const pLbl = [this.reReportNotice.morning ? 'รอบเช้า' : '', this.reReportNotice.evening ? 'รอบเย็น' : ''].filter(Boolean).join('และ');
+          const targetP = this.reReportNotice.evening ? 'evening' : 'morning';
+          return `
+            <div class="rounded-2xl bg-sky-50 border border-sky-200 px-3.5 py-2.5 flex items-center justify-between gap-2 text-sky-950">
+              <div class="min-w-0">
+                <p class="font-bold text-xs">ยอด${pLbl}มีการเปลี่ยนแปลง</p>
+                <p class="text-[11px] text-sky-900/85">กรุณาพิจารณาส่งภาพรายงานใน LINE ใหม่อีกครั้ง</p>
+              </div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" onclick="window.ROLE_DORM.reportPeriod='${targetP}';window.ROLE_DORM.tab='report';window.APP.render();" class="px-2.5 py-1.5 rounded-xl bg-[#203A3C] text-white font-bold text-[11px]">ไปส่งภาพ</button>
+                <button type="button" onclick="window.ROLE_DORM.reReportNotice={morning:false,evening:false};window.APP.render();" class="w-7 h-7 rounded-xl bg-white text-muted font-bold flex items-center justify-center">×</button>
+              </div>
+            </div>
+          `;
+        })() : ''}
 
         ${showMorningNudge ? `
           <div class="rounded-2xl bg-amber-50 px-3.5 py-2.5 flex items-center justify-between gap-2 text-amber-950">
@@ -1977,6 +2154,35 @@ export const DormRole = {
           </button>
         </div>
 
+        ${(() => {
+          const ovList = presentStudents.map(st => ({ st, ov: this.getOvernightIssue(st.id) })).filter(x => x.ov);
+          if (!ovList.length) return '';
+          return `
+            <section class="soft-card p-3.5 bg-amber-50/85 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <p class="font-bold text-sm text-amber-950">ติดตามอาการจากเมื่อคืน (${ovList.length} คน)</p>
+                <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.copyAllOvernightToMorning()" class="px-2.5 py-1 rounded-xl bg-white text-amber-900 font-bold text-[11px] shadow-2xs shrink-0">คัดลอกทั้งหมด</button>
+              </div>
+              <div class="space-y-2">
+                ${ovList.map(({ st, ov }) => {
+                  const fu = this.draftPub.overnightFollowUp?.[st.id] || '';
+                  const copied = fu === 'PERSISTING' && Boolean((this.draftPub.morningNotes[st.id] || '').trim());
+                  return `
+                    <div class="bg-white rounded-2xl p-2.5 space-y-1.5">
+                      <p class="font-bold text-xs text-ink">${esc(st.nickname)} <span class="font-normal text-muted">${esc(st.className)}</span></p>
+                      <p class="text-[11px] text-rose-700">${esc(ov.summary)}</p>
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.copyOvernightToMorning('${esc(st.id)}')" class="h-8 rounded-xl font-bold text-[11px] transition ${copied ? 'bg-rose-600 text-white' : 'bg-rose-50 text-rose-800'}">${copied ? '✓ คัดลอกแล้ว' : 'อาการเหมือนเดิม (คัดลอก)'}</button>
+                        <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.setOvernightFollowUp('${esc(st.id)}','IMPROVED')" class="h-8 rounded-xl font-bold text-[11px] transition ${fu === 'IMPROVED' ? 'bg-emerald-600 text-white' : 'bg-emerald-50 text-emerald-800'}">${fu === 'IMPROVED' ? '✓ ดีขึ้นแล้ว' : 'ดีขึ้นแล้ว'}</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          `;
+        })()}
+
         <div id="dormStep2List" class="space-y-3">
           ${visible.map(st => {
             const ov = this.getOvernightIssue(st.id);
@@ -2060,7 +2266,7 @@ export const DormRole = {
                 </div>
 
                 <!-- ช่องพิมพ์อาการ / การดูแล -->
-                <input type="text" ${editable ? '' : 'disabled'} value="${esc(note)}" oninput="window.ROLE_DORM.setStudentField('note','${esc(st.id)}',this.value)" placeholder="พิมพ์อาการ / การดูแลส่งต่อพยาบาล..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-xs outline-none" />
+                <input type="text" ${editable ? '' : 'disabled'} value="${esc(note)}" id="mNoteInp_${esc(st.id)}" oninput="window.ROLE_DORM.setStudentField('note','${esc(st.id)}',this.value)" placeholder="พิมพ์อาการ / การดูแลส่งต่อพยาบาล..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-xs outline-none" />
 
                 <!-- กล่องจัดการไข้แบบ 2 ชั้น (กางอัตโนมัติเมื่อไข้ >= เกณฑ์) -->
                 <div id="feverBox_morning_${esc(st.id)}" class="${isFever ? '' : 'hidden'}">${isFever ? this.renderFeverCompactBoxInner('morning', st.id) : ''}</div>
@@ -2436,6 +2642,41 @@ export const DormRole = {
           </button>
         </div>
 
+        ${(() => {
+          const mIssueList = presentStudents.map(st => {
+            const mT = this.draftPub.morningTemps[st.id] || '';
+            const mNote = (this.draftPub.morningNotes[st.id] || '').trim();
+            const hasFev = !isNaN(parseFloat(mT)) && parseFloat(mT) >= feverTh;
+            if (!hasFev && !mNote) return null;
+            const summary = [hasFev ? `ไข้ ${mT}°C` : '', mNote].filter(Boolean).join(' · ');
+            return { st, summary, mNote: mNote || (hasFev ? `มีไข้ตั้งแต่เช้า (${mT}°C)` : '') };
+          }).filter(Boolean);
+          if (!mIssueList.length) return '';
+          return `
+            <section class="soft-card p-3.5 bg-sky-50/85 space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <p class="font-bold text-sm text-sky-950">ติดตามอาการจากรอบเช้าวันนี้ (${mIssueList.length} คน)</p>
+                <button type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.copyAllMorningToEvening()" class="px-2.5 py-1 rounded-xl bg-white text-sky-900 font-bold text-[11px] shadow-2xs shrink-0">คัดลอกทั้งหมด</button>
+              </div>
+              <div class="space-y-2">
+                ${mIssueList.map(({ st, summary }) => {
+                  const eVal = (this.draftPub.eveningNotes[st.id] || '').trim();
+                  const copied = Boolean(eVal);
+                  return `
+                    <div class="bg-white rounded-2xl p-2.5 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <p class="font-bold text-xs text-ink truncate">${esc(st.nickname)} <span class="font-normal text-muted">${esc(st.className)}</span></p>
+                        <p class="text-[11px] text-rose-700 truncate">${esc(summary)}</p>
+                      </div>
+                      <button id="btnCopyM2E_${esc(st.id)}" type="button" ${editable ? '' : 'disabled'} onclick="window.ROLE_DORM.copyMorningToEvening('${esc(st.id)}')" class="shrink-0 h-8 px-2.5 rounded-xl font-bold text-[11px] transition ${copied ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${copied ? '✓ คัดลอกแล้ว' : 'เหมือนเดิม (คัดลอก)'}</button>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          `;
+        })()}
+
         <div id="dormEveningTempList" class="space-y-3">
           ${visible.map(st => {
             const eT = this.draftPub.eveningTemps[st.id] || '';
@@ -2472,7 +2713,7 @@ export const DormRole = {
                   </div>
                 </div>
 
-                <input type="text" ${editable ? '' : 'disabled'} value="${esc(eNote)}" oninput="window.ROLE_DORM.setStudentField('eNote','${esc(st.id)}',this.value)" placeholder="พิมพ์อาการ / การดูแลเบื้องต้น..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-xs outline-none" />
+                <input type="text" ${editable ? '' : 'disabled'} value="${esc(eNote)}" id="eNoteInp_${esc(st.id)}" oninput="window.ROLE_DORM.setStudentField('eNote','${esc(st.id)}',this.value)" placeholder="พิมพ์อาการ / การดูแลเบื้องต้น..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-xs outline-none" />
 
                 <div id="feverBox_evening_${esc(st.id)}" class="${isFever ? '' : 'hidden'}">${isFever ? this.renderFeverCompactBoxInner('evening', st.id) : ''}</div>
               </div>
@@ -2541,9 +2782,15 @@ export const DormRole = {
           ` : ''}
         </section>
 
-        <!-- ประเมินแม่บ้าน (Consistent 100% ทั้งกลางวันและเย็น) -->
+        <!-- ประเมินแม่บ้าน (ดึงช่วงเช้ามาให้ด้วยหากยังไม่ได้ประเมิน) -->
         <section class="soft-card p-4 space-y-4">
           <h3 class="font-display font-bold text-base text-ink">ประเมินความสะอาดแม่บ้าน</h3>
+          ${!this.draftPriv.hk?.morning ? `
+            <div class="p-3 rounded-2xl bg-amber-50/75 space-y-2">
+              ${this.renderHkBlock('morning', 'ช่วงเช้า (ยังไม่ได้ประเมิน)')}
+            </div>
+            <div class="border-t border-line/70 pt-3"></div>
+          ` : ''}
           ${this.renderHkBlock('noon', 'ช่วงกลางวัน')}
           <div class="border-t border-line/70 pt-4">
             ${this.renderHkBlock('evening', 'ช่วงเย็น')}
@@ -2667,6 +2914,8 @@ export const DormRole = {
       return `${item.name || ''} ${item.itemsText || ''} ${st?.className || ''}`.toLowerCase().includes(q);
     });
     const homeSinceMap = this.currentStatusDoc?.homeSince || {};
+    const homeReasonsMap = this.currentStatusDoc?.homeReasons || {};
+    const inOutLogs = Array.isArray(this.draftPub?.inOutLogs) ? this.draftPub.inOutLogs : [];
     const atkDaysLimit = Number(this.app.getCfg().atkReturnDays) || 7;
     const atHomeList = this.students.filter(st => (this.draftPub.statuses[st.id] || 'IN_SCHOOL') === 'AT_HOME' && matchQ(st));
     const inDormList = this.students.filter(st => (this.draftPub.statuses[st.id] || 'IN_SCHOOL') !== 'AT_HOME' && matchQ(st));
@@ -2693,23 +2942,51 @@ export const DormRole = {
           </section>
         ` : ''}
 
+        ${inOutLogs.length ? `
+          <section class="soft-card p-4 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <h3 class="font-bold text-sm text-ink tnums">เคลื่อนไหวระหว่างวัน (${formatThaiDate(this.dateISO)} · ${inOutLogs.length})</h3>
+              <span class="text-[10.5px] text-muted tnums">ตัดรอบเช้า ${esc(this.getMorningCutoffTime())} น.</span>
+            </div>
+            <div class="space-y-1.5">
+              ${inOutLogs.slice().sort((a, b) => String(a.time || '').localeCompare(String(b.time || ''))).map(lg => `
+                <div class="p-2.5 rounded-2xl bg-[#F2F7FD] flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${lg.action === 'IN' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-900'}">${lg.action === 'IN' ? 'รับเข้าหอ' : 'ส่งกลับบ้าน'}</span>
+                      <b class="text-ink tnums">${esc(lg.time || '-')} น.</b>
+                      <span class="font-semibold text-ink truncate">${esc(lg.nickname || '-')} (${esc(lg.className || '-')})</span>
+                    </div>
+                    ${lg.reason ? `<p class="text-[11px] text-muted truncate mt-0.5">${esc(lg.reason)}</p>` : ''}
+                  </div>
+                  <button type="button" onclick="window.ROLE_DORM.confirmDeleteInOutLogSheet('${esc(lg.id)}')" class="w-7 h-7 rounded-lg bg-white text-muted hover:text-rose-600 flex items-center justify-center shrink-0" title="ลบรายการนี้">×</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        ` : ''}
+
         <section class="soft-card p-4 space-y-2.5">
           <h3 class="font-bold text-sm text-ink tnums">รับกลับเข้าหอนอน (${atHomeList.length} คน)</h3>
           ${atHomeList.map(st => {
             const since = homeSinceMap[st.id] || '';
+            const reason = homeReasonsMap[st.id] || '';
             const daysAway = since ? daysBetweenISO(since, this.dateISO) : 0;
             const needAtk = daysAway >= atkDaysLimit;
             return `
-              <div data-inout-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3 rounded-2xl ${needAtk ? 'bg-amber-50/80' : 'bg-[#F2F7FD]'} flex items-center justify-between gap-2">
+              <div data-inout-row data-hay="${esc(`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${reason}`.toLowerCase())}" ${q && !`${st.nickname} ${st.fullNameNoTitle} ${st.className} ${reason}`.toLowerCase().includes(q) ? 'style="display:none;"' : ''} class="p-3 rounded-2xl ${needAtk ? 'bg-amber-50/80' : 'bg-[#F2F7FD]'} flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
                     <p class="font-semibold text-sm text-ink truncate">${esc(st.nickname)} <span class="font-normal text-xs text-muted">${esc(st.className)}</span></p>
-                    <p class="text-[11px] text-muted truncate">${esc(st.fullNameNoTitle || st.fullName || '')}</p>
+                    <p class="text-[11px] text-muted truncate">${since ? `กลับตั้งแต่ ${formatThaiDate(since)}` : 'ไม่ทราบวันที่กลับ'}${reason ? ` · ${esc(reason)}` : ''}</p>
                     ${needAtk ? `<span class="inline-block mt-1 px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[10.5px] font-bold">หยุด ${daysAway} วัน (ตรวจ ATK)</span>` : ''}
                   </div>
                 </div>
-                <button type="button" onclick="window.ROLE_DORM.openReceiveSheet('${esc(st.id)}', ${daysAway})" class="shrink-0 px-3.5 py-2 rounded-xl bg-[#203A3C] text-white font-semibold">รับเข้าหอ</button>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <button type="button" onclick="window.ROLE_DORM.openEditHomeInfoSheet('${esc(st.id)}')" class="h-9 px-2.5 rounded-xl bg-white text-ink font-semibold text-xs shadow-2xs">แก้ไข</button>
+                  <button type="button" onclick="window.ROLE_DORM.openReceiveSheet('${esc(st.id)}', ${daysAway})" class="h-9 px-3 rounded-xl bg-[#203A3C] text-white font-semibold">รับเข้าหอ</button>
+                </div>
               </div>
             `;
           }).join('') || '<p class="text-center text-muted py-4">ไม่พบรายชื่อนักเรียนกลับบ้าน</p>'}
@@ -2754,14 +3031,161 @@ export const DormRole = {
     });
   },
 
+  getInOutLogImpact(lg) {
+    const mCut = this.getMorningCutoffTime();
+    const eCut = this.getEveningCutoffTime();
+    const t = lg.time || '12:00';
+    const affectsMorning = t <= mCut;
+    const affectsEvening = !lg.afterEveningLock && t <= eCut;
+    const hasNewer = (this.draftPub.inOutLogs || []).some(
+      x => x.id !== lg.id && x.studentId === lg.studentId && String(x.time || '') >= String(t)
+    );
+    return { affectsMorning, affectsEvening, hasNewer };
+  },
+
+  confirmDeleteInOutLogSheet(logId) {
+    const lg = (this.draftPub.inOutLogs || []).find(x => x.id === logId);
+    if (!lg) return;
+    const imp = this.getInOutLogImpact(lg);
+    let impactMsg = 'จะคืนสถานะปัจจุบันสำหรับ <b>ยอดเช้าวันพรุ่งนี้</b> (ไม่กระทบยอดเช้าและยอดเย็นวันนี้)';
+    if (imp.hasNewer) {
+      impactMsg = 'พบรายการใหม่กว่าของเด็กคนนี้ในวันเดียวกัน ระบบจะลบเฉพาะบรรทัดประวัติโดย <b>ไม่เปลี่ยนสถานะปัจจุบัน</b>';
+    } else if (imp.affectsMorning && imp.affectsEvening) {
+      impactMsg = 'รายการนี้เกิดช่วงเช้า การลบจะส่งผลต่อ <b>ยอดเช้า</b> และ <b>ยอดเย็น</b>';
+    } else if (imp.affectsEvening) {
+      impactMsg = 'การลบรายการนี้จะส่งผลต่อ <b>ยอดเย็น</b> (ไม่กระทบยอดเช้า)';
+    }
+
+    this.app.openSheet(`
+      <div class="p-5 space-y-4 sheet-safe-pb text-xs">
+        <div class="space-y-1.5">
+          <h3 class="font-display font-bold text-base text-ink">ยืนยันลบรายการเคลื่อนไหว?</h3>
+          <p class="text-sm font-semibold text-ink">${lg.action === 'IN' ? 'รับเข้าหอ' : 'ส่งกลับบ้าน'} · ${esc(lg.nickname)} (${esc(lg.time || '-')} น.)</p>
+          <p class="p-3 rounded-2xl bg-amber-50 text-amber-950 leading-relaxed">${impactMsg}</p>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="window.APP.closeSheet(true)" class="h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold">ยกเลิก</button>
+          <button type="button" onclick="window.ROLE_DORM.deleteInOutLog('${esc(lg.id)}')" class="h-11 rounded-2xl bg-rose-600 text-white font-bold">ยืนยันลบและคืนสถานะ</button>
+        </div>
+      </div>
+    `, false);
+  },
+
+  async deleteInOutLog(logId) {
+    const lg = (this.draftPub.inOutLogs || []).find(x => x.id === logId);
+    if (!lg) return;
+    const imp = this.getInOutLogImpact(lg);
+    this.draftPub.inOutLogs = (this.draftPub.inOutLogs || []).filter(x => x.id !== logId);
+
+    const affectedConfirmed = [];
+    if (!imp.hasNewer && lg.studentId) {
+      const prevSt = lg.prevStatus || (lg.action === 'IN' ? 'AT_HOME' : 'IN_SCHOOL');
+      this.draftPub.statuses[lg.studentId] = prevSt;
+
+      if (imp.affectsMorning && this.draftPub.morningSnapshot?.statuses) {
+        this.draftPub.morningSnapshot.statuses[lg.studentId] = prevSt;
+        this.draftPub.morningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.morningSnapshot.statuses, this.draftPub.morningTemps);
+        if (this.draftPub.confirmedMorning) affectedConfirmed.push('morning');
+      }
+      if (imp.affectsEvening && this.draftPub.eveningSnapshot?.statuses) {
+        this.draftPub.eveningSnapshot.statuses[lg.studentId] = prevSt;
+        this.draftPub.eveningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.eveningSnapshot.statuses, this.draftPub.eveningTemps);
+        if (this.draftPub.confirmedEvening) affectedConfirmed.push('evening');
+      }
+
+      if (prevSt === 'AT_HOME') {
+        await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+          homeSince: { [lg.studentId]: lg.prevHomeSince || '' },
+          homeReasons: { [lg.studentId]: lg.prevHomeReason || '' }
+        });
+      } else {
+        await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+          homeSince: { [lg.studentId]: '' },
+          homeReasons: { [lg.studentId]: '' }
+        });
+      }
+    }
+
+    this.app.closeSheet(true);
+    await this.saveDaily(false);
+    if (affectedConfirmed.length) {
+      this.scheduleReReportNotice(affectedConfirmed, 0);
+    } else {
+      this.app.toast('ลบรายการและคืนสถานะเรียบร้อยแล้วค่ะ', 'info');
+    }
+  },
+
+  openEditHomeInfoSheet(sid) {
+    const st = this.students.find(x => x.id === sid);
+    if (!st) return;
+    const curSince = this.currentStatusDoc?.homeSince?.[sid] || '';
+    const curReason = this.currentStatusDoc?.homeReasons?.[sid] || '';
+    this._homeInfoDraft = { sid, since: curSince, reason: curReason };
+    this.renderEditHomeInfoSheet(st);
+  },
+
+  renderEditHomeInfoSheet(st) {
+    const d = this._homeInfoDraft;
+    const isUnknown = d.since === '';
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-ink truncate">แก้ไขข้อมูลการกลับบ้าน · ${esc(st.nickname)}</h3>
+          <p class="text-xs text-muted truncate">${esc(st.fullNameNoTitle)} (${esc(st.className)})</p>
+        </div>
+        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3.5 text-xs">
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">กลับบ้านตั้งแต่วันที่ (ใช้นับ 7 วันตรวจ ATK)</label>
+          <div class="flex items-center gap-2">
+            <input type="date" value="${esc(d.since)}" onchange="window.ROLE_DORM._homeInfoDraft.since=this.value;window.ROLE_DORM.renderEditHomeInfoSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-3 font-semibold outline-none ${isUnknown ? 'opacity-55' : ''}" />
+            <button type="button" onclick="window.ROLE_DORM._homeInfoDraft.since=(window.ROLE_DORM._homeInfoDraft.since===''?'${this.dateISO}':'');window.ROLE_DORM.renderEditHomeInfoSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 px-3 rounded-xl font-bold transition ${isUnknown ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${isUnknown ? '✓ ไม่ทราบ' : 'ไม่ทราบ'}</button>
+          </div>
+        </div>
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">สาเหตุที่กลับบ้าน (โน้ตเตือนความจำ)</label>
+          <div class="flex flex-wrap gap-1.5">
+            ${SEND_HOME_REASONS.map(r => `
+              <button type="button" onclick="window.ROLE_DORM._homeInfoDraft.reason='${esc(r)}';document.getElementById('inpEditHomeReason').value='${esc(r)}';" class="px-2.5 py-1.5 rounded-full text-[11px] font-semibold ${d.reason===r?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${esc(r)}</button>
+            `).join('')}
+          </div>
+          <input id="inpEditHomeReason" type="text" value="${esc(d.reason)}" oninput="window.ROLE_DORM._homeInfoDraft.reason=this.value;" placeholder="ระบุสาเหตุเพิ่มเติม..." class="w-full h-10 bg-[#EBF1F6] rounded-2xl px-3.5 text-sm outline-none" />
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="window.ROLE_DORM.saveEditHomeInfo()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกข้อมูลการกลับบ้าน</button>
+      </div>
+    `, false);
+  },
+
+  async saveEditHomeInfo() {
+    const d = this._homeInfoDraft;
+    if (!d) return;
+    this.app.showSavingPill?.('กำลังบันทึกข้อมูลการกลับบ้าน...');
+    try {
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+        homeSince: { [d.sid]: d.since || '' },
+        homeReasons: { [d.sid]: (d.reason || '').trim() }
+      });
+      this.app.closeSheet(true);
+      this.app.toast('อัปเดตวันที่และสาเหตุการกลับบ้านแล้วค่ะ', 'success');
+    } catch (err) {
+      this.app.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
+    }
+  },
+
   openReceiveSheet(sid, daysAway = 0) {
     const st = this.students.find(x => x.id === sid);
     const atkDaysLimit = Number(this.app.getCfg().atkReturnDays) || 7;
     const needAtk = daysAway >= atkDaysLimit;
     this.inOutDraft = {
       sid, daysAway, needAtk,
+      time: nowHHMM(),
       recvItems: { med: Boolean(st?.hasMed), idCard: true, disCard: true, items: true },
-      atkStatus: needAtk ? 'PENDING' : 'PASS', positiveDiseases: []
+      atkStatus: needAtk ? 'PENDING' : 'PASS', atkAction: 'INFIRMARY', positiveDiseases: []
     };
     this.renderReceiveSheet(st);
   },
@@ -2778,6 +3202,13 @@ export const DormRole = {
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        <div class="bg-[#F2F7FD] rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div>
+            <p class="font-bold text-ink">เวลารับเข้าหอจริง (ย้อนเวลาในวันนี้ได้)</p>
+            <p class="text-[10.5px] text-muted tnums">หลัง ${esc(this.getMorningCutoffTime())} น. จะไม่นำไปรวมยอดเช้า</p>
+          </div>
+          <input type="time" value="${esc(d.time || nowHHMM())}" onchange="window.ROLE_DORM.inOutDraft.time=this.value;" class="h-9 bg-white rounded-xl px-2.5 font-bold text-ink outline-none tnums" />
+        </div>
         ${d.needAtk ? `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 font-semibold">นักเรียนอยู่บ้านมา ${d.daysAway} วัน (ครบเกณฑ์ ${this.app.getCfg().atkReturnDays || 7} วัน) กรุณาระบุผลตรวจ ATK แรกรับค่ะ</div>` : ''}
         <div class="grid grid-cols-2 gap-2">
           ${HANDOVER_ITEMS_4.map(it => {
@@ -2808,6 +3239,13 @@ export const DormRole = {
                 return `<button onclick="window.ROLE_DORM.toggleInOutDis('${dis}','${esc(st.id)}')" class="h-10 rounded-xl font-bold border ${on ? 'bg-rose-600 text-white border-transparent' : 'bg-white text-rose-700 border-rose-200'}">${on ? 'พบ ' : ''}${dis}</button>`;
               }).join('')}
             </div>
+            <div class="pt-1.5 space-y-1">
+              <p class="font-bold text-rose-900">การดูแลหลังพบเชื้อ</p>
+              <div class="grid grid-cols-1 gap-1.5">
+                <button type="button" onclick="window.ROLE_DORM.inOutDraft.atkAction='INFIRMARY';window.ROLE_DORM.renderReceiveSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 px-3 rounded-xl font-bold text-left border transition ${d.atkAction==='INFIRMARY' ? 'bg-amber-600 text-white border-transparent' : 'bg-white text-ink border-line'}">${d.atkAction==='INFIRMARY' ? '✓ ' : ''}แยกกักตัวเรือนพยาบาล/เวรวิกาลฯ (นับเข้ายอดเย็น)</button>
+                <button type="button" onclick="window.ROLE_DORM.inOutDraft.atkAction='AT_HOME';window.ROLE_DORM.renderReceiveSheet(window.ROLE_DORM.students.find(x=>x.id==='${esc(st.id)}'));" class="h-10 px-3 rounded-xl font-bold text-left border transition ${d.atkAction==='AT_HOME' ? 'bg-slate-700 text-white border-transparent' : 'bg-white text-ink border-line'}">${d.atkAction==='AT_HOME' ? '✓ ' : ''}ผู้ปกครองรับกลับบ้านทันที (ไม่นับเข้ายอดเย็น)</button>
+              </div>
+            </div>
           ` : ''}
         </div>
       </div>
@@ -2827,6 +3265,13 @@ export const DormRole = {
   async confirmReceive() {
     const d = this.inOutDraft;
     const st = this.students.find(x => x.id === d.sid);
+    const selectedTime = d.time || nowHHMM();
+    if (this.dateISO === todayISO() && selectedTime > nowHHMM()) {
+      return this.app.toast('ไม่สามารถเลือกเวลาล่วงหน้าเกินเวลาปัจจุบันได้ค่ะ', 'error');
+    }
+
+    let nextStatus = 'IN_SCHOOL';
+    let logReason = 'รับกลับเข้าหอนอน';
     if (d.atkStatus === 'POS' && d.positiveDiseases.length) {
       await FB.addCollectionDoc('pathogenLogs', {
         date: this.dateISO, studentId: st.id,
@@ -2834,13 +3279,70 @@ export const DormRole = {
         dormId: this.dormId, className: st.className || '',
         diseases: [...d.positiveDiseases], source: 'ตรวจแรกรับเข้าหอ'
       });
-      this.app.closeSheet(true);
-      this.app.toast(`บันทึกพบเชื้อ ${d.positiveDiseases.join(' + ')} แจ้งเตือนพยาบาลแล้วค่ะ`, 'error');
-      return;
+      if (d.atkAction === 'AT_HOME') {
+        this.app.closeSheet(true);
+        this.app.toast(`บันทึกพบเชื้อ ${d.positiveDiseases.join(' + ')} (ผู้ปกครองรับกลับบ้านแล้ว)`, 'error');
+        return;
+      }
+      nextStatus = 'INFIRMARY';
+      logReason = `ATK พบเชื้อ (${d.positiveDiseases.join('+')}) · แยกกักตัวเรือนพยาบาล/เวรวิกาลฯ`;
     }
+
+    const mCut = this.getMorningCutoffTime();
+    const eCut = this.getEveningCutoffTime();
+    const isBeforeMorningCutoff = selectedTime <= mCut;
+    const isEveningLocked = Boolean(this.draftPub.confirmedEvening) || (selectedTime > eCut);
+
     const prevStatus = this.draftPub.statuses[st.id] || 'AT_HOME';
-    this.draftPub.statuses[st.id] = 'IN_SCHOOL';
-    // ซิงก์สถานะของใช้ 4 ชิ้นเข้า dormCurrentStatus.belongings
+    const prevHomeSince = this.currentStatusDoc?.homeSince?.[st.id] || '';
+    const prevHomeReason = this.currentStatusDoc?.homeReasons?.[st.id] || '';
+    const prevMSnap = this.draftPub.morningSnapshot ? JSON.parse(JSON.stringify(this.draftPub.morningSnapshot)) : null;
+    const prevESnap = this.draftPub.eveningSnapshot ? JSON.parse(JSON.stringify(this.draftPub.eveningSnapshot)) : null;
+
+    if (!isBeforeMorningCutoff && !this.draftPub.morningSnapshot) {
+      this.draftPub.morningSnapshot = {
+        statuses: { ...this.draftPub.statuses },
+        counts: this.computeCounts(),
+        total: this.students.length,
+        at: this.draftPub.confirmedAt || mCut
+      };
+    }
+    if (isEveningLocked && !this.draftPub.eveningSnapshot) {
+      this.draftPub.eveningSnapshot = {
+        statuses: { ...this.draftPub.statuses },
+        counts: this.computeCountsFromStatuses(this.draftPub.statuses, this.draftPub.eveningTemps),
+        total: this.students.length,
+        at: this.draftPub.confirmedEveningAt || eCut
+      };
+    }
+
+    this.draftPub.statuses[st.id] = nextStatus;
+    if (isBeforeMorningCutoff && this.draftPub.morningSnapshot?.statuses) {
+      this.draftPub.morningSnapshot.statuses[st.id] = nextStatus;
+      this.draftPub.morningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.morningSnapshot.statuses, this.draftPub.morningTemps);
+    }
+    if (!isEveningLocked && this.draftPub.eveningSnapshot?.statuses) {
+      this.draftPub.eveningSnapshot.statuses[st.id] = nextStatus;
+      this.draftPub.eveningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.eveningSnapshot.statuses, this.draftPub.eveningTemps);
+    }
+
+    const logId = 'io_' + Date.now();
+    if (!Array.isArray(this.draftPub.inOutLogs)) this.draftPub.inOutLogs = [];
+    this.draftPub.inOutLogs.push({
+      id: logId,
+      time: selectedTime,
+      recordedAt: nowHHMM(),
+      studentId: st.id,
+      nickname: st.nickname || '',
+      className: st.className || '',
+      action: 'IN',
+      reason: logReason,
+      prevStatus,
+      prevHomeSince,
+      prevHomeReason,
+      afterEveningLock: isEveningLocked
+    });
+
     const curB = this.currentStatusDoc?.belongings?.[st.id] || {};
     const nextB = {
       ...curB,
@@ -2849,11 +3351,29 @@ export const DormRole = {
       disCard: Boolean(d.recvItems?.disCard),
       items: Boolean(d.recvItems?.items)
     };
-    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: { [st.id]: nextB } });
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+      belongings: { [st.id]: nextB },
+      homeSince: { [st.id]: '' },
+      homeReasons: { [st.id]: '' }
+    });
     this.app.closeSheet(true);
     await this.saveDaily(false);
-    showUndoToast(`รับ ${st.nickname} กลับเข้าหอแล้ว`, async () => {
+
+    const affected = [];
+    if (isBeforeMorningCutoff && this.draftPub.confirmedMorning) affected.push('morning');
+    if (!isEveningLocked && this.draftPub.confirmedEvening) affected.push('evening');
+    if (affected.length) this.scheduleReReportNotice(affected, 6200);
+
+    showUndoToast(nextStatus === 'INFIRMARY' ? `รับ ${st.nickname} แยกกักตัวเรือนพยาบาล/เวรวิกาลฯ แล้ว` : `รับ ${st.nickname} กลับเข้าหอแล้ว`, async () => {
+      this.cancelReReportTimer();
       this.draftPub.statuses[st.id] = prevStatus;
+      this.draftPub.morningSnapshot = prevMSnap;
+      this.draftPub.eveningSnapshot = prevESnap;
+      this.draftPub.inOutLogs = (this.draftPub.inOutLogs || []).filter(x => x.id !== logId);
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+        homeSince: { [st.id]: prevHomeSince },
+        homeReasons: { [st.id]: prevHomeReason }
+      });
       await this.saveDaily(false);
       this.app.toast(`ยกเลิกการรับเข้าหอ (${st.nickname}) แล้วค่ะ`, 'info');
     });
@@ -2864,6 +3384,7 @@ export const DormRole = {
     const b = this.currentStatusDoc?.belongings?.[sid] || {};
     this.inOutDraft = {
       sid,
+      time: nowHHMM(),
       reason: SEND_HOME_REASONS[0],
       handed: {
         med: st.hasMed ? Boolean(b.med) : true,
@@ -2898,6 +3419,13 @@ export const DormRole = {
         <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+        <div class="bg-[#F2F7FD] rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div>
+            <p class="font-bold text-ink">เวลาส่งกลับบ้านจริง (ย้อนเวลาในวันนี้ได้)</p>
+            <p class="text-[10.5px] text-muted tnums">หลัง ${esc(this.getMorningCutoffTime())} น. จะไม่นำไปหักจากยอดเช้า</p>
+          </div>
+          <input type="time" value="${esc(d.time || nowHHMM())}" onchange="window.ROLE_DORM.inOutDraft.time=this.value;" class="h-9 bg-white rounded-xl px-2.5 font-bold text-ink outline-none tnums" />
+        </div>
         <div class="space-y-1.5">
           <label class="font-bold text-ink block">เหตุผล</label>
           <div class="flex flex-wrap gap-1.5">
@@ -2938,8 +3466,65 @@ export const DormRole = {
   async confirmSendHome() {
     const d = this.inOutDraft;
     const st = this.students.find(x => x.id === d.sid);
+    const selectedTime = d.time || nowHHMM();
+    if (this.dateISO === todayISO() && selectedTime > nowHHMM()) {
+      return this.app.toast('ไม่สามารถเลือกเวลาล่วงหน้าเกินเวลาปัจจุบันได้ค่ะ', 'error');
+    }
+    const mCut = this.getMorningCutoffTime();
+    const eCut = this.getEveningCutoffTime();
+    const isBeforeMorningCutoff = selectedTime <= mCut;
+    const isEveningLocked = Boolean(this.draftPub.confirmedEvening) || (selectedTime > eCut);
+
     const prevStatus = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
+    const prevHomeSince = this.currentStatusDoc?.homeSince?.[st.id] || '';
+    const prevHomeReason = this.currentStatusDoc?.homeReasons?.[st.id] || '';
+    const prevMSnap = this.draftPub.morningSnapshot ? JSON.parse(JSON.stringify(this.draftPub.morningSnapshot)) : null;
+    const prevESnap = this.draftPub.eveningSnapshot ? JSON.parse(JSON.stringify(this.draftPub.eveningSnapshot)) : null;
+
+    if (!isBeforeMorningCutoff && !this.draftPub.morningSnapshot) {
+      this.draftPub.morningSnapshot = {
+        statuses: { ...this.draftPub.statuses },
+        counts: this.computeCounts(),
+        total: this.students.length,
+        at: this.draftPub.confirmedAt || mCut
+      };
+    }
+    if (isEveningLocked && !this.draftPub.eveningSnapshot) {
+      this.draftPub.eveningSnapshot = {
+        statuses: { ...this.draftPub.statuses },
+        counts: this.computeCountsFromStatuses(this.draftPub.statuses, this.draftPub.eveningTemps),
+        total: this.students.length,
+        at: this.draftPub.confirmedEveningAt || eCut
+      };
+    }
+
     this.draftPub.statuses[st.id] = 'AT_HOME';
+    if (isBeforeMorningCutoff && this.draftPub.morningSnapshot?.statuses) {
+      this.draftPub.morningSnapshot.statuses[st.id] = 'AT_HOME';
+      this.draftPub.morningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.morningSnapshot.statuses, this.draftPub.morningTemps);
+    }
+    if (!isEveningLocked && this.draftPub.eveningSnapshot?.statuses) {
+      this.draftPub.eveningSnapshot.statuses[st.id] = 'AT_HOME';
+      this.draftPub.eveningSnapshot.counts = this.computeCountsFromStatuses(this.draftPub.eveningSnapshot.statuses, this.draftPub.eveningTemps);
+    }
+
+    const logId = 'io_' + Date.now();
+    if (!Array.isArray(this.draftPub.inOutLogs)) this.draftPub.inOutLogs = [];
+    this.draftPub.inOutLogs.push({
+      id: logId,
+      time: selectedTime,
+      recordedAt: nowHHMM(),
+      studentId: st.id,
+      nickname: st.nickname || '',
+      className: st.className || '',
+      action: 'OUT',
+      reason: (d.reason || '').trim(),
+      prevStatus,
+      prevHomeSince,
+      prevHomeReason,
+      afterEveningLock: isEveningLocked
+    });
+
     const pending = HANDOVER_ITEMS_4
       .filter(it => !(it.key === 'med' && !st.hasMed) && !d.handed[it.key])
       .map(it => it.label);
@@ -2949,7 +3534,6 @@ export const DormRole = {
     if (pending.length) {
       this.draftPriv.pendingItems[st.id] = { name: `${st.nickname} · ${st.fullNameNoTitle}`, itemsText: `ค้างคืน${pending.join(' · ')}`, pendingKeys, note: formatThaiDate(this.dateISO) };
     }
-    // ซิงก์ของที่ส่งคืนผู้ปกครองแล้วออก (false) และคงของที่ค้างหอไว้ (true)
     const curB = this.currentStatusDoc?.belongings?.[st.id] || {};
     const nextB = {
       ...curB,
@@ -2958,12 +3542,29 @@ export const DormRole = {
       disCard: !d.handed.disCard,
       items: !d.handed.items
     };
-    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], { belongings: { [st.id]: nextB } });
+    await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+      belongings: { [st.id]: nextB },
+      homeSince: { [st.id]: this.dateISO },
+      homeReasons: { [st.id]: (d.reason || '').trim() }
+    });
     await this.saveDaily(false);
 
+    const affected = [];
+    if (isBeforeMorningCutoff && this.draftPub.confirmedMorning) affected.push('morning');
+    if (!isEveningLocked && this.draftPub.confirmedEvening) affected.push('evening');
+    if (affected.length) this.scheduleReReportNotice(affected, 6200);
+
     showUndoToast(`ส่ง ${st.nickname} กลับบ้านแล้ว`, async () => {
+      this.cancelReReportTimer();
       this.draftPub.statuses[st.id] = prevStatus;
+      this.draftPub.morningSnapshot = prevMSnap;
+      this.draftPub.eveningSnapshot = prevESnap;
+      this.draftPub.inOutLogs = (this.draftPub.inOutLogs || []).filter(x => x.id !== logId);
       delete this.draftPriv.pendingItems[st.id];
+      await FB.saveDocMerge(['dormCurrentStatus', this.dormId], {
+        homeSince: { [st.id]: prevHomeSince },
+        homeReasons: { [st.id]: prevHomeReason }
+      });
       this.app.closeSheet(true);
       await this.saveDaily(false);
       this.app.toast(`ยกเลิกการส่งกลับบ้าน (${st.nickname}) แล้วค่ะ`, 'info');
@@ -2971,7 +3572,20 @@ export const DormRole = {
 
     const dm = getDorm(this.dormId);
     const particle = this.app.profile?.particle || 'ค่ะ';
-    const msg = `เรียนผู้บริหาร ครูเวรประจำวัน และครูหอนอนทุกท่าน\n\nหอนอน ${dm.full}\nขออนุญาตแจ้งส่งนักเรียน\n\n${st.fullName} (${st.nickname}) ห้อง ${st.className}\n\nเนื่องจาก ${d.reason}\n\nขอบคุณ${particle}`;
+    const tookEveMed = this.draftPriv.medLogs?.evening?.[st.id] === 'กินแล้ว';
+    const tookBedMed = this.draftPriv.medLogs?.bedtime?.[st.id] === 'กินแล้ว';
+    const eveTemp = String(this.draftPub.eveningTemps?.[st.id] || '').trim();
+    const medParts = [];
+    if (tookEveMed && tookBedMed) medParts.push('รับประทานยาเย็นและยาก่อนนอนเรียบร้อยแล้ว');
+    else if (tookEveMed) medParts.push('รับประทานยาเย็นเรียบร้อยแล้ว');
+    else if (tookBedMed) medParts.push('รับประทานยาก่อนนอนเรียบร้อยแล้ว');
+    const tempPart = eveTemp ? `อุณหภูมิตอนเย็น ${eveTemp}°C` : '';
+    let extraHealthLine = '';
+    if (medParts.length && tempPart) extraHealthLine = `\nทั้งนี้นักเรียน${medParts[0]} (${tempPart})`;
+    else if (medParts.length) extraHealthLine = `\nทั้งนี้นักเรียน${medParts[0]}`;
+    else if (tempPart) extraHealthLine = `\nทั้งนี้นักเรียนมี${tempPart}`;
+
+    const msg = `เรียนผู้บริหาร ครูเวรประจำวัน และครูหอนอนทุกท่าน\n\nหอนอน ${dm.full}\nขออนุญาตแจ้งส่งนักเรียน\n\n${st.fullName} (${st.nickname}) ห้อง ${st.className}\n\nเวลา ${selectedTime} น. เนื่องจาก ${d.reason}${extraHealthLine}\n\nขอบคุณ${particle}`;
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
         <h3 class="font-display font-bold text-base text-ink">ข้อความแจ้งในกลุ่ม LINE</h3>
@@ -3600,18 +4214,26 @@ export const DormRole = {
 
   buildDormReportCardHTML() {
     const dm = getDorm(this.dormId);
-    const counts = this.computeCounts();
     const cfg = this.app.getCfg();
     const isMorning = this.reportPeriod === 'morning';
+    const stMap = isMorning
+      ? (this.draftPub.morningSnapshot?.statuses || this.draftPub.statuses)
+      : (this.draftPub.eveningSnapshot?.statuses || this.draftPub.statuses);
+    const counts = isMorning
+      ? this.getMorningCounts()
+      : this.getEveningCounts();
     const tempMap = isMorning ? this.draftPub.morningTemps : this.draftPub.eveningTemps;
     const feverTh = Number(cfg.feverThreshold) || 37.5;
     const feverCnt = this.students.filter(st => !isNaN(parseFloat(tempMap?.[st.id])) && parseFloat(tempMap[st.id]) >= feverTh).length;
     const team = resolveActiveDormTeam(this.app.roster, this.dormId, this.dateISO, nowHHMM(), cfg.sundayShiftTime);
     const specialList = this.students.filter(st => {
-      const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
+      const s = stMap[st.id] || 'IN_SCHOOL';
       const t = parseFloat(tempMap?.[st.id]);
       return s !== 'IN_SCHOOL' || (!isNaN(t) && t >= feverTh);
     });
+    const inOutLogs = Array.isArray(this.draftPub?.inOutLogs) ? this.draftPub.inOutLogs : [];
+    const inCnt = inOutLogs.filter(x => x.action === 'IN').length;
+    const outCnt = inOutLogs.filter(x => x.action === 'OUT').length;
 
     return `
       <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#203A3C;width:100%;box-sizing:border-box;">
@@ -3631,13 +4253,14 @@ export const DormRole = {
             <div style="background:#F7F6F2;border-radius:12px;padding:10px 12px;">
               <div style="font-weight:700;margin-bottom:4px;">รายการติดตาม (${specialList.length} คน)</div>
               ${specialList.slice(0, 12).map(st => {
-                const s = this.draftPub.statuses[st.id] || 'IN_SCHOOL';
+                const s = stMap[st.id] || 'IN_SCHOOL';
                 const t = tempMap?.[st.id];
                 const lbl = s === 'AT_HOME' ? 'กลับบ้าน' : s === 'HOSPITAL' ? 'ส่งต่อ รพ.' : s === 'INFIRMARY' ? 'เรือนพยบ.' : `ไข้ ${t}°C`;
                 return `<div>• ${esc(st.nickname)} (${esc(st.className)}) — <b>${lbl}</b></div>`;
               }).join('')}
             </div>
           ` : ''}
+          ${!isMorning && inOutLogs.length ? `<div style="background:#E6F1F4;border-radius:10px;padding:7px 10px;font-size:11px;color:#203A3C;font-weight:600;">เคลื่อนไหวระหว่างวัน: รับเข้าหอ ${inCnt} · ส่งกลับบ้าน ${outCnt}</div>` : ''}
           <div style="border-top:1px solid #DCE7F0;padding-top:8px;font-size:11px;color:#5E7275;line-height:1.5;">
             <div style="font-weight:700;color:#203A3C;margin-bottom:2px;">ครูเวร${esc(team.teamNo)}</div>
             ${(team.namesText || '-').split(/[,·\n]+/).map(n => n.trim()).filter(Boolean).map(n => `<div>${esc(n)}</div>`).join('') || '<div>-</div>'}
@@ -3654,6 +4277,8 @@ export const DormRole = {
     this.app.showLoadingOverlay?.('กำลังสร้างภาพส่ง LINE', 'กรุณารอสักครู่...');
     try {
       await exportCardAsPng(this.buildDormReportCardHTML(), `รายงานหอ_${this.dormId}_${this.reportPeriod}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
+      if (isMorning) this.reReportNotice.morning = false;
+      else this.reReportNotice.evening = false;
     } finally {
       this.app.hideLoadingOverlay?.();
     }
