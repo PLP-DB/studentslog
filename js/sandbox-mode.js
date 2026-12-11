@@ -1,8 +1,9 @@
 /**
- * js/sandbox-mode.js (v4.4.3 — Live Pub/Sub Safe Sandbox Mode)
+ * js/sandbox-mode.js (v4.9.14 — Live Pub/Sub Safe Sandbox Mode)
  * โหมดทดลองใช้งานระบบแบบไหลเชื่อมกันสดๆ ระหว่างหอนอน ↔ พยาบาล ↔ ป้อมยาม ↔ ประจำชั้น ↔ ผู้บริหาร
  * - จำลองข้อมูลทั้งหมดในหน่วยความจำ พร้อมระบบแจ้งเตือนสด (In-Memory Pub/Sub)
- * - ดักการทำงานของ FB ทั้งหมดขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง 100%
+ * - ดักการทำงานของ FB ทั้งหมด (รวม Wrapper getDocsQuery/setDocPath/updateDocPath/deleteDocPath)
+ *   ขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง 100%
  */
 import { FB } from './firebase-core.js';
 import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS } from './shared-utils.js';
@@ -148,11 +149,14 @@ function createInitialSandboxStore() {
   const initialCases = [
     {
       id: 'SBX_CASE_1', date: today, time: '08:30', studentId: 'SBX-001',
-      studentNameNoTitle: 'กล้า ใจดี (กล้า)', className: 'ป.2/1', dormitory: 'ชาย 1', dormId: 'chai1',
-      sender: 'ครูสมชาย ใจกว้าง', symptoms: ['ไข้'], service: 'เช็ดตัวลดไข้และให้ยาน้ำพาราฯ 3.5 ซีซี',
-      status: 'ตรวจ/รักษาแล้ว - พักสังเกตอาการ', continuousCare: 'วัดไข้ซ้ำทุก 2 ชม.',
-      referral: ['ไป-กลับเรือนพยาบาล'], hospital: '', note: 'เคสจำลองสำหรับทดลองใช้งาน',
-      atkResult: 'NONE', atkDiseases: [], contagiousDiseases: [], otherDisease: '', atkText: '',
+      nickname: 'กล้า', studentName: 'ด.ช.กล้า ใจดี', studentNameNoTitle: 'กล้า ใจดี',
+      className: 'ป.2/1', dormitory: 'ชาย 1', dormId: 'chai1',
+      sender: 'ครูสมชาย ใจกว้าง', referrer: 'ครู: ครูสมชาย ใจกว้าง',
+      symptoms: ['ไข้'], service: 'เช็ดตัวลดไข้และให้ยาน้ำพาราฯ 3.5 ซีซี',
+      status: 'พักสังเกตอาการ', continuousCare: 'วัดไข้ซ้ำทุก 2 ชม.',
+      referral: ['ไป-กลับเรือนพยาบาล'], careActions: ['ไป-กลับเรือนพยาบาล'],
+      hospital: '', note: 'เคสจำลองสำหรับทดลองใช้งาน',
+      atkResult: 'NONE', atkDiseases: [], contagiousDiseases: [], otherDisease: '', atkText: '', pathogen: '',
       sheetSyncStatus: 'SYNCED'
     }
   ];
@@ -231,7 +235,7 @@ function createInitialSandboxStore() {
       records: { 'SBX-004': { status: 'PRESENT', arrivedAt: '07:50', medReceived: true, bagOk: true, bodyOk: true, atkStatus: 'PASS' } }
     },
     [`dailySport/${today}`]: { date: today, entries: [] },
-    [`nurseCalls/${today}`]: { date: today, queue: [], ackIds: {} },
+    [`nurseCalls/${today}`]: { date: today, items: [], queue: [], ackIds: {} },
     [`dailySummary/${today}`]: {
       date: today,
       dorms: { chai1: { confirmed: true, confirmedAt: '07:40', total: 2, inSchool: 2, sick: 0, hospital: 0, atHome: 0, fever: 1 } },
@@ -246,7 +250,7 @@ function createInitialSandboxStore() {
     pathogenLogs: [
       {
         id: 'SBX_PATH_1', date: today, caseId: 'SBX_CASE_1', studentId: 'SBX-001',
-        studentName: 'กล้า · กล้า ใจดี (ป.2/1)', dormId: 'chai1', className: 'ป.2/1',
+        studentName: 'กล้า · ด.ช.กล้า ใจดี (ป.2/1)', dormId: 'chai1', className: 'ป.2/1',
         diseases: ['Flu A'], source: 'เรือนพยาบาล (จำลอง)'
       }
     ],
@@ -396,7 +400,12 @@ export const SANDBOX = {
       watchDoc: FB.watchDoc.bind(FB),
       watchCollection: FB.watchCollection.bind(FB),
       getDocOnce: FB.getDocOnce.bind(FB),
+      getDocsQuery: FB.getDocsQuery.bind(FB),
+      setDocPath: FB.setDocPath.bind(FB),
+      updateDocPath: FB.updateDocPath.bind(FB),
+      deleteDocPath: FB.deleteDocPath.bind(FB),
       addCollectionDoc: FB.addCollectionDoc.bind(FB),
+      renameHospitalInCases: FB.renameHospitalInCases.bind(FB),
       getStudentsBucketCached: FB.getStudentsBucketCached.bind(FB),
       saveDocMerge: FB.saveDocMerge.bind(FB),
       saveInfirmaryCase: FB.saveInfirmaryCase.bind(FB),
@@ -422,6 +431,49 @@ export const SANDBOX = {
       return self._readDoc(pathSegments);
     };
 
+    FB.getDocsQuery = async (colName) => {
+      if (!self.active) return self._orig.getDocsQuery(...arguments);
+      return cloneObj(self.store.collections[colName] || []);
+    };
+
+    FB.setDocPath = async (pathSegments, payload, merge = false) => {
+      if (!self.active) return self._orig.setDocPath(pathSegments, payload, merge);
+      const key = pathSegments.join('/');
+      if (merge) {
+        return FB.saveDocMerge(pathSegments, payload);
+      }
+      self.store.docs[key] = cloneObj(payload || {});
+      self._notifyDoc(key);
+    };
+
+    FB.updateDocPath = async (pathSegments, payload) => {
+      if (!self.active) return self._orig.updateDocPath(pathSegments, payload);
+      const [colName, docId] = pathSegments;
+      if (self.store.collections[colName]) {
+        const list = self.store.collections[colName];
+        const idx = list.findIndex(x => x.id === docId);
+        if (idx >= 0) {
+          list[idx] = deepMergeInto(list[idx], payload);
+          self._notifyCol(colName);
+          return;
+        }
+      }
+      return FB.saveDocMerge(pathSegments, payload);
+    };
+
+    FB.deleteDocPath = async (pathSegments) => {
+      if (!self.active) return self._orig.deleteDocPath(pathSegments);
+      const [colName, docId] = pathSegments;
+      if (self.store.collections[colName]) {
+        self.store.collections[colName] = self.store.collections[colName].filter(x => x.id !== docId);
+        self._notifyCol(colName);
+        return;
+      }
+      const key = pathSegments.join('/');
+      delete self.store.docs[key];
+      self._notifyDoc(key);
+    };
+
     FB.addCollectionDoc = async (colName, payload) => {
       if (!self.active) return self._orig.addCollectionDoc(colName, payload);
       const id = `sbx_${colName}_${Date.now()}`;
@@ -431,12 +483,22 @@ export const SANDBOX = {
       return { id };
     };
 
+    FB.renameHospitalInCases = async (oldName, newName) => {
+      if (!self.active) return self._orig.renameHospitalInCases(oldName, newName);
+      let cnt = 0;
+      (self.store.collections.infirmaryCases || []).forEach(c => {
+        if (c.hospital === oldName) { c.hospital = newName; cnt++; }
+      });
+      if (cnt > 0) self._notifyCol('infirmaryCases');
+      return cnt;
+    };
+
     FB.watchDoc = (pathSegments, cb) => {
       if (!self.active) return self._orig.watchDoc(pathSegments, cb);
       const key = pathSegments.join('/');
       if (!self._docSubs[key]) self._docSubs[key] = new Set();
       self._docSubs[key].add(cb);
-      const val = self._readDoc(pathSegments);
+      const val = this._readDoc(pathSegments);
       setTimeout(() => { if (self.active && self._docSubs[key]?.has(cb)) cb(val); }, 0);
       return () => { self._docSubs[key]?.delete(cb); };
     };
@@ -477,7 +539,6 @@ export const SANDBOX = {
       if (idx >= 0) list[idx] = rec;
       else list.unshift(rec);
 
-      // เชื่อมผลตรวจโรคติดต่อเข้า pathogenLogs ใน Sandbox สดๆ
       const pId = `case_${id}`;
       const combinedDis = [
         ...(rec.atkResult === 'POSITIVE' && Array.isArray(rec.atkDiseases) ? rec.atkDiseases : []),

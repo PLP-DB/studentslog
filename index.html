@@ -13,12 +13,12 @@
   <link rel="stylesheet" href="css/plp-design-system.css?v=4.9.14">
   <title>PLP Care — ระบบดูแลนักเรียน โรงเรียนพิษณุโลกปัญญานุกูล</title>
 
-  <!-- หัวข้อ: Playpen Sans Thai | เนื้อความ: Google Sans -->
+  <!-- หัวข้อ: Playpen Sans Thai | เนื้อความ: Google Sans / Sarabun -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&family=Playpen+Sans+Thai:wght@500;600;700&family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
-  <!-- Tailwind CSS, Lucide Icons, Chart.js, html2canvas -->
+  <!-- Tailwind CSS, Lucide Icons, Chart.js, html2canvas, SheetJS -->
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -98,7 +98,6 @@
     .sheet-safe-pb { padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
     .above-nav { bottom: calc(82px + env(safe-area-inset-bottom)); }
 
-    /* แก้ปัญหาขอบบนของหน้าต่างป๊อปอัปโดนแถบสถานะมือถือบัง */
     .sheet-backdrop-safe {
       padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
     }
@@ -142,7 +141,6 @@
       z-index: -1;
     }
 
-
     @keyframes lotusFloat {
       0%, 100% { transform: translateY(0px) scale(1); }
       50% { transform: translateY(-6px) scale(1.03); }
@@ -180,7 +178,6 @@
       body.printing-manual .manual-break { break-inside: avoid; page-break-inside: avoid; }
     }
   </style>
-
 </head>
 
 <body class="min-h-screen antialiased">
@@ -207,7 +204,7 @@
     </div>
   </div>
 
-  <!-- Saving Pill (ลอยด้านบนสำหรับงานที่เสร็จไว) -->
+  <!-- Saving Pill -->
   <div id="savingPill" class="no-print hidden fixed top-16 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
     <div class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#203A3C] text-white text-xs font-bold shadow-lg">
       <i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin text-[#CDE59F]"></i>
@@ -215,7 +212,7 @@
     </div>
   </div>
 
-  <!-- Loading Overlay (กลางจอสำหรับงานซิงก์หนัก / ส่งออกไฟล์) -->
+  <!-- Loading Overlay -->
   <div id="loadingOverlay" class="no-print hidden fixed inset-0 z-[80] bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-6">
     <div class="soft-card p-6 w-full max-w-[260px] text-center space-y-3">
       <div class="w-12 h-12 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center mx-auto">
@@ -227,7 +224,6 @@
       </div>
     </div>
   </div>
-
 
   <!-- 1. หน้าจอโหลด / ล็อกอิน Google / ไม่มีสิทธิ์ -->
   <section id="authGate" class="no-print min-h-screen flex items-center justify-center p-5">
@@ -244,12 +240,10 @@
 
   <!-- 2. เปลือกแอปหลัก -->
   <div id="appShell" class="hidden">
-    <!-- ส่วนหัวแอป -->
     <header class="no-print sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-line/80 safe-pt">
       <div id="sandboxBanner" class="hidden bg-amber-600 text-white px-4 py-2 text-xs shadow-2xs">
         <div id="sandboxBannerInner" class="max-w-lg mx-auto"></div>
       </div>
-      <!-- แถบแจ้งเตือนเมื่อไม่มีสัญญาณอินเทอร์เน็ต (Offline Banner) -->
       <div id="offlineBanner" class="hidden bg-amber-500 text-white text-[11.5px] font-semibold px-3 py-1.5 text-center flex items-center justify-center gap-1.5">
         <i data-lucide="wifi-off" class="w-3.5 h-3.5 shrink-0"></i>
         <span>ไม่มีสัญญาณอินเทอร์เน็ต — บันทึกต่อได้ ระบบจะส่งให้อัตโนมัติเมื่อเน็ตกลับมา</span>
@@ -273,23 +267,20 @@
       </div>
     </header>
 
-    <!-- พื้นที่เนื้อหาหลัก -->
     <main id="appContainer" class="max-w-lg mx-auto px-4 pt-4 safe-pb">
       <div id="viewRoot"></div>
     </main>
 
-    <!-- แถบปุ่มบันทึกตรึงตำแหน่ง (ลอยเหนือ Dock) -->
     <div id="fixedActionBar" class="no-print hidden fixed left-0 right-0 above-nav z-30 px-4 pointer-events-none">
       <div id="fixedActionInner" class="max-w-md mx-auto bg-white rounded-full px-4 py-2 shadow-[0_6px_24px_rgba(32,58,60,0.14)] border border-line pointer-events-auto"></div>
     </div>
 
-    <!-- แถบเมนูด้านล่าง: Solid Dark Pill Dock (#203A3C) -->
     <nav id="bottomNav" class="no-print fixed bottom-0 left-0 right-0 z-40 px-4 pb-[calc(12px+env(safe-area-inset-bottom))] pt-1 pointer-events-none">
       <div id="bottomNavInner" class="max-w-md mx-auto bg-[#203A3C] rounded-[28px] px-2 py-1.5 shadow-[0_10px_30px_rgba(32,58,60,0.28)] grid grid-cols-4 gap-1 pointer-events-auto"></div>
     </nav>
   </div>
 
-  <!-- 3. แผงป๊อปอัปด้านล่าง (เว้นระยะขอบบนปลอดภัย 100dvh) + แจ้งเตือน + พื้นที่สร้างภาพ PNG -->
+  <!-- 3. แผงป๊อปอัปด้านล่าง + แจ้งเตือน + พื้นที่สร้างภาพ PNG -->
   <div id="sheetBackdrop" onclick="if(event.target===this) APP.requestCloseSheet()" class="no-print hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4 sheet-backdrop-safe">
     <div id="sheetPanel" class="bg-white w-full max-w-lg sheet-panel-safe rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden shadow-sheet anim-sheet"></div>
   </div>
@@ -299,23 +290,23 @@
   <div id="manualPrintArea"></div>
   <datalist id="staffNameDatalist"></datalist>
 
-  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules) -->
+  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.14) -->
   <script type="module">
-    import { FB } from './js/firebase-core.js';
-    import { SANDBOX } from './js/sandbox-mode.js';
-    import { buildRoleManualHTML } from './js/user-manuals.js';
-    import { doc, setDoc, addDoc, deleteDoc, getDocs, query, writeBatch, collection, serverTimestamp, orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
+    import { FB } from './js/firebase-core.js?v=4.9.14';
+    import { SANDBOX } from './js/sandbox-mode.js?v=4.9.14';
+    import { buildRoleManualHTML } from './js/user-manuals.js?v=4.9.14';
+    import { orderBy, limit, where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
     import {
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
-      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT, isHolidayOrWeekend
-    } from './js/shared-utils.js?v=4.9.13';
-    import { DormRole } from './js/role-dorm.js?v=4.9.13';
-    import { DutyRole } from './js/role-duty.js?v=4.9.13';
-    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.13';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.13';
-    import { GovRole } from './js/role-gov.js?v=4.9.13';
+      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT
+    } from './js/shared-utils.js?v=4.9.14';
+    import { DormRole } from './js/role-dorm.js?v=4.9.14';
+    import { DutyRole } from './js/role-duty.js?v=4.9.14';
+    import { HomeroomRole } from './js/role-homeroom.js?v=4.9.14';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.14';
+    import { GovRole } from './js/role-gov.js?v=4.9.14';
 
     window.ROLE_DORM = DormRole;
     window.ROLE_DUTY = DutyRole;
@@ -350,7 +341,6 @@
       previewClassName: 'ป.6/1',
       roleUnsubs: [],
 
-      // ข้อมูลกลางจากฐานข้อมูล
       config: null,
       configLoaded: false,
       roster: null,
@@ -363,10 +353,9 @@
       myProfileRequests: [],
       auditLogs: [],
 
-      // สถานะ Admin
-      adminTab: 'settings',   // 'settings' | 'roster' | 'users' | 'audit'
-      usersSubTab: 'staff',   // 'staff' | 'sync'
-      staffViewMode: 'grouped', // 'grouped' | 'all'
+      adminTab: 'settings',
+      usersSubTab: 'staff',
+      staffViewMode: 'grouped',
       collapsedGroups: {},
       guideOpen: false,
       showFullImportBox: false,
@@ -410,7 +399,6 @@
         setTimeout(() => this.hideSplash(), 4500);
         if (window.lucide) lucide.createIcons();
 
-        // ลงทะเบียน Service Worker สำหรับ PWA
         if ('serviceWorker' in navigator) {
           navigator.serviceWorker.register('./sw.js').catch(() => {});
         }
@@ -427,7 +415,6 @@
           if (this.profile) this.render();
         });
 
-        // แถบแจ้งเตือนสถานะออฟไลน์ (Offline Banner)
         const updateNetBanner = () => {
           const el = document.getElementById('offlineBanner');
           if (el) el.classList.toggle('hidden', navigator.onLine);
@@ -442,7 +429,6 @@
           this.toast('สัญญาณอินเทอร์เน็ตขาดหาย — บันทึกต่อได้ตามปกติค่ะ', 'info');
         });
 
-        // แจ้งเตือนเมื่อคิวส่งซ้ำอัตโนมัติทำงานสำเร็จหลังเน็ตกลับมา
         FB.setRetryCallback((synced) => {
           this.toast(`ส่งข้อมูลที่ค้างไว้ลงตารางเรียบร้อยแล้ว (${synced} รายการ)`, 'success');
           this.render();
@@ -464,7 +450,6 @@
           (email, errMsg) => this.renderUnauthorizedScreen(email, errMsg)
         );
       },
-
 
       hideSplash() {
         const el = document.getElementById('splashScreen');
@@ -828,7 +813,7 @@
         if (!d.name.trim()) return this.toast('กรุณากรอกชื่อ–สกุลก่อนส่งคำขอค่ะ', 'error');
         this.showSavingPill('กำลังส่งคำขอเข้าใช้งาน...');
         try {
-          await addDoc(collection(FB.db, 'profileRequests'), {
+          await FB.addCollectionDoc('profileRequests', {
             requestType: 'NEW_ACCESS',
             requesterEmail: d.email,
             currentName: '',
@@ -841,8 +826,7 @@
             requestedDormId: d.roles.includes('dorm') ? d.dormId : '',
             requestedClassName: d.roles.includes('homeroom') ? d.className.trim() : '',
             reason: d.reason.trim() || 'ขอสิทธิ์เข้าใช้งานระบบใหม่',
-            status: 'PENDING',
-            createdAt: serverTimestamp()
+            status: 'PENDING'
           });
           this.newAccessSubmitted = true;
           this.renderNewAccessCard();
@@ -855,7 +839,7 @@
       },
 
       /* ======================================================================
-       * 2. เข้าสู่ระบบสำเร็จ + ติดตามข้อมูลส่วนตัวแบบสด (รองรับ subDorm & Multi-Role)
+       * 2. เข้าสู่ระบบสำเร็จ + ติดตามข้อมูลส่วนตัวแบบสด
        * ====================================================================== */
       onLoginSuccess(profile) {
         this.profile = profile;
@@ -866,7 +850,6 @@
         document.getElementById('appShell').classList.remove('hidden');
         document.getElementById('headerUserShort').textContent = profile.name || profile.email.split('@')[0];
 
-        // ฟังการเปลี่ยนแปลงสิทธิ์ของตัวเองสดๆ (เช่น เมื่อแอดมินอนุมัติคำขอหรือมอบหมายนอนหอแทน)
         FB.watchDoc(['users', profile.email], (freshData) => {
           if (!freshData || freshData.active !== true) return;
           this.profile = FB.normalizeProfile(profile.email, freshData);
@@ -914,7 +897,6 @@
           this.render();
         });
 
-        // ฟังคำขอแก้ไขข้อมูลของตัวเอง
         FB.watchCollection('profileRequests', [where('requesterEmail', '==', profile.email)], (rows) => {
           this.myProfileRequests = rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
         });
@@ -1026,13 +1008,12 @@
       },
 
       /* ======================================================================
-       * 3. เรนเดอร์ Chrome + แถบสลับตำแหน่งเด่น (สำหรับผู้ใช้หลายบทบาท / นอนหอแทน)
+       * 3. เรนเดอร์ Chrome
        * ====================================================================== */
       refreshChrome() {
         if (!this.profile) return;
         const mod = this.getActiveModule();
         const theme = mod ? mod.getTheme() : { main: '#2C3E50', dark: '#1A2633', soft: '#EEF2F6', border: '#CBD5E1', title: 'ผู้ดูแลระบบ', icon: 'settings' };
-        const cfg = this.getCfg();
 
         document.getElementById('headerTitle').textContent = theme.title;
         const dot = document.getElementById('headerDot');
@@ -1144,7 +1125,7 @@
       },
 
       /* ======================================================================
-       * 4. แผงบัญชีผู้ใช้ + ขอแก้ไขข้อมูลส่วนตัว/ตำแหน่ง (รออนุมัติ) + สลับตำแหน่ง
+       * 4. แผงบัญชีผู้ใช้ + ตั้งค่า + คำขอ
        * ====================================================================== */
       openAccountSheet() {
         const p = this.profile;
@@ -1237,7 +1218,6 @@
           </div>
 
           <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
-            <!-- โปรไฟล์กระชับ -->
             <div class="bg-[#EBF1F6] rounded-2xl p-3.5 flex items-center justify-between gap-2">
               <div class="min-w-0">
                 <p class="font-bold text-sm text-ink truncate">${esc(p.name || '-')}</p>
@@ -1256,7 +1236,6 @@
               </div>
             ` : ''}
 
-            <!-- เมนูแบบ iOS Settings (Neutral ขาว-เทา-ดำ) -->
             <div class="bg-white rounded-2xl border border-line/80 divide-y divide-line/60 overflow-hidden">
               <button type="button" onclick="APP.openSubDormRequestSheet()" class="w-full px-3.5 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-canvas/60 active:bg-canvas transition">
                 <div class="flex items-center gap-3 min-w-0">
@@ -1293,12 +1272,10 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.13</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.14</p>
           </div>
         `, false);
       },
-
-      /* --- ฟอร์มส่งคำขอแก้ไขข้อมูลส่วนตัวและตำแหน่ง --- */
 
       openSubDormRequestSheet() {
         const today = todayISO();
@@ -1519,7 +1496,6 @@
         }
       },
 
-      /* อัปเดตทำเนียบชื่อครูลง config/staffDirectory (รวมทั้งคนมีอีเมลและคนยังไม่มีอีเมล) */
       async syncStaffDirectoryDoc(extraUser = null, nextNoEmailList = null) {
         const map = {};
         (this.staffList || []).forEach(u => {
@@ -1539,7 +1515,6 @@
         let noEmailStaff = Array.isArray(nextNoEmailList)
           ? nextNoEmailList
           : [...(this.staffDirectory?.noEmailStaff || [])];
-        // ลบรายชื่อที่ไม่มีอีเมลออกอัตโนมัติถ้าชื่อนั้นถูกผูกอีเมลแล้ว
         noEmailStaff = noEmailStaff.filter(x => x && x.name && !emailNamesSet.has(x.name.trim().toLowerCase()));
 
         const combined = [
@@ -1717,7 +1692,6 @@
               </section>
             ` : ''}
 
-            <!-- System Health Pill -->
             <section class="soft-card p-3 flex items-center justify-between gap-2 flex-wrap">
               <button type="button" onclick="APP.adminTab='users';APP.usersSubTab='sync';APP.render();" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${isConnected ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}">
                 <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
@@ -1729,7 +1703,6 @@
               </div>
             </section>
 
-            <!-- คู่มือดูแลระบบ & ปฏิทินรวม -->
             <div class="grid grid-cols-2 gap-2.5">
               <button type="button" onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
                 <span class="w-9 h-9 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center shrink-0"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
@@ -1741,7 +1714,6 @@
               </button>
             </div>
 
-            <!-- Grouped List (iOS Settings Style) -->
             <section class="soft-card overflow-hidden divide-y divide-line/60">
               ${menuRows.map(m => `
                 <button type="button" onclick="APP.openAdminSettingSheet('${m.key}')" class="w-full px-4 py-3.5 bg-white flex items-center justify-between gap-2 text-left active:bg-[#F2F7FD] transition">
@@ -1762,7 +1734,6 @@
 
       openAdminSettingSheet(sec) {
         const d = this.settingsDraft || DEFAULT_CONFIG;
-        const h = this.settingsHelp || {};
         let title = '', body = '';
 
         if (sec === 'school') {
@@ -1928,8 +1899,16 @@
       },
 
       /* ======================================================================
-       * แท็บ 2: ตารางเวรหอ (ยืดหยุ่นจำนวนชุด/จำนวนคนต่อชุด + ครูนอนหอแทน)
+       * แท็บ 2: ตารางเวรหอ + ปฏิทินรวม
        * ====================================================================== */
+      goTodayAdminCal() {
+        const n = new Date();
+        this.calYear = n.getFullYear();
+        this.calMonth = n.getMonth();
+        this.calSelectedISO = todayISO();
+        this.render();
+      },
+
       markRosterDirty() { this.rosterDirty = true; this.refreshChrome(); },
 
       getDormTeamKeys(dormId) {
@@ -1977,7 +1956,6 @@
       updateTeamMember(dormId, tKey, idx, field, val) {
         if (!this.rosterDraft.teams[dormId]) this.rosterDraft.teams[dormId] = createDefaultRoster().teams[dormId];
         this.rosterDraft.teams[dormId][tKey][idx][field] = val;
-        // ถ้าเลือกชื่อจากทำเนียบรายชื่อครู ให้อัปเดตคำลงท้าย (ครับ/ค่ะ) ให้อัตโนมัติ
         if (field === 'name') {
           const hit = (this.staffDirectory?.staff || []).find(s => s.name === val.trim());
           if (hit && hit.particle) {
@@ -2046,7 +2024,6 @@
         this.render();
       },
 
-      /* --- จัดการครูนอนหอแทน (Substitute Dorm Teacher) --- */
       openSubDormSheet() {
         const today = todayISO();
         const activeUsers = (this.staffList || []).filter(u => u.active !== false);
@@ -2257,10 +2234,10 @@
               <div class="flex items-center justify-between gap-2">
                 <button type="button" onclick="APP.calMonth--;if(APP.calMonth<0){APP.calMonth=11;APP.calYear--;}APP.render();" class="w-8 h-8 rounded-full bg-[#EBF1F6] flex items-center justify-center"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
                 <div class="text-center">
-                  <p class="font-bold text-sm text-ink">${THAI_MONTHS_FULL[m]} ${y + 543}</p>
+                  <p class="font-bold text-sm text-ink tnums">${THAI_MONTHS_FULL[m]} ${y + 543}</p>
                 </div>
                 <div class="flex items-center gap-1">
-                  <button type="button" onclick="const n=new Date();APP.calYear=n.getFullYear();APP.calMonth=n.getMonth();APP.calSelectedISO=todayISO();APP.render();" class="h-8 px-2.5 rounded-full bg-[#EBF1F6] font-bold text-[11px]">วันนี้</button>
+                  <button type="button" onclick="APP.goTodayAdminCal()" class="h-8 px-2.5 rounded-full bg-[#EBF1F6] font-bold text-[11px]">วันนี้</button>
                   <button type="button" onclick="APP.calMonth++;if(APP.calMonth>11){APP.calMonth=0;APP.calYear++;}APP.render();" class="w-8 h-8 rounded-full bg-[#EBF1F6] flex items-center justify-center"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
                 </div>
               </div>
@@ -2301,7 +2278,6 @@
 
         root.innerHTML = `
           <div class="space-y-4 text-xs">
-            <!-- 1. ชุดเวรหอนอนแบบยืดหยุ่น (ปรับจำนวนชุดและจำนวนคน/ชุดได้อิสระตามเทอม) -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
@@ -2337,7 +2313,6 @@
               </div>
             </section>
 
-            <!-- 2. ครูนอนหอแทน (Substitute Dorm Teacher) -->
             <section class="bg-purple-50/70 border border-purple-200 rounded-3xl p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
@@ -2359,7 +2334,6 @@
               </div>
             </section>
 
-            <!-- 3. สร้างตารางเวรทั้งภาคเรียน (วนตามจำนวนชุดจริงของหอ) -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div>
                 <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งภาคเรียนอัตโนมัติ (วน ${teamKeys.length} ชุด)</h2>
@@ -2388,7 +2362,6 @@
               </p>
             </section>
 
-            <!-- 4. แก้ไขรอบเวรแต่ละแถว -->
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
@@ -2423,8 +2396,7 @@
           </div>
         `;
       },
-
-      /* ======================================================================
+/* ======================================================================
        * แท็บ 3: บุคลากร (จัดกลุ่มตามตำแหน่ง + รออนุมัติคำขอ + คนไม่มีอีเมล) & ซิงก์ชีต
        * ====================================================================== */
       getBridgeInputs() {
@@ -2460,9 +2432,9 @@
       },
 
       async saveBridgeSettingsAndSyncStudents() {
-        this.showLoadingOverlay('กำลังอัปเดตรายชื่อนักเรียน', 'กรุณารอสักครู่...');
         const { url, sec } = this.getBridgeInputs();
         if (!url) return this.toast('ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต กรุณากางกล่อง "ตั้งค่าการเชื่อมต่อขั้นสูง" ด้านบนค่ะ', 'error');
+        this.showLoadingOverlay('กำลังอัปเดตรายชื่อนักเรียน', 'กรุณารอสักครู่...');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
@@ -2476,7 +2448,7 @@
         finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
-      /* --- ซิงก์บุคลากรสองทางกับแท็บ StaffData (แบบ A: ตรวจเทียบและเลือกเวอร์ชันรายอีเมล) --- */
+      /* --- ซิงก์บุคลากรสองทางกับแท็บ StaffData --- */
       diffStaffRecords(sheetRec, sysRec) {
         const normRoles = (arr) => [...new Set((arr || ['general']).filter(Boolean))].sort().join(',');
         const sRoles = normRoles(sheetRec.roles);
@@ -2537,10 +2509,10 @@
       },
 
       async previewStaffImport() {
-        this.showLoadingOverlay('กำลังดึงรายชื่อครูจาก StaffData', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
+        this.showLoadingOverlay('กำลังดึงรายชื่อครูจาก StaffData', 'กรุณารอสักครู่...');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
@@ -2602,7 +2574,7 @@
               <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
             </div>
             <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
-              <div class="grid grid-cols-4 gap-1.5 text-center">
+              <div class="grid grid-cols-4 gap-1.5 text-center tnums">
                 <div class="p-2.5 rounded-2xl bg-emerald-50 border border-emerald-200"><b class="text-base text-emerald-800">${newEmail.length}</b><p class="text-[10.5px] text-emerald-900">อีเมลใหม่</p></div>
                 <div class="p-2.5 rounded-2xl bg-amber-50 border border-amber-200"><b class="text-base text-amber-800">${conflicts.length}</b><p class="text-[10.5px] text-amber-900">ข้อมูลต่างกัน</p></div>
                 <div class="p-2.5 rounded-2xl bg-canvas border border-line"><b class="text-base text-ink">${sameEmail.length}</b><p class="text-[10.5px] text-muted">ตรงกันแล้ว</p></div>
@@ -2673,9 +2645,9 @@
       },
 
       async commitStaffImport() {
-        this.showLoadingOverlay('กำลังซิงก์ข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         const pv = this.staffImportPreview;
         if (!pv) return;
+        this.showLoadingOverlay('กำลังซิงก์ข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         this.closeSheet(true);
         this.syncBusy = true; this.render();
         try {
@@ -2684,7 +2656,6 @@
             if (x && x.name) noEmailMap[x.name.trim().toLowerCase()] = x;
           });
 
-          // 1. เพิ่มบัญชีอีเมลใหม่จากชีต
           for (const r of pv.newEmail) {
             await FB.saveDocMerge(['users', r.email], {
               name: r.name, role: r.roles[0] || 'general', roles: r.roles,
@@ -2695,7 +2666,6 @@
             delete noEmailMap[r.name.trim().toLowerCase()];
           }
 
-          // 2. จัดการรายการที่อีเมลตรงกันตามเวอร์ชันที่แอดมินเลือก
           let usedSheet = 0, usedSystem = 0;
           for (const cf of pv.conflicts) {
             if (cf.choice === 'sheet') {
@@ -2708,7 +2678,6 @@
               });
               usedSheet++;
             } else {
-              // เลือกใช้เวอร์ชันในระบบ -> ดันกลับลงชีต StaffData ให้ตรงกัน
               const ex = cf.sysRec;
               await FB.syncStaffRowToSheet({
                 name: ex.name, email: cf.email, roles: getUserRoles(ex),
@@ -2719,7 +2688,6 @@
             }
           }
 
-          // 3. รายชื่อที่ยังไม่มีอีเมล
           [...pv.newNoEmail, ...pv.updateNoEmail].forEach(r => {
             noEmailMap[r.name.trim().toLowerCase()] = {
               id: 'noemail_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
@@ -2736,12 +2704,11 @@
         } catch (err) {
           this.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
-          this.syncBusy = false; this.render();
+          this.syncBusy = false; this.hideLoadingOverlay(); this.render();
         }
       },
 
       async pushAllStaffToSheetAction() {
-        this.showLoadingOverlay('กำลังส่งรายชื่อครูลง StaffData', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
@@ -2760,6 +2727,7 @@
         ];
         if (!allRecords.length) return this.toast('ยังไม่มีรายชื่อบุคลากรในระบบค่ะ', 'info');
 
+        this.showLoadingOverlay('กำลังส่งรายชื่อครูลง StaffData', 'กรุณารอสักครู่...');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
@@ -2770,13 +2738,11 @@
         } catch (err) {
           this.toast(`ส่งลง StaffData ไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
-          this.syncBusy = false; this.render();
+          this.syncBusy = false; this.hideLoadingOverlay(); this.render();
         }
       },
 
-      /* --- ซิงก์ชีตเรือนพยาบาล 3 โหมด: เฉพาะวันนี้ / ช่วงวันที่ / ทั้งหมด --- */
       async syncInfirmaryByMode(mode) {
-        this.showLoadingOverlay('กำลังซิงก์ประวัติเรือนพยาบาล', 'กรุณารอสักครู่...');
         const url = document.getElementById('inpBridgeUrl')?.value.trim() || this.config?.gasBridgeUrl;
         const sec = document.getElementById('inpBridgeSecret')?.value.trim() || this.config?.gasBridgeSecret || 'PLP-BRIDGE-2569';
         if (!url) return this.toast('กรุณาวาง GAS Web App URL ก่อนค่ะ', 'error');
@@ -2790,6 +2756,7 @@
           }
         }
 
+        this.showLoadingOverlay('กำลังซิงก์ประวัติเรือนพยาบาล', 'กรุณารอสักครู่...');
         this.syncBusy = true; this.render();
         try {
           FB.setBridgeConfig(url, sec);
@@ -2820,11 +2787,10 @@
         } catch (err) {
           this.toast(`สร้างสรุปสถิติไม่สำเร็จ: ${err.message}`, 'error');
         } finally {
-          this.syncBusy = false; this.render();
+          this.syncBusy = false; this.hideLoadingOverlay(); this.render();
         }
       },
 
-      /* --- หน้าอนุมัติคำขอ (แก้ไขข้อมูล / ขอสิทธิ์ผู้ใช้ใหม่ + จับคู่ noEmailStaff / ขอนอนหอแทน) --- */
       openApproveRequestSheet(reqId) {
         const req = this.profileRequests.find(r => r.id === reqId);
         if (!req) return;
@@ -2921,7 +2887,6 @@
           </div>
         `, false);
       },
-
 
       selectLinkNoEmail(name) {
         const inp = document.getElementById('selLinkNoEmail');
@@ -3057,7 +3022,6 @@
         `;
       },
 
-
       toggleBatchEditMode() {
         this.batchEditMode = !this.batchEditMode;
         if (this.batchEditMode) {
@@ -3105,9 +3069,9 @@
       },
 
       async saveBatchStaffEdits() {
-        this.showLoadingOverlay('กำลังบันทึกข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         const dirtyKeys = Object.keys(this.batchDirtyIds || {});
         if (!dirtyKeys.length) return this.toast('ยังไม่มีรายการที่แก้ไขค่ะ', 'info');
+        this.showLoadingOverlay('กำลังบันทึกข้อมูลบุคลากร', 'กรุณารอสักครู่...');
         this.syncBusy = true;
         this.render();
         let saved = 0;
@@ -3149,7 +3113,7 @@
       exportConfigBackupJson() {
         const payload = {
           exportedAt: new Date().toISOString(),
-          version: 'v4.9.13',
+          version: 'v4.9.14',
           config: this.settingsDraft || this.getCfg(),
           roster: this.rosterDraft || this.roster || createDefaultRoster()
         };
@@ -3191,7 +3155,6 @@
                 <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ซิงก์ชีต & ดูแลระบบ</button>
               </div>
 
-              <!-- 🟢 โซน 1: สถานะการเชื่อมต่อ & คู่มือส่งมอบงาน -->
               <section class="bg-white rounded-3xl border ${isConnected ? 'border-emerald-200' : 'border-amber-300'} p-4 shadow-card space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div>
@@ -3216,7 +3179,6 @@
                   <label class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5"></i> กู้คืน (.json)<input type="file" accept=".json" onchange="APP.restoreConfigBackupJson(this.files[0]);this.value='';" class="hidden" /></label>
                 </div>
 
-                <!-- พับซ่อนช่อง GAS URL & Secret เพื่อกันแอดมินใหม่เผลอแก้ -->
                 <div class="pt-1 border-t border-line/70">
                   <button type="button" onclick="APP.syncZonesOpen.advanced=!APP.syncZonesOpen.advanced;APP.render();" class="w-full py-1.5 flex items-center justify-between text-muted font-semibold">
                     <span class="flex items-center gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5"></i> ตั้งค่าการเชื่อมต่อขั้นสูง (ห้ามแก้ถ้าไม่เปลี่ยนบัญชี)</span>
@@ -3233,21 +3195,19 @@
                 </div>
               </section>
 
-              <!-- 🔵 โซน 2: งานที่ทำเป็นประจำ / เปิดภาคเรียน -->
               <section class="bg-white rounded-3xl border border-sky-200/80 p-4 shadow-card space-y-3.5">
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
                   <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดภาคเรียน</h2>
                 </div>
 
-                <!-- 2.1 นักเรียน -->
                 <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
                   <div>
                     <h3 class="font-display font-bold text-sm text-ink">1. อัปเดตรายชื่อนักเรียน รูปถ่าย ยา และน้ำหนักตัว</h3>
                     <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> มีนักเรียนย้ายเข้า–ออก, เปลี่ยนยาประจำตัว หรือแก้ข้อมูลในชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันที (ปกติระบบซิงก์อัตโนมัติใน 3–5 นาที)</p>
                   </div>
                   ${this.syncMeta ? `
-                    <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-2.5 text-emerald-950 space-y-0.5">
+                    <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-2.5 text-emerald-950 space-y-0.5 tnums">
                       <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
                       <p class="text-[10.5px] text-emerald-900">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
                     </div>
@@ -3255,7 +3215,6 @@
                   <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm shadow-2xs active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
                 </div>
 
-                <!-- 2.2 บุคลากร -->
                 <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
                   <div>
                     <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์รายชื่อครูและสิทธิ์ใช้งาน (สองทาง)</h3>
@@ -3266,7 +3225,6 @@
                 </div>
               </section>
 
-              <!-- 🟡 โซน 3: งานซ่อมแซม / ดึงข้อมูลเฉพาะกิจ (พับไว้เป็นค่าเริ่มต้น) -->
               <section class="bg-amber-50/50 rounded-3xl border border-amber-200 p-4 shadow-card space-y-3">
                 <button type="button" onclick="APP.syncZonesOpen.repair=!APP.syncZonesOpen.repair;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
                   <div>
@@ -3301,7 +3259,6 @@
                 ` : ''}
               </section>
 
-              <!-- 🔴 โซน 4: งานปีละครั้ง / โซนระมัดระวัง (พับไว้เป็นค่าเริ่มต้น) -->
               <section class="bg-rose-50/50 rounded-3xl border border-rose-200 p-4 shadow-card space-y-3">
                 <button type="button" onclick="APP.syncZonesOpen.danger=!APP.syncZonesOpen.danger;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
                   <div>
@@ -3344,7 +3301,6 @@
         const noEmailList = this.staffDirectory?.noEmailStaff || [];
         const totalStaff = this.staffList.length + noEmailList.length;
 
-        // สร้างกลุ่มตามตำแหน่ง
         const groups = [
           { key: 'exec', label: 'ผู้บริหาร', color: '#3B5B8C', items: this.staffList.filter(u => userHasRole(u, 'exec')) },
           { key: 'nurse', label: 'ครูพยาบาล', color: '#256F8A', items: this.staffList.filter(u => userHasRole(u, 'nurse')) },
@@ -3369,7 +3325,6 @@
               <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ซิงก์ชีต & ดูแลระบบ</button>
             </div>
 
-            <!-- กล่องคำขอแก้ไขข้อมูลที่รออนุมัติ -->
             ${this.profileRequests.length ? `
               <section class="bg-amber-50 border-2 border-amber-300 rounded-3xl p-4 space-y-2.5 shadow-card">
                 <h2 class="font-display font-bold text-sm text-amber-950 flex items-center gap-1.5">
@@ -3455,7 +3410,7 @@
                       <div class="flex items-center gap-2 min-w-0">
                         <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.color};"></span>
                         <span class="font-display font-bold text-sm text-ink truncate">${esc(g.label)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-white border border-line text-[11px] font-bold text-muted">${g.items.length}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-white border border-line text-[11px] font-bold text-muted tnums">${g.items.length}</span>
                       </div>
                       <i data-lucide="${collapsed ? 'chevron-down' : 'chevron-up'}" class="w-4 h-4 text-muted shrink-0"></i>
                     </button>
@@ -3680,7 +3635,6 @@
               </section>
             ` : ''}
 
-            <!-- ทางลัดดูแลระบบระยะยาว: คู่มือส่งมอบงาน + ปิดปีการศึกษา -->
             <div class="grid grid-cols-2 gap-2.5">
               <button onclick="APP.openAdminManualSheet()" class="p-3.5 rounded-3xl bg-sky-50 border border-sky-200 text-left space-y-1 shadow-card active:scale-[0.98] transition">
                 <span class="w-8 h-8 rounded-xl bg-sky-700 text-white flex items-center justify-center"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
@@ -3695,7 +3649,7 @@
             </div>
 
             <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลังเกิน 1 วัน</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
+              <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock)</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
               ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
             </section>
             <section class="soft-card p-4 space-y-2.5">
@@ -3712,7 +3666,7 @@
                   if (this.auditFilter === 'staff') return act.includes('สิทธิ์') || act.includes('บุคลากร') || act.includes('นอนหอแทน');
                   if (this.auditFilter === 'sync') return act.includes('ซิงก์') || act.includes('StaffData') || act.includes('StudentData');
                   return true;
-                }).map(a => `<div class="p-3 rounded-2xl ${a.flag?'bg-amber-50':'bg-[#F2F7FD]'}"><div class="flex justify-between"><b>${esc(a.actor||'-')}</b><span class="text-muted">${formatTimestamp(a.createdAt)}</span></div><p class="mt-0.5">${esc(a.action)}</p></div>`).join('') || '<p class="text-center text-muted py-4">ไม่พบประวัติในตัวกรองนี้</p>'}
+                }).map(a => `<div class="p-3 rounded-2xl ${a.flag?'bg-amber-50':'bg-[#F2F7FD]'}"><div class="flex justify-between"><b>${esc(a.actor||'-')}</b><span class="text-muted tnums">${formatTimestamp(a.createdAt)}</span></div><p class="mt-0.5">${esc(a.action)}</p></div>`).join('') || '<p class="text-center text-muted py-4">ไม่พบประวัติในตัวกรองนี้</p>'}
               </div>
             </section>
           </div>
@@ -3720,41 +3674,25 @@
       },
 
       /* ======================================================================
-       * เครื่องมือรีเซตข้อมูลแบบคัสตอม (Admin Custom Reset — เลือกหอ/วันที่/ฟิลด์ละเอียด)
+       * เครื่องมือรีเซตข้อมูลแบบคัสตอม (Custom Reset — ผ่าน FB.* รองรับ Sandbox)
        * ====================================================================== */
       openCustomResetSheet() {
         this.customResetDraft = {
           date: todayISO(),
           dorms: [DORMS[0].id],
           opts: {
-            // หมวด A: รายวันหอนอน
-            confirmMorning: false,
-            confirmEvening: false,
-            inOutLogs: false,
+            confirmMorning: false, confirmEvening: false, inOutLogs: false,
             mTemps: false, mNotes: false, mFeverCare: false,
             eTemps: false, eNotes: false, eFeverCare: false,
-            overnightFollowUp: false,
-            morningMoods: false,
-            sleepEntries: false,
+            overnightFollowUp: false, morningMoods: false, sleepEntries: false,
             medMorning: false, medAfternoon: false, medEvening: false, medBedtime: false,
             hkMorning: false, hkNoon: false, hkEvening: false,
             dailyNote: false, pendingItems: false,
-            // หมวด B: ข้อมูลสะสมหอนอน
-            resetStatuses: false,
-            keepHomeSince: true,
-            keepHomeReasons: true,
-            clearHomeSince: false,
-            clearHomeReasons: false,
-            clearInitialized: false,
+            resetStatuses: false, keepHomeSince: true, keepHomeReasons: true,
+            clearHomeSince: false, clearHomeReasons: false, clearInitialized: false,
             belMed: false, belIdCard: false, belDisCard: false, belItems: false,
-            clearAppointments: false,
-            clearWallets: false,
-            clearRepairs: false,
-            // หมวด C: งานอื่นรายวัน
-            nurseCalls: false,
-            dailyGate: false,
-            dailySport: false,
-            infirmaryCases: false
+            clearAppointments: false, clearWallets: false, clearRepairs: false,
+            nurseCalls: false, dailyGate: false, dailySport: false, infirmaryCases: false
           },
           confirmWord: '',
           busy: false
@@ -3828,7 +3766,6 @@
           </div>
 
           <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
-            <!-- ขั้นที่ 1: วันที่ & หอนอน -->
             <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
               <p class="font-bold text-sm text-ink">1. เลือกวันที่และหอนอน</p>
               <input type="date" value="${esc(d.date)}" onchange="APP.customResetDraft.date=this.value;" class="w-full h-10 bg-white rounded-xl px-3 font-bold text-ink outline-none" />
@@ -3848,7 +3785,6 @@
               </div>
             </div>
 
-            <!-- หมวด A: รายงานประจำวันของหอนอน -->
             <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
               <p class="font-bold text-sm text-ink">หมวด A: รายงานประจำวันของหอนอน (${formatThaiDate(d.date)})</p>
               <div class="space-y-1.5">
@@ -3869,7 +3805,6 @@
               </div>
             </div>
 
-            <!-- หมวด B: ข้อมูลสะสมของหอนอน -->
             <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
               <p class="font-bold text-sm text-ink">หมวด B: ข้อมูลสะสมของหอนอน (dormCurrentStatus)</p>
               <div class="flex flex-wrap gap-1.5">${chip('resetStatuses','รีเซตสถานะเป็นอยู่หอ')}${chip('clearHomeSince','ล้างวันที่กลับบ้าน')}${chip('clearHomeReasons','ล้างสาเหตุกลับบ้าน')}${chip('clearInitialized','ล้างสถานะตั้งต้น')}</div>
@@ -3886,13 +3821,11 @@
               </div>
             </div>
 
-            <!-- หมวด C: งานอื่นรายวัน -->
             <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2">
               <p class="font-bold text-sm text-ink">หมวด C: ข้อมูลรายวันอื่น ๆ (${formatThaiDate(d.date)} · ไม่ผูกหอ)</p>
               <div class="flex flex-wrap gap-1.5">${chip('nurseCalls','คิวเรียกพบพยาบาล')}${chip('dailyGate','ป้อมยามไป-กลับ')}${chip('dailySport','กีฬาเย็น')}${chip('infirmaryCases','เคสเรือนพยบ.(เฉพาะในแอป)')}</div>
             </div>
 
-            <!-- ขั้นที่ 3: สรุป & ยืนยัน -->
             <div class="p-3.5 rounded-2xl bg-rose-50/80 border border-rose-200 space-y-2.5">
               <p class="font-bold text-rose-900">สรุปรายการที่จะล้าง (${labels.length} รายการ):</p>
               <p class="text-rose-950 leading-relaxed">${labels.length ? esc(labels.join(' · ')) : 'ยังไม่ได้ติ๊กเลือกรายการ'}</p>
@@ -3968,7 +3901,6 @@
               await FB.saveDocMerge(['dailyDormPrivate', dateKey], privPatch);
             }
 
-            // หมวด B: dormCurrentStatus
             const curPatch = {};
             if (o.resetStatuses) {
               curPatch.statuses = {};
@@ -3999,15 +3931,16 @@
             }
           }
 
-          // หมวด C: ข้อมูลรายวันอื่นๆ
-          if (o.nurseCalls) await deleteDoc(doc(FB.db, 'nurseCalls', d.date)).catch(() => {});
-          if (o.dailyGate) await deleteDoc(doc(FB.db, 'dailyGate', d.date)).catch(() => {});
-          if (o.dailySport) await deleteDoc(doc(FB.db, 'dailySport', d.date)).catch(() => {});
+          if (o.nurseCalls) await FB.deleteDocPath(['nurseCalls', d.date]).catch(() => {});
+          if (o.dailyGate) await FB.deleteDocPath(['dailyGate', d.date]).catch(() => {});
+          if (o.dailySport) await FB.deleteDocPath(['dailySport', d.date]).catch(() => {});
           if (o.infirmaryCases) {
-            const snap = await getDocs(query(collection(FB.db, 'infirmaryCases'), where('date', '==', d.date)));
-            const batch = writeBatch(FB.db);
-            snap.docs.forEach(docSnap => batch.delete(docSnap.ref));
-            if (!snap.empty) await batch.commit();
+            const rows = await FB.getDocsQuery('infirmaryCases', [where('date', '==', d.date)]);
+            for (const row of rows) {
+              if (row.date === d.date) {
+                await FB.deleteDocPath(['infirmaryCases', row.id]).catch(() => {});
+              }
+            }
           }
 
           const dormTxt = d.dorms.length ? d.dorms.map(id => getDorm(id).short).join(',') : 'ไม่ระบุหอ';
@@ -4024,7 +3957,7 @@
       },
 
       /* ======================================================================
-       * เครื่องมือปิดปีการศึกษา (Year-End Archive) — ยืนยัน 2 ชั้น + แบ่งชุดลบทีละ 400
+       * เครื่องมือปิดปีการศึกษา (Year-End Archive)
        * ====================================================================== */
       openYearEndArchiveSheet() {
         const curYear = new Date().getFullYear();
@@ -4063,7 +3996,6 @@
               </div>
             ` : ''}
 
-            <!-- สิ่งที่ระบบจะเก็บไว้ถาวร (ไม่ถูกลบ) -->
             <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-950 space-y-1">
               <p class="font-display font-bold text-sm text-emerald-900">ข้อมูลที่จะเก็บไว้ถาวร (ไม่ถูกลบ)</p>
               <p>• รายชื่อครู/สิทธิ์ผู้ใช้, การตั้งค่าระบบ, ตารางเวรหอนอน และรายชื่อนักเรียนปัจจุบัน</p>
@@ -4072,7 +4004,6 @@
             </div>
 
             ${!d.doneResult ? `
-              <!-- ขั้นที่ 1: เลือกวันตัดรอบและตรวจนับ -->
               <div class="p-3.5 rounded-2xl bg-white border border-line space-y-2.5">
                 <p class="font-display font-bold text-sm text-ink">ขั้นที่ 1: เลือกวันที่ตัดรอบ (ล้างข้อมูลที่เก่ากว่าวันนี้)</p>
                 <div class="flex gap-2">
@@ -4086,9 +4017,9 @@
                 <div class="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
                   <div class="flex items-center justify-between">
                     <p class="font-display font-bold text-sm text-amber-950">พบเอกสารรายวันก่อน ${formatThaiDate(d.preview.cutoffDateISO)}</p>
-                    <span class="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-bold">รวม ${d.preview.total.toLocaleString()} รายการ</span>
+                    <span class="px-2.5 py-0.5 rounded-full bg-rose-600 text-white font-bold tnums">รวม ${d.preview.total.toLocaleString()} รายการ</span>
                   </div>
-                  <div class="bg-white rounded-xl p-2.5 border border-amber-200/70 space-y-1">
+                  <div class="bg-white rounded-xl p-2.5 border border-amber-200/70 space-y-1 tnums">
                     ${d.preview.breakdown.map(b => `
                       <div class="flex justify-between gap-2">
                         <span class="text-ink truncate">${esc(b.label)}</span>
@@ -4123,7 +4054,6 @@
               </div>
             `}
 
-            <!-- เช็กลิสต์ขึ้นปีการศึกษาใหม่ -->
             <div class="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200 space-y-2.5 text-sky-950">
               <p class="font-display font-bold text-sm">เช็กลิสต์เตรียมขึ้นปีการศึกษาใหม่</p>
               <ol class="list-decimal pl-4 space-y-1 leading-relaxed">
@@ -4195,8 +4125,7 @@
       },
 
       /* ======================================================================
-       * หน้าคู่มือดูแลระบบและส่งมอบงานแอดมิน (Admin Handover & Maintenance Manual)
-       * พิมพ์เป็นเอกสาร PDF สำหรับแฟ้มส่งมอบงานราชการได้ทันที
+       * คู่มือดูแลระบบ & คู่มือแต่ละบทบาท (พิมพ์ PDF ได้)
        * ====================================================================== */
       buildAdminManualHTML() {
         const cfg = this.getCfg();
@@ -4210,114 +4139,42 @@
         return `
           <div class="space-y-4 text-xs text-ink leading-relaxed">
             <div class="manual-break p-4 rounded-2xl border border-slate-300 bg-slate-50 space-y-1">
-              <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.4)</p>
-              <h1 class="font-display font-bold text-lg text-ink">ระบบดูแลหอนอนและสุขภาพนักเรียน</h1>
+              <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.9.14)</p>
+              <h1 class="font-display font-bold text-lg text-ink">PLP Care — ระบบดูแลนักเรียน</h1>
               <p class="text-slate-700">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
               <p class="text-[11px] text-slate-500">จัดพิมพ์เมื่อ: ${formatThaiDate(todayISO(), true)} · ผู้ดูแลระบบปัจจุบัน: ${esc(adminNames)}</p>
             </div>
 
-            <!-- หมวด 1 -->
             <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
               <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">1. แผนผังระบบและที่อยู่ทรัพยากรหลัก (System Map)</h2>
               <p>ระบบนี้ทำงานแบบ <b>ไม่เสียค่าใช้จ่ายรายเดือน (No-Cost Architecture)</b> โดยเชื่อม 4 ส่วนเข้าด้วยกัน:</p>
               <div class="grid grid-cols-1 gap-1.5 bg-canvas p-3 rounded-xl border border-line">
-                <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
+                <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>, <code>css/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
                 <p>• <b>2) ฐานข้อมูลและล็อกอิน (Firebase):</b> จัดการการล็อกอิน Google และเก็บข้อมูลประจำวัน — Project ID: <b>${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</b></p>
-                <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code> (53 คอลัมน์ A–BA: นักเรียน รูป ยา น้ำหนัก ส่วนสูง วันนัด), <code>StaffData</code> (ครู) และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code> เฝ้าระวัง 10+ โรค)</p>
-                <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs v4.4.1):</b> สะพานรับ–ส่งข้อมูล Exact-Match 53 คอลัมน์, แยกกลุ่มจาก <code>Dormitory</code> (เรียนบ้าน → ไป-กลับ → หอนอน), เขียนทับวันนัดหมอลง <code>Appointment</code> — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
+                <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code>, <code>StaffData</code> และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code>)</p>
+                <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs v4.5.2):</b> สะพานรับ–ส่งข้อมูล — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
                 <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (นักเรียนทั้งหมด ${sum.total || 0} คน)</p>
               </div>
             </section>
 
-            <!-- หมวด 2 -->
             <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
               <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">2. ปฏิทินงานดูแลระบบ (Maintenance Schedule)</h2>
               <ul class="space-y-1.5 pl-4 list-disc">
-                <li><b>งานรายวัน / ตามคำขอ:</b> ตรวจสอบกล่องสีเหลือง "คำขอแก้ไขข้อมูลรออนุมัติ" ในแท็บ <b>บุคลากร</b>, มอบหมาย "ครูนอนหอแทน" เมื่อครูลา, ปลดล็อกแก้ย้อนหลังเกิน 1 วัน และใช้ <b>โหมดทดลอง (Sandbox)</b> ในหน้าบัญชีผู้ใช้เพื่ออบรมครูใหม่โดยไม่กระทบข้อมูลจริง</li>
-                <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b>
-                  (1) เปลี่ยนภาคเรียนและเพิ่ม <b>ปฏิทินวันหยุดโรงเรียน/ราชการ</b> ในแท็บ <b>เวลาและเกณฑ์</b> (ใช้แยกค่าเฉลี่ยวันทำการ–วันหยุดใน SAR) →
-                  (2) อัปเดตข้อมูลในชีต <code>StudentData</code> แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b> →
-                  (3) ตั้งชุดเวรครูและสร้างรอบเวรทั้งภาคเรียนในแท็บ <b>ตารางเวรหอ</b></li>
-                <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ให้พยาบาลและธุรการกดส่งออกไฟล์ Excel เก็บสำรองก่อน แล้วแอดมินใช้ <b>เครื่องมือปิดปีการศึกษา (Year-End Archive)</b> ล้างข้อมูลรายวันปีเก่าออก เพื่อคุมให้ Firebase อยู่ในโควตาฟรี (50,000 Reads/วัน) ตลอดไป</li>
+                <li><b>งานรายวัน / ตามคำขอ:</b> อนุมัติคำขอแก้ไขข้อมูล/ขอนอนหอแทนในแท็บ <b>บุคลากร</b>, ปลดล็อกแก้ย้อนหลัง (กรณีล็อกอัตโนมัติหลังเที่ยงคืน) และใช้ <b>โหมดทดลอง (Sandbox)</b> เพื่ออบรมครูใหม่โดยไม่กระทบข้อมูลจริง</li>
+                <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b> เปลี่ยนภาคเรียนและเพิ่มปฏิทินวันหยุด → อัปเดต <code>StudentData</code> แล้วกดซิงก์ → ตั้งชุดเวรและสร้างรอบเวรในแท็บ <b>ตารางเวรหอ</b></li>
+                <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ส่งออก Excel เก็บสำรองก่อน แล้วใช้ <b>Year-End Archive</b> ล้างข้อมูลรายวันปีเก่าออกเพื่อคุมโควตาฟรี</li>
               </ul>
             </section>
 
-            <!-- หมวด 3 -->
             <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
-              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">3. คู่มือแก้ปัญหาหน้างาน (Troubleshooting Playbook)</h2>
-              <div class="overflow-x-auto">
-                <table class="w-full border-collapse text-[11px]">
-                  <thead>
-                    <tr class="bg-canvas">
-                      <th class="border border-line p-1.5 text-left">อาการที่พบ</th>
-                      <th class="border border-line p-1.5 text-left">สาเหตุที่พบบ่อย</th>
-                      <th class="border border-line p-1.5 text-left">วิธีแก้ไข</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">ครูเข้าสู่ระบบไม่ได้ ขึ้น "ยังไม่มีสิทธิ์"</td>
-                      <td class="border border-line p-1.5">ยังไม่ได้เพิ่มอีเมลในระบบ หรือครูเปิดผ่านแอป LINE</td>
-                      <td class="border border-line p-1.5">เพิ่มอีเมลในแท็บ <b>บุคลากร</b> (ตัวพิมพ์เล็กทั้งหมด) และให้ครูเปิดลิงก์ใน Chrome / Safari</td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">เคสพยาบาลขึ้นป้าย "รอส่งลงตาราง"</td>
-                      <td class="border border-line p-1.5">สัญญาณเน็ตหลุดตอนกดบันทึก หรือเพิ่งแก้ Code.gs แต่ไม่ได้ Deploy ใหม่</td>
-                      <td class="border border-line p-1.5">ระบบจะส่งซ้ำอัตโนมัติเมื่อเน็ตมา หรือกด <b>ส่งลงตารางซ้ำ</b> บนการ์ดเคส</td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">แก้ Code.gs แล้วเว็บยังได้ผลลัพธ์เดิม</td>
-                      <td class="border border-line p-1.5">กด Save อย่างเดียว ไม่ได้ออกเวอร์ชันใหม่</td>
-                      <td class="border border-line p-1.5">ใน Apps Script กด <b>Deploy → Manage deployments → รูปดินสอ → Version: New version → Deploy</b></td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">กราฟสถิติไม่ตรงกับจำนวนเคสจริง</td>
-                      <td class="border border-line p-1.5">มีการแก้ไขข้อมูลย้อนหลังในชีตโดยตรง</td>
-                      <td class="border border-line p-1.5">เข้า <b>ซิงก์ชีต → โซนซ่อมแซม</b> กด <b>สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</b></td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">รูปถ่ายนักเรียนไม่ขึ้น</td>
-                      <td class="border border-line p-1.5">โฟลเดอร์รูปใน Google Drive ยังไม่ได้แชร์สาธารณะ</td>
-                      <td class="border border-line p-1.5">ตั้งแชร์โฟลเดอร์รูปใน Drive เป็น <b>"ทุกคนที่มีลิงก์ → ผู้มีสิทธิ์อ่าน (Viewer)"</b></td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">ยอดไป-กลับ / เรียนบ้าน ไม่ตรงกับชีต</td>
-                      <td class="border border-line p-1.5">ข้อมูลในคอลัมน์ <code>Dormitory</code> มีหลายคำปนกัน</td>
-                      <td class="border border-line p-1.5">ระบบยึดคอลัมน์ <code>Dormitory</code> ตามลำดับ <b>เรียนบ้าน → ไป-กลับ → หอนอน</b> ตรวจสอบคำในช่องแล้วกดซิงก์ใหม่</td>
-                    </tr>
-                    <tr>
-                      <td class="border border-line p-1.5 font-semibold">อัปเดตวันนัดหมอแล้วไม่ลงชีต</td>
-                      <td class="border border-line p-1.5">ยังไม่ได้ Deploy <code>Code.gs</code> v4.4.1 เป็นเวอร์ชันใหม่</td>
-                      <td class="border border-line p-1.5">Deploy <code>Code.gs</code> v4.4.1 แบบ New version และตรวจชื่อหัวคอลัมน์ <code>Appointment</code> ใน <code>StudentData</code></td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </section>
-
-            <!-- หมวด 4 -->
-            <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
-              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">4. เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือผู้ดูแลระบบ (Handover Checklist)</h2>
-              <p>เมื่อมีการโอนย้ายหรือเปลี่ยนผู้ดูแลระบบ ให้แอดมินเก่าดำเนินการ <b>ครบทั้ง 5 ข้อ</b> ก่อนถอนสิทธิ์ตัวเองออก:</p>
+              <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">3. เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือผู้ดูแลระบบ (Handover Checklist)</h2>
               <ol class="list-decimal pl-4 space-y-1.5">
                 <li><b>สิทธิ์ในตัวเว็บแอป:</b> เพิ่มอีเมลแอดมินใหม่ในแท็บ <b>บุคลากร</b> และติ๊กตำแหน่ง <b>ผู้ดูแลระบบ</b></li>
                 <li><b>สิทธิ์ฐานข้อมูล (Firebase Console):</b> เข้า <i>Project Settings → Users and permissions</i> → เพิ่มอีเมลแอดมินใหม่เป็นระดับ <b>Owner</b></li>
-                <li><b>สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่ (หรือโอน Transfer Ownership)</li>
-                <li><b>สิทธิ์ Google Sheets & Drive:</b> แชร์สิทธิ์ <b>Editor</b> บนไฟล์ <code>StudentData</code>, ชีตเรือนพยาบาล และโฟลเดอร์รูปถ่ายนักเรียนให้บัญชีแอดมินใหม่</li>
-                <li><b>โอนการทำงาน Google Apps Script (สำคัญ):</b> ให้แอดมินใหม่เปิดไฟล์ชีต → เมนู <i>ส่วนขยาย → Apps Script</i> → กด <b>Deploy → New deployment</b> (เลือก Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → คัดลอก URL ใหม่มาวางในหน้า <b>ซิงก์ชีต → ตั้งค่าการเชื่อมต่อขั้นสูง</b> และสั่งรันฟังก์ชัน <code>setupAutoSyncTriggers</code> 1 ครั้งด้วยบัญชีใหม่</li>
+                <li><b>สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่</li>
+                <li><b>สิทธิ์ Google Sheets & Drive:</b> แชร์สิทธิ์ <b>Editor</b> บนไฟล์ <code>StudentData</code>, ชีตเรือนพยาบาล และโฟลเดอร์รูปถ่ายนักเรียน</li>
+                <li><b>โอนการทำงาน Apps Script:</b> ให้แอดมินใหม่เปิด Apps Script → <b>Deploy → New deployment</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → วาง URL ใหม่และรัน <code>setupAutoSyncTriggers</code> 1 ครั้ง</li>
               </ol>
-            </section>
-
-            <!-- หมวด 5 -->
-            <section class="manual-break p-4 rounded-2xl border border-rose-200 bg-rose-50/60 space-y-1.5">
-              <h2 class="font-display font-bold text-sm text-rose-900 border-b border-rose-200 pb-1">5. ข้อห้ามสำคัญ (Do's & Don'ts)</h2>
-              <ul class="list-disc pl-4 space-y-1 text-rose-950">
-                <li><b>ห้ามลบหรือเปลี่ยนชื่อแท็บและชื่อหัวคอลัมน์</b> ในแท็บ <code>StudentData</code>, <code>StaffData</code>, <code>บันทึกเจ็บป่วย_App</code> และ <code>PathogenLogs</code></li>
-                <li><b>ห้ามลบแท็บ <code>บันทึกเจ็บป่วย</code> เดิม</b> (ระบบใช้อ่านประวัติย้อนหลังเท่านั้น ไม่เขียนทับ)</li>
-                <li><b>ห้ามวางทับ <code>firebaseConfig</code></b> ใน <code>js/firebase-core.js</code> ด้วยค่าตัวอย่างเมื่ออัปโหลดไฟล์ใหม่ขึ้น GitHub</li>
-                <li><b>ห้ามเปลี่ยนสถานะ OAuth Consent Screen</b> ใน Google Cloud กลับเป็น <i>Testing</i> (ต้องคงไว้ที่ <i>In production</i> เพื่อให้ครูล็อกอินได้ทุกคน)</li>
-                <li><b>ห้ามถอดสิทธิ์ Owner ของแอดมินเก่า</b> จนกว่าแอดมินใหม่จะทดสอบล็อกอิน Firebase, GitHub และทดสอบกดปุ่ม "ทดสอบเชื่อมต่อชีต" ผ่านเรียบร้อยแล้ว</li>
-              </ul>
             </section>
           </div>
         `;
@@ -4374,7 +4231,7 @@
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
             <div class="min-w-0">
-              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.4)</h3>
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.14)</h3>
               <p class="text-xs text-muted">อ่านง่ายตามบทบาท · สั่งพิมพ์หรือบันทึกเป็น PDF ได้ทันที</p>
             </div>
             <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -4424,13 +4281,13 @@
       },
 
       openUnlockSheet() {
-        const d2 = addDaysISO(todayISO(), -2);
-        this.unlockFormDraft = { date: d2, targetId: 'chai1', note: 'ปลดล็อกชั่วคราววันนี้' };
+        const d1 = addDaysISO(todayISO(), -1);
+        this.unlockFormDraft = { date: d1, targetId: 'all', note: 'ปลดล็อกแก้ไขย้อนหลังชั่วคราว' };
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line flex items-center justify-between"><h3 class="font-display font-bold text-base">ปลดล็อกแก้ย้อนหลัง</h3><button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
           <div class="p-4 space-y-3 text-xs">
-            <div><label class="text-muted block mb-1">วันที่</label><input type="date" value="${d2}" onchange="APP.unlockFormDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none" /></div>
-            <div><label class="text-muted block mb-1">หอนอน</label><select onchange="APP.unlockFormDraft.targetId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none">${DORMS.map(d=>`<option value="${d.id}">หอ${d.full}</option>`).join('')}</select></div>
+            <div><label class="text-muted block mb-1">วันที่</label><input type="date" value="${d1}" onchange="APP.unlockFormDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none" /></div>
+            <div><label class="text-muted block mb-1">หน่วยงาน / หอนอน</label><select onchange="APP.unlockFormDraft.targetId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none"><option value="all">ทุกหน่วยงาน (ทั้งโรงเรียน)</option><option value="nurse">เรือนพยาบาล</option><option value="duty">ครูเวรประจำวัน / ป้อมยาม / กีฬา</option><option value="homeroom">ครูประจำชั้น</option>${DORMS.map(d=>`<option value="${d.id}">หอ${d.full}</option>`).join('')}</select></div>
           </div>
           <div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="APP.confirmUnlock()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันปลดล็อก</button></div>
         `, false);
@@ -4440,11 +4297,13 @@
         if (this.saving) return;
         const d = this.unlockFormDraft;
         const key = `${d.date}_${d.targetId}`;
+        const labelMap = { all: 'ทุกหน่วยงาน', nurse: 'เรือนพยาบาล', duty: 'ครูเวร/ป้อมยาม/กีฬา', homeroom: 'ครูประจำชั้น' };
+        const targetLabel = labelMap[d.targetId] || `หอ${getDorm(d.targetId).full}`;
         this.saving = true;
         this.showSavingPill('กำลังบันทึกการปลดล็อก...');
         try {
-          const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel: `หอ${getDorm(d.targetId).full}`, note: d.note, by: this.profile.name || this.profile.email } };
-          await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
+          const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel, note: d.note, by: this.profile.name || this.profile.email } };
+          await FB.setDocPath(['config', 'unlocks'], { items: nextItems });
           this.closeSheet(true);
           this.toast('ปลดล็อกแก้ไขย้อนหลังแล้วค่ะ', 'success');
         } catch (err) {
@@ -4458,11 +4317,10 @@
       async revokeUnlock(key) {
         const nextItems = { ...(this.unlocks || {}) };
         delete nextItems[key];
-        await setDoc(doc(FB.db, 'config', 'unlocks'), { items: nextItems });
+        await FB.setDocPath(['config', 'unlocks'], { items: nextItems });
         this.toast('ปิดสิทธิ์ปลดล็อกแล้วค่ะ', 'info');
       },
 
-      /* --- Guard / Sheet (รองรับโหมด tall เพื่อไม่ให้กล่องค้นหาหดโดนคีย์บอร์ดบัง) / Toast / Copy --- */
       guardUnsaved(onProceed) {
         if (!this.hasUnsaved()) { onProceed(); return; }
         this._pendingProceed = onProceed;

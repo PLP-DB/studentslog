@@ -1,8 +1,9 @@
 /**
- * js/shared-utils.js (v4.9.5)
- * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), แถบเลือกวันที่ปฏิทินกลาง,
- * ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล, เกณฑ์สังเกตอารมณ์,
- * ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
+ * js/shared-utils.js (v4.9.14 — Thai Waterlily Native UI)
+ * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), Midnight Auto-Lock,
+ * มาตรฐานชื่อนักเรียน ("ชื่อเล่น · ชื่อ-สกุล"), ช่วงเวลารายงาน LINE อัตโนมัติ,
+ * แถบเลือกวันที่ปฏิทินกลาง, ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล,
+ * เกณฑ์สังเกตอารมณ์, ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
  */
 import { FB } from './firebase-core.js';
 
@@ -110,6 +111,9 @@ export const DEFAULT_CONFIG = {
   schoolName: 'โรงเรียนพิษณุโลกปัญญานุกูล',
   academicYear: '2569',
   term: '2',
+  morningCutoffTime: '08:00',
+  eveningCutoffTime: '20:00',
+  lockAfterMidnight: true,
   lateTime: '08:00',
   dismissalTime: '16:00',
   infirmaryCloseTime: '16:30',
@@ -147,6 +151,52 @@ export function getRoleMeta(id) {
 
 export function getMoodMeta(moodKey) {
   return MOOD_CRITERIA.find(m => m.key === moodKey) || MOOD_CRITERIA[0];
+}
+
+/* ============================================================================
+ * กฎมาตรฐาน v4.9.14: Midnight Auto-Lock / ชื่อนักเรียน / ช่วงเวลารายงาน LINE
+ * ============================================================================ */
+export function isDateLocked(dateISO, app, targetId = '') {
+  if (!dateISO || dateISO >= todayISO()) return false;
+  if (app?.profile && userHasRole(app.profile, 'admin')) return false;
+  if (targetId && app?.unlocks && app.unlocks[`${dateISO}_${targetId}`]) return false;
+  if (app?.unlocks && app.unlocks[`${dateISO}_all`]) return false;
+  return true;
+}
+
+export function renderReadOnlyBannerHTML(dateISO, customMsg = '') {
+  const msg = customMsg || `ข้อมูลย้อนหลัง (${formatThaiDate(dateISO)}) ถูกล็อกอัตโนมัติหลังเที่ยงคืน — แสดงผลโหมดดูอย่างเดียว (Read-only)`;
+  return `
+    <div class="soft-card p-3.5 bg-amber-50/90 text-amber-950 flex items-center gap-2.5 text-xs">
+      <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+        <i data-lucide="lock" class="w-4 h-4"></i>
+      </span>
+      <div class="min-w-0">
+        <p class="font-bold text-amber-950">โหมดดูอย่างเดียว (ล็อกข้อมูลย้อนหลัง)</p>
+        <p class="text-[11px] text-amber-900/90 leading-snug">${esc(msg)}</p>
+      </div>
+    </div>
+  `;
+}
+
+export function formatStudentLabel(st, mode = 'card') {
+  if (!st) return '-';
+  const nick = String(st.nickname || st.nick || '').trim();
+  const full = String(st.fullName || `${st.title || ''}${st.firstName || ''} ${st.lastName || ''}`.trim() || st.fullNameNoTitle || st.studentName || st.studentNameNoTitle || '').trim();
+  const room = String(st.className || st.classroom || '').trim();
+
+  const base = (nick && full) ? `${nick} · ${full}` : (nick || full || '-');
+  if (mode === 'summary' || mode === 'line') {
+    return room ? `${base} (${room})` : base;
+  }
+  return base;
+}
+
+export function getAutoReportPeriodLabel(hhmm = nowHHMM()) {
+  const t = String(hhmm || nowHHMM()).trim();
+  if (t < '11:00') return 'รอบเช้า';
+  if (t < '14:00') return 'รอบกลางวัน';
+  return 'รอบบ่าย-เย็น';
 }
 
 export function addMinutesHHMM(hhmm, addMins) {
@@ -223,7 +273,6 @@ export function calcParacetamolDose(weightRaw) {
   const minMg = Math.round(w * 10);
   const maxMg = Math.round(w * 15);
   if (w < 22) {
-    // ขวดมาตรฐานเรือนพยาบาล 250 มก./5 ซีซี (50 มก./1 ซีซี)
     const minMl = Math.round((minMg / 50) * 2) / 2;
     const maxMl = Math.round((maxMg / 50) * 2) / 2;
     const midMl = (minMl + maxMl) / 2;
@@ -438,10 +487,7 @@ export function setupDayRolloverWatcher(onNewDay) {
   setInterval(check, 60000);
 }
 
-/**
- * แถบเลือกวันที่แบบกดเลือกปฏิทินได้โดยตรง + ปุ่มซ้าย/ขวา + ปุ่มวันนี้
- */
-export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subtitle = '', subtitleClass = 'text-muted', accentColor = '#2C3E50' }) {
+export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subtitle = '', subtitleClass = 'text-muted', accentColor = '#203A3C' }) {
   const isToday = dateISO === todayISO();
   return `
     <div class="bg-white rounded-2xl border border-line p-1.5 flex items-center justify-between gap-1 shadow-2xs">
@@ -466,9 +512,6 @@ export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subt
   `;
 }
 
-/**
- * แถบแจ้งเตือนพร้อมปุ่ม "เลิกทำ (Undo)" นาน 6 วินาที
- */
 let _undoCounter = 0;
 export function showUndoToast(msg, onUndo, durationMs = 6000) {
   const area = document.getElementById('toastArea');
@@ -497,9 +540,6 @@ export function showUndoToast(msg, onUndo, durationMs = 6000) {
   }, durationMs);
 }
 
-/**
- * การ์ดข้อมูลฉุกเฉิน 1 แตะสำหรับส่งต่อโรงพยาบาล (Emergency Referral Card)
- */
 export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรียนพิษณุโลกปัญญานุกูล') {
   const activeMeds = med?.activeMeds || [];
   const medLines = activeMeds.map(m => {
@@ -522,34 +562,34 @@ export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรี
   const htTxt = ht ? `${ht} ซม.` : '-';
 
   return `
-    <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#1E2530;width:100%;box-sizing:border-box;">
+    <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#203A3C;width:100%;box-sizing:border-box;">
       <div style="background:linear-gradient(145deg,#B84343,#8E2E2E);color:#fff;padding:16px 18px;">
         <div style="font-size:11px;opacity:.92;">บัตรข้อมูลสุขภาพฉุกเฉินส่งต่อโรงพยาบาล · ${esc(schoolName)}</div>
-        <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(st.fullName || st.fullNameNoTitle)} (${esc(st.nickname)})</div>
+        <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(formatStudentLabel(st, 'card'))}</div>
         <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')}</div>
       </div>
       <div style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">เลขบัตรประจำตัวประชาชน</div><b style="font-size:12px;">${esc(cid)}</b></div>
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">วันเกิด / อายุ</div><b style="font-size:12px;">${esc(bDate)} (${esc(ageTxt)})</b></div>
+          <div style="background:#F2F7FD;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#5E7275;">เลขบัตรประจำตัวประชาชน</div><b style="font-size:12px;">${esc(cid)}</b></div>
+          <div style="background:#F2F7FD;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#5E7275;">วันเกิด / อายุ</div><b style="font-size:12px;">${esc(bDate)} (${esc(ageTxt)})</b></div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">น้ำหนัก / ส่วนสูง</div><b style="font-size:12px;">${esc(wtTxt)} · ${esc(htTxt)}</b></div>
-          <div style="background:#F7F6F2;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#647082;">HN ศอ.2 / สิทธิ</div><b style="font-size:12px;">${esc(med?.hn || '-')} · ${esc(med?.coverage || '-')}</b></div>
+          <div style="background:#F2F7FD;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#5E7275;">น้ำหนัก / ส่วนสูง</div><b style="font-size:12px;">${esc(wtTxt)} · ${esc(htTxt)}</b></div>
+          <div style="background:#F2F7FD;border-radius:10px;padding:8px 10px;"><div style="font-size:10px;color:#5E7275;">HN ศอ.2 / สิทธิ</div><b style="font-size:12px;">${esc(med?.hn || '-')} · ${esc(med?.coverage || '-')}</b></div>
         </div>
         <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:9px 11px;">
           <div style="color:#991B1B;font-weight:700;">ประวัติการแพ้</div>
           <div>แพ้ยา: <b style="color:#B91C1C;">${esc(med?.drugAllergy || 'ไม่มีประวัติแพ้ยา')}</b></div>
           <div>แพ้อาหาร: <b>${esc(st.foodAllergy || 'ไม่มีประวัติแพ้อาหาร')}</b></div>
         </div>
-        <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
+        <div style="background:#F2F7FD;border-radius:12px;padding:9px 11px;">
           <div style="font-weight:700;">โรคประจำตัวและหมายเหตุแพทย์</div>
           <div>โรคประจำตัว: <b>${esc(med?.medicalCondition || med?.chronicDisease || '-')}</b></div>
           ${med?.disability ? `<div>ความพิการ: ${esc(med.disability)}</div>` : ''}
           ${med?.hospital ? `<div>รพ.ประจำ: ${esc(med.hospital)}</div>` : ''}
           ${med?.medicalNotes ? `<div>บันทึกแพทย์: ${esc(med.medicalNotes)}</div>` : ''}
         </div>
-        <div style="background:#F7F6F2;border-radius:12px;padding:9px 11px;">
+        <div style="background:#F2F7FD;border-radius:12px;padding:9px 11px;">
           <div style="font-weight:700;margin-bottom:3px;">ยาที่รับประทานอยู่ปัจจุบัน (${activeMeds.length} รายการ)</div>
           ${medLines.length ? medLines.join('<br/>') : (med?.medicationNote || med?.medDetail ? esc(med.medicationNote || med.medDetail) : 'ไม่มียาประจำตัว')}
         </div>
@@ -574,8 +614,8 @@ export function openEmergencyCardSheet(app, st, med) {
   const htPlain = st.height || med?.height || '-';
   const plainText = [
     `[ข้อมูลฉุกเฉินส่งต่อโรงพยาบาล]`,
-    `ชื่อ: ${st.fullName || st.fullNameNoTitle} (${st.nickname})`,
-    `ห้อง: ${st.className || '-'} · ${st.dormitory || '-'}`,
+    `ชื่อ: ${formatStudentLabel(st, 'summary')}`,
+    `หอนอน/ประเภท: ${st.dormitory || '-'}`,
     `เลขบัตร ปชช.: ${cidPlain} · วันเกิด: ${bdPlain}${st.age ? ` (อายุ ${st.age} ปี)` : ''}`,
     `น้ำหนัก: ${wtPlain}${wtPlain !== '-' ? ' กก.' : ''} · ส่วนสูง: ${htPlain}${htPlain !== '-' ? ' ซม.' : ''}`,
     `HN ศอ.2: ${med?.hn || '-'} · สิทธิ: ${med?.coverage || '-'}`,
@@ -591,7 +631,7 @@ export function openEmergencyCardSheet(app, st, med) {
     <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
       <div class="min-w-0">
         <h3 class="font-display font-bold text-base text-rose-700 truncate">การ์ดข้อมูลฉุกเฉินส่งต่อ รพ.</h3>
-        <p class="text-xs text-muted truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+        <p class="text-xs text-muted truncate">${esc(formatStudentLabel(st, 'card'))}</p>
       </div>
       <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
     </div>
@@ -649,9 +689,6 @@ export function dormTagHTML(st) {
   return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>`;
 }
 
-/**
- * หาชุดเวรหอนอนที่รับผิดชอบ (รองรับจำนวนชุดยืดหยุ่น 2, 3, 5, 6+ ชุด + ครูนอนหอแทน substitutions)
- */
 export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sundayShiftTime = '17:00') {
   const schedule = roster?.schedule || [];
   const teams = roster?.teams?.[dormId] || {};
@@ -685,7 +722,6 @@ export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sunday
     (!s.endDate || dateISO <= s.endDate)
   );
 
-  // รวมชื่อครูนอนหอแทนเข้าไปในรายชื่อสำหรับแสดงในรายงาน LINE
   const displayNames = baseMembers.map(m => m.name.trim());
   subs.forEach(s => {
     const subLabel = s.replacingName

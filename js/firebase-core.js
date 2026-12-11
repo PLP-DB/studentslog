@@ -1,10 +1,11 @@
 /**
- * js/firebase-core.js (v4)
+ * js/firebase-core.js (v4.9.14)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
- * - ตรวจยืนยันการบันทึกลงตารางด้วย GET checkCase + เทียบ Fingerprint อัตโนมัติ (แก้ปัญหาเบราว์เซอร์แจ้งส่งไม่สำเร็จทั้งที่ลงชีตแล้ว)
+ * - ตรวจยืนยันการบันทึกลงตารางด้วย GET checkCase + เทียบ Fingerprint อัตโนมัติ
  * - คิวส่งซ้ำอัตโนมัติ (Auto-Retry Queue) เมื่อกลับมาออนไลน์
- * - รองรับคำขอแก้ไขข้อมูลส่วนตัว/ตำแหน่ง (profileRequests) และการนำเข้าบุคลากรแบบ Smart Merge
+ * - เพิ่ม Wrapper (getDocsQuery / setDocPath / updateDocPath / deleteDocPath) สำหรับ Sandbox Safe Mode
+ * - เพิ่ม renameHospitalInCases(oldName, newName) สำหรับอัปเดตชื่อสถานพยาบาลในเคสเดิม
  */
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
@@ -12,7 +13,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
   initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, getDoc, getDocs, setDoc, deleteDoc, addDoc, writeBatch,
+  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, writeBatch,
   collection, query, where, documentId, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
@@ -188,11 +189,67 @@ export const FB = {
     return snap.exists() ? snap.data() : null;
   },
 
+  async getDocsQuery(colName, constraints = []) {
+    const q = query(collection(db, colName), ...constraints);
+    const snap = await getDocs(q);
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  },
+
+  async setDocPath(pathSegments, payload, merge = false) {
+    const ref = doc(db, ...pathSegments);
+    const data = {
+      ...payload,
+      updatedAt: serverTimestamp(),
+      updatedBy: this.userProfile?.name || this.userProfile?.email || 'system'
+    };
+    return merge ? setDoc(ref, data, { merge: true }) : setDoc(ref, data);
+  },
+
+  async updateDocPath(pathSegments, payload) {
+    const ref = doc(db, ...pathSegments);
+    return updateDoc(ref, {
+      ...payload,
+      updatedAt: serverTimestamp(),
+      updatedBy: this.userProfile?.name || this.userProfile?.email || 'system'
+    });
+  },
+
+  async deleteDocPath(pathSegments) {
+    return deleteDoc(doc(db, ...pathSegments));
+  },
+
   async addCollectionDoc(colName, payload) {
     return addDoc(collection(db, colName), {
       ...payload,
       createdAt: serverTimestamp()
     });
+  },
+
+  async renameHospitalInCases(oldName, newName) {
+    const oldTrim = String(oldName || '').trim();
+    const newTrim = String(newName || '').trim();
+    if (!oldTrim || !newTrim || oldTrim === newTrim) return 0;
+
+    const q = query(collection(db, 'infirmaryCases'), where('hospital', '==', oldTrim));
+    const snap = await getDocs(q);
+    if (snap.empty) return 0;
+
+    const docs = snap.docs;
+    const chunkSize = 400;
+    const actor = this.userProfile?.name || this.userProfile?.email || 'admin';
+    for (let i = 0; i < docs.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      docs.slice(i, i + chunkSize).forEach(d => {
+        batch.update(d.ref, {
+          hospital: newTrim,
+          updatedAt: serverTimestamp(),
+          updatedBy: actor
+        });
+      });
+      await batch.commit();
+    }
+    this.invalidateCache('infirmary');
+    return docs.length;
   },
 
   /* ========================================================================
@@ -277,7 +334,6 @@ export const FB = {
       const stuKey = c.studentId || c.studentNameNoTitle || c.id;
       uniq.add(stuKey);
 
-      // นับความถี่รายบุคคล (สำหรับกลุ่มเสี่ยงป่วยซ้ำ SAR)
       if (!studentVisitCounts[stuKey]) {
         studentVisitCounts[stuKey] = {
           id: c.studentId || '',
@@ -297,7 +353,6 @@ export const FB = {
         dailyTotal[dayIdx]++;
       }
 
-      // ช่วงเวลาที่เคสหนาแน่น (Peak Hours)
       const hhmm = String(c.time || '').trim();
       if (hhmm.includes(':')) {
         const hh = parseInt(hhmm.split(':')[0], 10);
@@ -310,7 +365,6 @@ export const FB = {
         }
       }
 
-      // โรคระบาด / โรคติดต่อ (10 โรค + ระบุเอง)
       const allDis = [
         ...(Array.isArray(c.atkDiseases) ? c.atkDiseases : []),
         ...(Array.isArray(c.contagiousDiseases) ? c.contagiousDiseases : []),
@@ -349,7 +403,6 @@ export const FB = {
       parseSyms(c.symptoms).forEach(s => { symCnt[s] = (symCnt[s] || 0) + 1; symTotal++; });
     });
 
-    // เก็บเฉพาะกลุ่มเสี่ยงป่วยซ้ำ (>= 2 ครั้ง/เดือน) เพื่อไม่ให้เอกสารบวม
     const frequentVisitors = Object.values(studentVisitCounts)
       .filter(x => x.count >= 2)
       .sort((a, b) => b.count - a.count)
@@ -451,7 +504,6 @@ export const FB = {
     return data;
   },
 
-  /* --- ประวัติเจ็บป่วยย้อนหลังรายบุคคล (แคช 5 นาที ไม่ต้องสร้าง Composite Index) --- */
   async getStudentIllnessHistoryCached(studentId, forceRefresh = false) {
     const sid = String(studentId || '').trim();
     if (!sid) return [];
@@ -469,7 +521,6 @@ export const FB = {
     return rows;
   },
 
-  /* --- อ่านครั้งเดียว + แคชในหน่วยความจำ (ประหยัดโควตาสำหรับกราฟสถิติ) --- */
   async getCollectionOnce(cacheKey, colName, constraints = [], forceRefresh = false) {
     if (!forceRefresh && this.queryCache[cacheKey]) {
       return this.queryCache[cacheKey];
@@ -535,9 +586,6 @@ export const FB = {
     return json;
   },
 
-  /* ========================================================================
-   * คิวส่งซ้ำอัตโนมัติ (Auto-Retry Queue) เมื่อสัญญาณอินเทอร์เน็ตกลับมา
-   * ======================================================================== */
   getRetryQueue() {
     try {
       const raw = localStorage.getItem(RETRY_STORAGE_KEY);
@@ -594,11 +642,9 @@ export const FB = {
     return { synced: syncedCount, remaining: this.getRetryQueue().length };
   },
 
-  /* --- ส่งเคสขึ้น GAS POST + ตรวจยืนยันผ่าน GET checkCase แบบวนรอสูงสุด 3 รอบ (0 Firestore Reads) --- */
   async _pushCaseToSheetWithVerify(caseId, payload) {
     const expectedFp = buildCaseFingerprintLocal(payload);
 
-    // 1. ตรวจก่อนว่าในชีตมีข้อมูลตรงกันอยู่แล้วหรือไม่ (ป้องกันส่งซ้ำตอน Retry)
     try {
       const pre = await this.callBridgeGet('checkCase', { caseId });
       if (pre.found && pre.fingerprint === expectedFp) {
@@ -606,7 +652,6 @@ export const FB = {
       }
     } catch (_) {}
 
-    // 2. ยิง POST เขียนลงแท็บ "บันทึกเจ็บป่วย_App"
     try {
       const res = await this.callBridgePost({
         action: 'upsertInfirmaryCase',
@@ -619,7 +664,6 @@ export const FB = {
         return { sheetOk: false, error: postErr.message };
       }
 
-      // 3. หาก POST ติดปัญหา Redirect/CORS -> วนตรวจยืนยันด้วย GET checkCase สูงสุด 3 รอบ (1.5s -> 2.0s -> 2.5s)
       const waitMsList = [1500, 2000, 2500];
       let lastErr = '';
       for (const waitMs of waitMsList) {
@@ -703,7 +747,6 @@ export const FB = {
     this.invalidateCache('infirmary');
   },
 
-  /* --- บันทึกเคสเรือนพยาบาลลงระบบ + ตรวจยืนยันลงตารางจริง --- */
   async saveInfirmaryCase(caseId, data) {
     const id = caseId || ('C' + Date.now());
     const actor = this.userProfile?.name || this.userProfile?.email || 'พยาบาล';
@@ -723,7 +766,6 @@ export const FB = {
       this.recomputeMonthlyStatsForMonth(basePayload.date.slice(0, 7)).catch(() => {});
     }
 
-    // เชื่อมผลตรวจ ATK 4 โรค + โรคติดต่อเฝ้าระวัง 6 โรค + ระบุเอง เข้า pathogenLogs อัตโนมัติ
     const pathogenDocId = `case_${id}`;
     const combinedDiseases = [
       ...(basePayload.atkResult === 'POSITIVE' && Array.isArray(basePayload.atkDiseases) ? basePayload.atkDiseases : []),
@@ -813,7 +855,6 @@ export const FB = {
           ? 'ลบข้อมูลออกจากตารางเรียบร้อย'
           : 'ไม่พบแถวในตาราง (ลบออกจากระบบเรียบร้อย)';
       } catch (err) {
-        // ตรวจยืนยันด้วย GET checkCase เผื่อ POST ลบเสร็จแล้วแต่ติด Redirect
         await new Promise(r => setTimeout(r, 700));
         try {
           const chk = await this.callBridgeGet('checkCase', { caseId: caseDoc.id });
@@ -833,9 +874,6 @@ export const FB = {
     return { sheetDeleted, sheetNote };
   },
 
-  /* ========================================================================
-   * ซิงก์บุคลากรสองทางกับแท็บ StaffData (ระบบ → ชีต + ตรวจยืนยันด้วย GET checkStaff)
-   * ======================================================================== */
   async syncStaffRowToSheet(staffData, matchMeta = {}) {
     if (!this.bridgeConfig.url) {
       return { sheetOk: false, skipped: true, error: 'ยังไม่ได้ตั้งค่าลิงก์ GAS Web App URL' };
@@ -899,13 +937,10 @@ export const FB = {
       if (allMatched) {
         return { sheetOk: true, total: list.length, verifiedBy: 'pull_verify' };
       }
-      throw new Error('ข้อมูลยังส่งลงแท็บ StaffData ไม่ครบ (ตรวจสอบว่า Deploy Code.gs v4.1 เป็น New version แล้ว)');
+      throw new Error('ข้อมูลยังส่งลงแท็บ StaffData ไม่ครบ (ตรวจสอบว่า Deploy Code.gs เป็น New version แล้ว)');
     }
   },
 
-  /* ========================================================================
-   * คำขอแก้ไขข้อมูลส่วนตัวและตำแหน่ง (รออนุมัติจากผู้ดูแลระบบ)
-   * ======================================================================== */
   async submitProfileRequest(reqPayload) {
     return addDoc(collection(db, 'profileRequests'), {
       ...reqPayload,
@@ -934,7 +969,6 @@ export const FB = {
     };
     delete mergedUser.id;
 
-    // กรณีเปลี่ยนอีเมล: สร้างเอกสารอีเมลใหม่และปิดใช้งานอีเมลเก่า
     await this.saveDocMerge(['users', newEmail], mergedUser);
     if (newEmail !== oldEmail && oldEmail) {
       await this.saveDocMerge(['users', oldEmail], {
@@ -953,11 +987,6 @@ export const FB = {
     return { email: newEmail, ...mergedUser };
   },
 
-  /* ========================================================================
-   * เครื่องมือปิดปีการศึกษา (Year-End Archive — ล้างข้อมูลรายวันแบบแบ่งชุดทีละ 400)
-   * เก็บข้อมูลถาวรไว้ครบ: users, config/*, students/*, studentMedical/*,
-   * infirmaryMonthlyStats/*, infirmaryStats/trend, monthlyRollup/*, auditLogs
-   * ======================================================================== */
   _getArchiveTargets() {
     return [
       { col: 'infirmaryCases', label: 'เคสเรือนพยาบาลรายวัน (ต้นฉบับอยู่ใน Google Sheets)', mode: 'fieldDate' },
@@ -1056,7 +1085,6 @@ export const FB = {
   }
 };
 
-// สั่งล้างคิวส่งซ้ำอัตโนมัติทันทีเมื่ออุปกรณ์กลับมาออนไลน์
 if (typeof window !== 'undefined') {
   window.addEventListener('online', () => {
     FB.flushRetryQueue().catch(() => {});

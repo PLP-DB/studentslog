@@ -1,21 +1,23 @@
 /**
- * js/role-homeroom.js (v4.9.5 Thai Waterlily Native UI)
+ * js/role-homeroom.js (v4.9.14 — Thai Waterlily Native UI)
  * หน้างานจริงของ ครูประจำชั้น (3 แท็บ: ห้องเรียน · ยาและพยบ. · ส่งกลับ)
- * - แท็บ 1 ห้องเรียน: รวมเด็กทั้งห้อง (ประจำ + ไป-กลับ + เรียนบ้าน), แถบเตือนอยู่เรือนพยาบาล, กล่องรอข้อมูลป้อมยาม, แตะดูข้อมูลเช้า
- * - แท็บ 2 ยาและพยบ.: ยากลางวัน (ปุ่มวงกลม) + สถานะเคสเรือนพยาบาลวันนี้ของห้อง
- * - แท็บ 3 ส่งกลับ: รับกลับก่อนเวลาทุกเคส (ตัดคิวป้อมยามอัตโนมัติ) พร้อมเช็กลิสต์ 6 ข้อ + คืนยา + ปกติทั้งหมด (ไม่บันทึกทันที)
- * - ประหยัด Firebase Reads ด้วย getStudentsBucketCached
+ * - Midnight Auto-Lock: ล็อกแก้ไขย้อนหลังอัตโนมัติเมื่อ dateISO < todayISO() (ยกเว้น Admin / ปลดล็อก)
+ * - เชื่อมสถานะ เวลา และอาการจากเรือนพยาบาลด้วย normalizeCaseStatus() และ parseKnownMultiSelect()
+ * - DOM Partial Update ใน Modal รับกลับก่อนเวลา ไม่หลุดโฟกัสขณะพิมพ์
+ * - มาตรฐานชื่อ "ชื่อเล่น · ชื่อ-สกุล" (มีคำนำหน้า) + รายงาน LINE ระบุรอบอัตโนมัติและคำลงท้ายตามโปรไฟล์
  */
-import { FB } from './firebase-core.js';
+import { FB } from './firebase-core.js?v=4.9.14';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, esc, todayISO, nowHHMM, addDaysISO, daysBetweenISO, formatThaiDate,
+  DORMS, DEFAULT_SYMPTOMS, esc, todayISO, nowHHMM, addDaysISO, formatThaiDate,
   avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap,
-  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO, isWeekendISO, getHolidayLabel, weekSwipeAttrs
-} from './shared-utils.js';
+  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO, isWeekendISO, getHolidayLabel, weekSwipeAttrs,
+  normalizeCaseStatus, parseKnownMultiSelect, isDateLocked, renderReadOnlyBannerHTML, formatStudentLabel, getAutoReportPeriodLabel
+} from './shared-utils.js?v=4.9.14';
 
 const GUARDIAN_TYPES = ['บิดา', 'มารดา', 'ปู่/ย่า/ตา/ยาย', 'พี่น้อง', 'รับจ้างรับ-ส่ง', 'อื่นๆ'];
 const EARLY_REASONS = ['ธุระส่วนตัว', 'ป่วย/พบแพทย์', 'อื่นๆ'];
+const CLOSED_CLINIC_STATUSES = ['ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว', 'รับกลับห้อง/หอแล้ว', 'เสร็จสิ้น'];
 
 export const HomeroomRole = {
   app: null,
@@ -42,6 +44,10 @@ export const HomeroomRole = {
     this.search = '';
     this.loadStaticStudents();
     this.subscribeDaily();
+  },
+
+  isReadOnly() {
+    return isDateLocked(this.dateISO, this.app, 'homeroom');
   },
 
   clearDailyListeners() {
@@ -88,7 +94,9 @@ export const HomeroomRole = {
     }));
 
     addDaily(FB.watchCollection('infirmaryCases', [where('date', '==', this.dateISO)], (rows) => {
-      this.clinicAlerts = rows.filter(c => (c.className || '').trim() === this.className.trim());
+      this.clinicAlerts = (rows || [])
+        .filter(c => (!c.date || c.date === this.dateISO) && (c.className || '').trim() === this.className.trim())
+        .map(c => ({ ...c, status: normalizeCaseStatus(c.status) }));
       this.app.render();
     }));
   },
@@ -121,8 +129,8 @@ export const HomeroomRole = {
   getActiveClinicMap() {
     const map = {};
     this.clinicAlerts.forEach(c => {
-      const done = c.status === 'รับกลับห้อง/หอแล้ว' || c.status === 'ผู้ปกครองรับกลับแล้ว' || c.status === 'เสร็จสิ้น';
-      if (!done && c.studentId) map[c.studentId] = c;
+      const st = normalizeCaseStatus(c.status);
+      if (!CLOSED_CLINIC_STATUSES.includes(st) && c.studentId) map[c.studentId] = c;
     });
     return map;
   },
@@ -194,11 +202,14 @@ export const HomeroomRole = {
     const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
     const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
 
+    const locked = this.isReadOnly();
     const isWknd = isWeekendISO(this.dateISO);
     const holLabel = getHolidayLabel(this.dateISO, this.app.getCfg().holidays || []);
+
     root.innerHTML = `
       <div class="space-y-4">
         ${this.renderWeeklyStripHTML()}
+        ${locked ? renderReadOnlyBannerHTML(this.dateISO) : ''}
         ${isWknd ? `
           <div class="soft-card p-3.5 bg-rose-50 text-rose-900 flex items-center gap-2.5 text-xs">
             <i data-lucide="lock" class="w-4 h-4 text-rose-600 shrink-0"></i>
@@ -220,13 +231,15 @@ export const HomeroomRole = {
   },
 
   /* ========================================================================
-   * แท็บ 1: ห้องเรียน (รวมทุกคน + แจ้งเตือนเรือนพยาบาล + รอข้อมูลป้อมยาม)
+   * แท็บ 1: ห้องเรียน
    * ======================================================================== */
   renderRoomTab(root, myStudents, dayList, boarderList, homeList) {
+    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
     const recs = this.gateDoc?.records || {};
     const clinicMap = this.getActiveClinicMap();
     const activeCases = Object.values(clinicMap);
     const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
 
     const dayPresent = dayList.filter(st => ['PRESENT','LATE'].includes(recs[st.id]?.status)).length;
     const boarderPresent = boarderList.filter(st => (this.dormPubMap[st.dormId]?.statuses?.[st.id] || 'IN_SCHOOL') === 'IN_SCHOOL').length;
@@ -271,15 +284,19 @@ export const HomeroomRole = {
             </div>
             <div class="divide-y divide-line/60 bg-white">
               ${activeCases.map(c => {
-                const ready = c.status === 'ตรวจ/รักษาแล้ว - รอกลับห้อง/หอ';
+                const st = myStudents.find(x => x.id === c.studentId) || c;
+                const normSt = normalizeCaseStatus(c.status);
+                const ready = normSt === 'รอกลับห้อง/หอ';
+                const syms = parseKnownMultiSelect(c.symptoms, symMaster);
+                const tIn = c.time || c.timeIn || '-';
                 return `
                   <div class="p-3 flex items-center justify-between gap-2">
                     <div class="min-w-0">
-                      <p class="font-bold text-ink truncate">${esc(c.studentNameNoTitle || c.nickname || '-')}</p>
-                      <p class="text-[11px] text-muted tnums">เข้า ${esc(c.timeIn || '-')} น. · ${esc((c.symptoms || []).slice(0, 2).join(', ') || '-')}</p>
+                      <p class="font-bold text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
+                      <p class="text-[11px] text-muted tnums">เข้า ${esc(tIn)} น. · ${esc(syms.slice(0, 2).join(', ') || '-')}</p>
                     </div>
                     <span class="shrink-0 px-2.5 py-1 rounded-full font-bold text-[10.5px] ${ready ? 'bg-emerald-100 text-emerald-800' : 'bg-purple-100 text-purple-800'}">
-                      ${ready ? '✓ ไปรับกลับได้' : esc(c.status)}
+                      ${ready ? '✓ ไปรับกลับได้' : esc(normSt)}
                     </span>
                   </div>
                 `;
@@ -299,15 +316,17 @@ export const HomeroomRole = {
                   <div class="flex items-center gap-2.5 min-w-0">
                     ${avatarHTML(st, 'sm')}
                     <div class="min-w-0">
-                      <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                      <p class="font-bold text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
                       <p class="text-[11px] text-muted">ไป-กลับ · ยังไม่มีข้อมูลเข้าโรงเรียน</p>
                     </div>
                   </div>
-                  <div class="grid grid-cols-3 gap-1.5">
-                    <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LATE')" class="h-8 rounded-xl bg-[#203A3C] text-white font-bold">รับมาสาย</button>
-                    <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_SICK')" class="h-8 rounded-xl bg-[#EBF1F6] text-ink font-bold">ลาป่วย</button>
-                    <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_PERSONAL')" class="h-8 rounded-xl bg-[#EBF1F6] text-ink font-bold">ลากิจ</button>
-                  </div>
+                  ${canAct ? `
+                    <div class="grid grid-cols-3 gap-1.5">
+                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LATE')" class="h-8 rounded-xl bg-[#203A3C] text-white font-bold">รับมาสาย</button>
+                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_SICK')" class="h-8 rounded-xl bg-[#EBF1F6] text-ink font-bold">ลาป่วย</button>
+                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_PERSONAL')" class="h-8 rounded-xl bg-[#EBF1F6] text-ink font-bold">ลากิจ</button>
+                    </div>
+                  ` : ''}
                 </div>
               `).join('')}
             </div>
@@ -328,7 +347,7 @@ export const HomeroomRole = {
 
         <section class="soft-card overflow-hidden divide-y divide-line/60">
           ${filteredAll.map(st => {
-            const hay = `${st.nickname} ${st.fullNameNoTitle}`.toLowerCase();
+            const hay = `${st.nickname} ${st.fullName || ''} ${st.fullNameNoTitle}`.toLowerCase();
             const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
             const cCase = clinicMap[st.id];
             const isDay = st.studentType === 'ไป-กลับ';
@@ -368,9 +387,7 @@ export const HomeroomRole = {
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
-                    <div class="flex items-center gap-1.5">
-                      <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
-                    </div>
+                    <p class="font-bold text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
                     <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted">
                       ${isBoarder ? dormTagHTML(st) : ''}
                       <span>${esc(subLine)}</span>
@@ -393,6 +410,7 @@ export const HomeroomRole = {
   openStudentDetailSheet(sid) {
     const st = this.getMyStudents().find(x => x.id === sid);
     if (!st) return;
+    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
     const isDay = st.studentType === 'ไป-กลับ';
     const isBoarder = st.studentType === 'ประจำ';
     const r = this.gateDoc?.records?.[st.id] || {};
@@ -405,8 +423,8 @@ export const HomeroomRole = {
         <div class="flex items-center gap-2.5 min-w-0">
           ${avatarHTML(st, 'sm')}
           <div class="min-w-0">
-            <h3 class="font-bold text-base text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</h3>
-            <p class="text-xs text-muted">${esc(st.className)} · ${esc(st.studentType)}</p>
+            <h3 class="font-bold text-base text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</h3>
+            <p class="text-xs text-muted">(${esc(st.className)}) · ${esc(st.studentType)}</p>
           </div>
         </div>
         <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -425,7 +443,7 @@ export const HomeroomRole = {
               ${bc.otherNote ? `<p>หมายเหตุ: ${esc(bc.otherNote)}</p>` : ''}
             ` : '<p class="text-muted">ยังไม่มีข้อมูลรับเข้าจากป้อมยาม</p>'}
           </div>
-          ${['PRESENT', 'LATE'].includes(r.status) && !r.earlyLeave && !r.dismissed ? `
+          ${canAct && ['PRESENT', 'LATE'].includes(r.status) && !r.earlyLeave && !r.dismissed ? `
             <button type="button" onclick="window.APP.closeSheet(true);window.ROLE_HOMEROOM.openEarlyLeaveSheet('${esc(st.id)}');" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-bold text-sm">บันทึกผู้ปกครองรับกลับก่อนเวลา</button>
           ` : ''}
         ` : isBoarder ? `
@@ -447,10 +465,13 @@ export const HomeroomRole = {
    * แท็บ 2: ยาและพยาบาล
    * ======================================================================== */
   renderMedsClinicTab(root, dayList) {
+    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
     const recs = this.gateDoc?.records || {};
+    const myStudents = this.getMyStudents();
+    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
     const medStudents = dayList.filter(st => (st.noonMeds || []).length > 0 && ['PRESENT','LATE'].includes(recs[st.id]?.status));
-    const activeCases = this.clinicAlerts.filter(c => c.status !== 'รับกลับห้อง/หอแล้ว' && c.status !== 'ผู้ปกครองรับกลับแล้ว' && c.status !== 'เสร็จสิ้น');
-    const doneCases = this.clinicAlerts.filter(c => c.status === 'รับกลับห้อง/หอแล้ว' || c.status === 'ผู้ปกครองรับกลับแล้ว' || c.status === 'เสร็จสิ้น');
+    const activeCases = this.clinicAlerts.filter(c => !CLOSED_CLINIC_STATUSES.includes(normalizeCaseStatus(c.status)));
+    const doneCases = this.clinicAlerts.filter(c => CLOSED_CLINIC_STATUSES.includes(normalizeCaseStatus(c.status)));
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
@@ -466,10 +487,10 @@ export const HomeroomRole = {
                 <div class="p-3.5 space-y-2">
                   <div class="flex items-center justify-between gap-2">
                     <div class="min-w-0">
-                      <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                      <p class="font-bold text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
                       <p class="text-[11px] text-muted">${st.noonMeds.map(m => `${m.name} (${m.dose})`).join(', ')}</p>
                     </div>
-                    <button type="button" onclick="window.ROLE_HOMEROOM.markNoonMed('${esc(st.id)}','${taken ? 'ไม่กิน/ไม่ได้เอามา' : 'กินแล้ว'}')" class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold transition ${taken ? 'bg-emerald-600 text-white' : 'bg-[#EBF1F6] text-muted'}">
+                    <button type="button" ${canAct ? '' : 'disabled'} onclick="window.ROLE_HOMEROOM.markNoonMed('${esc(st.id)}','${taken ? 'ไม่กิน/ไม่ได้เอามา' : 'กินแล้ว'}')" class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold transition ${taken ? 'bg-emerald-600 text-white' : 'bg-[#EBF1F6] text-muted'} ${canAct ? '' : 'opacity-65'}">
                       <i data-lucide="check" class="w-4 h-4"></i>
                     </button>
                   </div>
@@ -484,16 +505,21 @@ export const HomeroomRole = {
             <h2 class="font-bold text-sm text-[#4A2D82] tnums">กำลังอยู่เรือนพยาบาล (${activeCases.length})</h2>
           </div>
           <div class="divide-y divide-line/60 bg-white">
-            ${activeCases.map(c => `
-              <div class="p-3.5 space-y-1">
-                <div class="flex justify-between gap-2">
-                  <b class="text-sm text-ink">${esc(c.studentNameNoTitle)}</b>
-                  <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold shrink-0 text-[10.5px]">${esc(c.status)}</span>
+            ${activeCases.map(c => {
+              const st = myStudents.find(x => x.id === c.studentId) || c;
+              const syms = parseKnownMultiSelect(c.symptoms, symMaster);
+              const tIn = c.time || c.timeIn || '-';
+              return `
+                <div class="p-3.5 space-y-1">
+                  <div class="flex justify-between gap-2">
+                    <b class="text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</b>
+                    <span class="px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-800 font-bold shrink-0 text-[10.5px]">${esc(normalizeCaseStatus(c.status))}</span>
+                  </div>
+                  <p class="text-muted tnums">เข้า ${esc(tIn)} น. · อาการ: ${esc(syms.join(', ') || '-')}</p>
+                  ${c.continuousCare ? `<p class="text-rose-700 font-semibold">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
                 </div>
-                <p class="text-muted tnums">เข้า ${esc(c.timeIn || '-')} น. · อาการ: ${esc((c.symptoms||[]).join(', ') || '-')}</p>
-                ${c.continuousCare ? `<p class="text-rose-700 font-semibold">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
-              </div>
-            `).join('') || '<div class="p-6 text-center text-muted">ไม่มีนักเรียนกำลังอยู่เรือนพยาบาล</div>'}
+              `;
+            }).join('') || '<div class="p-6 text-center text-muted">ไม่มีนักเรียนกำลังอยู่เรือนพยาบาล</div>'}
           </div>
         </section>
 
@@ -503,15 +529,20 @@ export const HomeroomRole = {
               <h2 class="font-bold text-sm text-ink tnums">รับกลับห้อง/หอแล้ววันนี้ (${doneCases.length})</h2>
             </div>
             <div class="divide-y divide-line/60 bg-white">
-              ${doneCases.map(c => `
-                <div class="p-3.5 space-y-0.5">
-                  <div class="flex justify-between gap-2">
-                    <b class="text-ink">${esc(c.studentNameNoTitle)}</b>
-                    <span class="text-[10.5px] text-emerald-700 font-bold">${esc(c.status)}</span>
+              ${doneCases.map(c => {
+                const st = myStudents.find(x => x.id === c.studentId) || c;
+                const tIn = c.time || c.timeIn || '-';
+                const tOut = c.closedTime || c.timeOut || '-';
+                return `
+                  <div class="p-3.5 space-y-0.5">
+                    <div class="flex justify-between gap-2">
+                      <b class="text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</b>
+                      <span class="text-[10.5px] text-emerald-700 font-bold shrink-0">${esc(normalizeCaseStatus(c.status))}</span>
+                    </div>
+                    <p class="text-[11px] text-muted tnums">เข้า ${esc(tIn)} น. · ออก ${esc(tOut)} น.</p>
                   </div>
-                  <p class="text-[11px] text-muted tnums">เข้า ${esc(c.timeIn || '-')} น. · ออก ${esc(c.timeOut || '-')} น.</p>
-                </div>
-              `).join('')}
+                `;
+              }).join('')}
             </div>
           </section>
         ` : ''}
@@ -520,9 +551,10 @@ export const HomeroomRole = {
   },
 
   /* ========================================================================
-   * แท็บ 3: ส่งกลับ (รับกลับก่อนเวลาทุกเคส · ตัดคิวป้อมยามอัตโนมัติ)
+   * แท็บ 3: ส่งกลับ (รับกลับก่อนเวลา)
    * ======================================================================== */
   renderDismissTab(root, dayList) {
+    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
     const recs = this.gateDoc?.records || {};
     const inClass = dayList.filter(st => ['PRESENT', 'LATE'].includes(recs[st.id]?.status) && !recs[st.id]?.earlyLeave && !recs[st.id]?.dismissed);
     const leftEarly = dayList.filter(st => recs[st.id]?.earlyLeave);
@@ -543,11 +575,11 @@ export const HomeroomRole = {
                 <div class="flex items-center gap-2.5 min-w-0">
                   ${avatarHTML(st, 'sm')}
                   <div class="min-w-0">
-                    <p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                    <p class="font-bold text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
                     <p class="text-[11px] text-muted tnums">เข้า ${esc(r.arrivedAt || '-')} น.${(st.noonMeds || []).length ? ' · มียากลางวัน' : ''}</p>
                   </div>
                 </div>
-                <button type="button" onclick="window.ROLE_HOMEROOM.openEarlyLeaveSheet('${esc(st.id)}')" class="shrink-0 h-9 px-3.5 rounded-xl bg-rose-600 text-white font-bold active:scale-95 transition">รับกลับก่อนเวลา</button>
+                ${canAct ? `<button type="button" onclick="window.ROLE_HOMEROOM.openEarlyLeaveSheet('${esc(st.id)}')" class="shrink-0 h-9 px-3.5 rounded-xl bg-rose-600 text-white font-bold active:scale-95 transition">รับกลับก่อนเวลา</button>` : ''}
               </div>
             `;
           }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่มีนักเรียนไป-กลับที่อยู่ในห้อง</div>'}
@@ -564,10 +596,10 @@ export const HomeroomRole = {
                 return `
                   <div class="p-3 flex items-center justify-between gap-2">
                     <div class="min-w-0">
-                      <p class="font-bold text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p>
+                      <p class="font-bold text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p>
                       <p class="text-[11px] text-muted tnums">กลับเวลา ${esc(r.earlyLeaveAt || '-')} น.${r.pickupBy ? ` · ${esc(r.pickupBy)}` : ''}${r.earlyLeaveReason ? ` (${esc(r.earlyLeaveReason)})` : ''}</p>
                     </div>
-                    <button type="button" onclick="window.ROLE_HOMEROOM.undoEarlyLeave('${esc(st.id)}')" class="shrink-0 h-8 px-3 rounded-xl bg-rose-50 text-rose-700 font-bold">ยกเลิก</button>
+                    ${canAct ? `<button type="button" onclick="window.ROLE_HOMEROOM.undoEarlyLeave('${esc(st.id)}')" class="shrink-0 h-8 px-3 rounded-xl bg-rose-50 text-rose-700 font-bold">ยกเลิก</button>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -579,6 +611,7 @@ export const HomeroomRole = {
   },
 
   openEarlyLeaveSheet(sid) {
+    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
     if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const st = this.getMyStudents().find(x => x.id === sid);
     if (!st) return;
@@ -602,7 +635,7 @@ export const HomeroomRole = {
     this.renderEarlyLeaveSheet(st);
   },
 
-  markEarlyAllNormal() {
+  markEarlyAllNormalDom() {
     if (!this.earlyDraft) return;
     this.earlyDraft.tempOk = true;
     this.earlyDraft.respOk = true;
@@ -610,13 +643,46 @@ export const HomeroomRole = {
     this.earlyDraft.hygieneOk = true;
     this.earlyDraft.hasWound = false;
     this.earlyDraft.woundNote = '';
-    const st = this.getMyStudents().find(x => x.id === this.earlyDraft.sid);
-    if (st) this.renderEarlyLeaveSheet(st);
+    ['hrEarlyTemp', 'hrEarlyResp', 'hrEarlySkin', 'hrEarlyHygiene'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.checked = true;
+    });
+    this.setEarlyWoundDom(false);
+  },
+
+  setEarlyReasonDom(rs) {
+    if (!this.earlyDraft) return;
+    this.earlyDraft.reason = rs;
+    document.querySelectorAll('[data-hr-reason]').forEach(btn => {
+      const on = btn.getAttribute('data-hr-reason') === rs;
+      btn.className = `h-8 rounded-xl font-bold ${on ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
+    });
+  },
+
+  setEarlyGuardianDom(g) {
+    if (!this.earlyDraft) return;
+    this.earlyDraft.guardian = g;
+    document.querySelectorAll('[data-hr-guard]').forEach(btn => {
+      const on = btn.getAttribute('data-hr-guard') === g;
+      btn.className = `px-3 h-8 rounded-xl font-bold ${on ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
+    });
+    const inp = document.getElementById('hrEarlyGuardOther');
+    if (inp) inp.classList.toggle('hidden', g !== 'อื่นๆ');
+  },
+
+  setEarlyWoundDom(hasWound) {
+    if (!this.earlyDraft) return;
+    this.earlyDraft.hasWound = hasWound;
+    const bNo = document.getElementById('hrEarlyNoWound');
+    const bYes = document.getElementById('hrEarlyHasWound');
+    const inp = document.getElementById('hrEarlyWoundNote');
+    if (bNo) bNo.className = `h-9 rounded-xl font-bold ${!hasWound ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
+    if (bYes) bYes.className = `h-9 rounded-xl font-bold ${hasWound ? 'bg-rose-600 text-white' : 'bg-white text-ink'}`;
+    if (inp) inp.classList.toggle('hidden', !hasWound);
   },
 
   renderEarlyLeaveSheet(st) {
     const d = this.earlyDraft;
-    const rerender = `window.ROLE_HOMEROOM.renderEarlyLeaveSheet(window.ROLE_HOMEROOM.getMyStudents().find(x=>x.id==='${esc(st.id)}'))`;
 
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
@@ -624,7 +690,7 @@ export const HomeroomRole = {
           ${avatarHTML(st, 'sm')}
           <div class="min-w-0">
             <h3 class="font-bold text-base text-ink truncate">รับกลับก่อนเวลา · ${esc(st.nickname)}</h3>
-            <p class="text-xs text-muted truncate">${esc(st.fullNameNoTitle)} (${esc(st.className)})</p>
+            <p class="text-xs text-muted truncate">${esc(formatStudentLabel(st, 'summary'))}</p>
           </div>
         </div>
         <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -632,7 +698,7 @@ export const HomeroomRole = {
 
       <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
         <div class="flex items-center gap-2">
-          <button type="button" onclick="window.ROLE_HOMEROOM.markEarlyAllNormal()" class="flex-1 h-10 rounded-2xl bg-emerald-50 text-emerald-700 font-bold active:scale-[0.98] transition">✓ ปกติทั้งหมด (ติ๊กครบทุกข้อ)</button>
+          <button type="button" onclick="window.ROLE_HOMEROOM.markEarlyAllNormalDom()" class="flex-1 h-10 rounded-2xl bg-emerald-50 text-emerald-700 font-bold active:scale-[0.98] transition">✓ ปกติทั้งหมด (ติ๊กครบทุกข้อ)</button>
           <input type="time" value="${esc(d.timeVal)}" onchange="window.ROLE_HOMEROOM.earlyDraft.timeVal=this.value;" class="h-10 px-2.5 rounded-2xl bg-[#EBF1F6] font-bold tnums text-ink outline-none" />
         </div>
 
@@ -647,7 +713,7 @@ export const HomeroomRole = {
           <p class="font-bold text-ink">เหตุผล</p>
           <div class="grid grid-cols-3 gap-1.5">
             ${EARLY_REASONS.map(rs => `
-              <button type="button" onclick="window.ROLE_HOMEROOM.earlyDraft.reason='${rs}';${rerender};" class="h-8 rounded-xl font-bold ${d.reason===rs?'bg-[#203A3C] text-white':'bg-white text-ink'}">${rs}</button>
+              <button type="button" data-hr-reason="${rs}" onclick="window.ROLE_HOMEROOM.setEarlyReasonDom('${rs}')" class="h-8 rounded-xl font-bold ${d.reason===rs?'bg-[#203A3C] text-white':'bg-white text-ink'}">${rs}</button>
             `).join('')}
           </div>
         </div>
@@ -656,25 +722,25 @@ export const HomeroomRole = {
           <p class="font-bold text-ink">ผู้มารับกลับ</p>
           <div class="flex flex-wrap gap-1.5">
             ${GUARDIAN_TYPES.map(g => `
-              <button type="button" onclick="window.ROLE_HOMEROOM.earlyDraft.guardian='${g}';${rerender};" class="px-3 h-8 rounded-xl font-bold ${d.guardian===g?'bg-[#203A3C] text-white':'bg-white text-ink'}">${g}</button>
+              <button type="button" data-hr-guard="${g}" onclick="window.ROLE_HOMEROOM.setEarlyGuardianDom('${g}')" class="px-3 h-8 rounded-xl font-bold ${d.guardian===g?'bg-[#203A3C] text-white':'bg-white text-ink'}">${g}</button>
             `).join('')}
           </div>
-          ${d.guardian === 'อื่นๆ' ? `<input type="text" value="${esc(d.guardianOther)}" oninput="window.ROLE_HOMEROOM.earlyDraft.guardianOther=this.value;" placeholder="ระบุความสัมพันธ์..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />` : ''}
+          <input id="hrEarlyGuardOther" type="text" value="${esc(d.guardianOther)}" oninput="window.ROLE_HOMEROOM.earlyDraft.guardianOther=this.value;" placeholder="ระบุความสัมพันธ์..." class="${d.guardian === 'อื่นๆ' ? '' : 'hidden'} w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
         </div>
 
         <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
           <p class="font-bold text-ink">ตรวจร่างกายก่อนกลับบ้าน</p>
-          <label class="flex items-center justify-between font-medium text-ink"><span>1. อุณหภูมิร่างกายปกติ</span><input type="checkbox" ${d.tempOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.tempOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>2. ไม่มีอาการทางเดินหายใจ (ไอ น้ำมูก เจ็บคอ)</span><input type="checkbox" ${d.respOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.respOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>3. ไม่มีผื่นแดง ตุ่มน้ำใส (ผิวหนัง มือ เท้า ปาก)</span><input type="checkbox" ${d.skinOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.skinOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>4. สุขอนามัยพื้นฐานเรียบร้อย (เล็บ ผม เสื้อผ้า)</span><input type="checkbox" ${d.hygieneOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.hygieneOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
+          <label class="flex items-center justify-between font-medium text-ink"><span>1. อุณหภูมิร่างกายปกติ</span><input id="hrEarlyTemp" type="checkbox" ${d.tempOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.tempOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
+          <label class="flex items-center justify-between font-medium text-ink"><span>2. ไม่มีอาการทางเดินหายใจ (ไอ น้ำมูก เจ็บคอ)</span><input id="hrEarlyResp" type="checkbox" ${d.respOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.respOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
+          <label class="flex items-center justify-between font-medium text-ink"><span>3. ไม่มีผื่นแดง ตุ่มน้ำใส (ผิวหนัง มือ เท้า ปาก)</span><input id="hrEarlySkin" type="checkbox" ${d.skinOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.skinOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
+          <label class="flex items-center justify-between font-medium text-ink"><span>4. สุขอนามัยพื้นฐานเรียบร้อย (เล็บ ผม เสื้อผ้า)</span><input id="hrEarlyHygiene" type="checkbox" ${d.hygieneOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.hygieneOk=this.checked;" class="w-4 h-4 accent-emerald-600" /></label>
           <div class="pt-1 space-y-1.5">
             <p class="font-semibold text-ink">5. ตรวจสอบร่องรอยบาดแผล</p>
             <div class="grid grid-cols-2 gap-1.5">
-              <button type="button" onclick="window.ROLE_HOMEROOM.earlyDraft.hasWound=false;${rerender};" class="h-9 rounded-xl font-bold ${!d.hasWound?'bg-[#203A3C] text-white':'bg-white text-ink'}">ไม่มีบาดแผล</button>
-              <button type="button" onclick="window.ROLE_HOMEROOM.earlyDraft.hasWound=true;${rerender};" class="h-9 rounded-xl font-bold ${d.hasWound?'bg-rose-600 text-white':'bg-white text-ink'}">มีบาดแผล</button>
+              <button id="hrEarlyNoWound" type="button" onclick="window.ROLE_HOMEROOM.setEarlyWoundDom(false)" class="h-9 rounded-xl font-bold ${!d.hasWound?'bg-[#203A3C] text-white':'bg-white text-ink'}">ไม่มีบาดแผล</button>
+              <button id="hrEarlyHasWound" type="button" onclick="window.ROLE_HOMEROOM.setEarlyWoundDom(true)" class="h-9 rounded-xl font-bold ${d.hasWound?'bg-rose-600 text-white':'bg-white text-ink'}">มีบาดแผล</button>
             </div>
-            ${d.hasWound ? `<input type="text" value="${esc(d.woundNote)}" oninput="window.ROLE_HOMEROOM.earlyDraft.woundNote=this.value;" placeholder="ระบุตำแหน่งและลักษณะบาดแผล..." class="w-full h-10 bg-white rounded-xl px-3 text-sm outline-none" />` : ''}
+            <input id="hrEarlyWoundNote" type="text" value="${esc(d.woundNote)}" oninput="window.ROLE_HOMEROOM.earlyDraft.woundNote=this.value;" placeholder="ระบุตำแหน่งและลักษณะบาดแผล..." class="${d.hasWound ? '' : 'hidden'} w-full h-10 bg-white rounded-xl px-3 text-sm outline-none" />
             <input type="text" value="${esc(d.otherNote)}" oninput="window.ROLE_HOMEROOM.earlyDraft.otherNote=this.value;" placeholder="อื่นๆ / หมายเหตุเพิ่มเติม (ถ้ามี)..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
           </div>
         </div>
@@ -687,6 +753,7 @@ export const HomeroomRole = {
   },
 
   async confirmEarlyLeave() {
+    if (this.isReadOnly()) return;
     const d = this.earlyDraft;
     const st = this.getMyStudents().find(x => x.id === d.sid);
     const tVal = d.timeVal || nowHHMM();
@@ -718,6 +785,7 @@ export const HomeroomRole = {
   },
 
   async undoEarlyLeave(sid) {
+    if (this.isReadOnly()) return;
     await FB.saveDocMerge(['dailyGate', this.dateISO], {
       date: this.dateISO,
       records: { [sid]: { earlyLeave: false, earlyLeaveAt: '', dismissed: false, dismissedAt: '' } }
@@ -726,6 +794,7 @@ export const HomeroomRole = {
   },
 
   async markDayStatus(sid, status) {
+    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
     if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     const prevRec = { ...(this.gateDoc?.records?.[sid] || { status: '', arrivedAt: '' }) };
     const patch = status === 'LATE' ? { status: 'LATE', arrivedAt: nowHHMM(), checkedBy: this.app.profile?.name || 'ครูประจำชั้น' } : { status };
@@ -752,6 +821,7 @@ export const HomeroomRole = {
   },
 
   async markNoonMed(sid, status) {
+    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
     if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
     await FB.saveDocMerge(['dailyGate', this.dateISO], {
       date: this.dateISO,
@@ -771,16 +841,17 @@ export const HomeroomRole = {
     const leaveSick = dayList.filter(st => recs[st.id]?.status === 'LEAVE_SICK');
     const leavePers = dayList.filter(st => recs[st.id]?.status === 'LEAVE_PERSONAL');
     const particle = this.app.profile?.particle || 'ค่ะ';
+    const periodLbl = getAutoReportPeriodLabel();
 
     const lines = [
       `เรียนผู้บริหาร และคณะครูทุกท่าน`,
       '',
-      `ครูประจำชั้นห้อง ${this.className} ขออนุญาตแจ้งสรุปการมาเรียน`,
+      `ครูประจำชั้นห้อง ${this.className} ขออนุญาตแจ้งสรุปการมาเรียน (${periodLbl})`,
       `วันที่ ${formatThaiDate(this.dateISO, true)}`,
       `• มาเรียนรวม: ${dayPresent + boarderPresent}/${dayList.length + boarderList.length} คน (ประจำ ${boarderPresent}/${boarderList.length} · ไป-กลับ ${dayPresent}/${dayList.length})`,
       homeList.length ? `• เรียนตามบ้าน: ${homeList.length} คน` : null,
-      leaveSick.length ? `• ลาป่วย: ${leaveSick.map(s => s.nickname).join(', ')} (${leaveSick.length} คน)` : null,
-      leavePers.length ? `• ลากิจ: ${leavePers.map(s => s.nickname).join(', ')} (${leavePers.length} คน)` : null,
+      leaveSick.length ? `• ลาป่วย (${leaveSick.length} คน): ${leaveSick.map(s => formatStudentLabel(s, 'summary')).join(', ')}` : null,
+      leavePers.length ? `• ลากิจ (${leavePers.length} คน): ${leavePers.map(s => formatStudentLabel(s, 'summary')).join(', ')}` : null,
       '',
       `ขอบคุณ${particle} 🙏🏻`
     ].filter(x => x !== null);

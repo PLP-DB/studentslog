@@ -20,45 +20,25 @@
   }
 
   /* ------------------------------------------------------------------------
-     1. Default Config Patch (ล็อกข้ามเที่ยงคืน + เวลาตัดรอบมาตรฐาน)
-     ------------------------------------------------------------------------ */
-  if (global.DEFAULT_CONFIG) {
-    global.DEFAULT_CONFIG.morningCutoffTime = global.DEFAULT_CONFIG.morningCutoffTime || '08:00';
-    global.DEFAULT_CONFIG.eveningCutoffTime = global.DEFAULT_CONFIG.eveningCutoffTime || '20:00';
-    global.DEFAULT_CONFIG.lockAfterMidnight = true;
-  }
-
-  /* ------------------------------------------------------------------------
-     2. Student Name Rule (Consistency ทั้งแอป)
-        mode: 'card' (HTML) | 'dropdown' (Text) | 'line' (Text)
+     1. Student Name Rule v4.9.14 ("ชื่อเล่น · ชื่อ-สกุล" + "(ห้องเรียน)")
      ------------------------------------------------------------------------ */
   function formatStudentName(student, mode = 'card') {
     if (!student) return '';
     const nick = (student.nickname || student.nick || '').trim();
-    const full = (student.fullName || student.name || '').trim();
-    const room = (student.classroom || student.room || '').trim();
+    const full = (student.fullName || student.studentName || student.name || student.fullNameNoTitle || '').trim();
+    const room = (student.className || student.classroom || student.room || '').trim();
+    const base = nick && full ? `${nick} · ${full}` : (nick || full);
 
-    if (mode === 'dropdown') {
-      const base = nick && full ? `${nick} · ${full}` : (nick || full);
+    if (mode === 'dropdown' || mode === 'line' || mode === 'summary') {
       return room ? `${base} (${room})` : base;
     }
-    if (mode === 'line') {
-      const base = full && nick ? `${full} (${nick})` : (full || nick);
-      return room ? `${base} ห้อง ${room}` : base;
-    }
-    // default 'card' / 'list' (HTML)
-    const primary = escapeHtml(nick || full);
-    const subParts = [];
-    if (nick && full) subParts.push(escapeHtml(full));
-    if (room) subParts.push(escapeHtml(room));
-    const subHtml = subParts.length
-      ? `<span class="text-xs font-normal text-slate-500 ml-1.5">${subParts.join(' · ')}</span>`
-      : '';
-    return `<span class="font-bold text-[#203A3C]">${primary}</span>${subHtml}`;
+    const primary = escapeHtml(base);
+    const roomHtml = room ? `<span class="text-xs font-normal text-slate-500 ml-1">(${escapeHtml(room)})</span>` : '';
+    return `<span class="font-bold text-[#203A3C]">${primary}</span>${roomHtml}`;
   }
 
   /* ------------------------------------------------------------------------
-     3. Thai Buddhist Date Formatter (ว/ด/ป พ.ศ.)
+     2. Thai Buddhist Date Formatter (ว/ด/ป พ.ศ.)
      ------------------------------------------------------------------------ */
   function formatThaiDate(isoStr, style = 'slash') {
     if (!isoStr || !/^\d{4}-\d{2}-\d{2}$/.test(isoStr)) return isoStr || '-';
@@ -72,7 +52,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     4. Bottom Sheet + Auto-Dirty Guard + Exit Animation
+     3. Bottom Sheet + Auto-Dirty Guard + Exit Animation
      ------------------------------------------------------------------------ */
   function openSheet({ title = '', bodyHtml = '', footerHtml = '', trackDirty = true, onOpen = null }) {
     let isDirty = false;
@@ -122,12 +102,12 @@
   }
 
   /* ------------------------------------------------------------------------
-     5. Samsung Health-Style Thai Buddhist Calendar Picker
+     4. Samsung Health-Style Thai Buddhist Calendar Picker
      ------------------------------------------------------------------------ */
   function openDatePicker({ value = '', min = '', max = '', title = 'เลือกวันที่', onSelect }) {
     const todayIso = new Date().toLocaleDateString('en-CA');
     const selectedIso = /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : todayIso;
-    let [viewY, viewM] = selectedIso.split('-').map(Number); // viewM: 1-12
+    let [viewY, viewM] = selectedIso.split('-').map(Number);
 
     const sheet = openSheet({
       title,
@@ -138,7 +118,6 @@
     function renderCal() {
       const root = sheet.el.querySelector('#plpCalRoot');
       const firstDay = new Date(viewY, viewM - 1, 1);
-      // เริ่มวันจันทร์ (MON=0 ... SUN=6) ตามแบบ Samsung Health
       const startOffset = (firstDay.getDay() + 6) % 7;
       const daysInMonth = new Date(viewY, viewM, 0).getDate();
       const prevDays = new Date(viewY, viewM - 1, 0).getDate();
@@ -199,7 +178,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     6. Custom Time Picker Popup
+     5. Custom Time Picker Popup
      ------------------------------------------------------------------------ */
   function openTimePicker({ value = '', title = 'เลือกเวลา', presets = ['ตอนนี้', '08:00', '17:00', '20:00'], onSelect }) {
     const now = new Date();
@@ -255,7 +234,7 @@
   }
 
   /* ------------------------------------------------------------------------
-     7. Button Lock & Loading Morph (กันกดส่งซ้ำทุกปุ่ม)
+     6. Button Lock, Inline Validation & Undo Toast
      ------------------------------------------------------------------------ */
   async function withButtonLock(btn, asyncFn, loadingText = 'กำลังบันทึก...') {
     if (!btn || btn.disabled) return;
@@ -270,13 +249,10 @@
     }
   }
 
-  /* ------------------------------------------------------------------------
-     8. Inline Validation Helper (ตีกรอบแดง + สั่น + เลื่อนจอ + บอกวิธีแก้)
-     ------------------------------------------------------------------------ */
   function setFieldError(el, message) {
     if (!el) return;
     el.classList.remove('plp-input-error');
-    void el.offsetWidth; // trigger reflow for shake
+    void el.offsetWidth;
     el.classList.add('plp-input-error');
     let err = el.parentElement?.querySelector('.plp-error-msg');
     if (!err) {
@@ -296,9 +272,6 @@
     el.parentElement?.querySelector('.plp-error-msg')?.remove();
   }
 
-  /* ------------------------------------------------------------------------
-     9. Undo Toast + 6-Second Shrinking Progress Bar
-     ------------------------------------------------------------------------ */
   let activeUndoTimer = null;
   function showUndoToast(message, onUndo, durationMs = 6000) {
     document.querySelectorAll('.plp-undo-toast').forEach(el => el.remove());

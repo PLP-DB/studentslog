@@ -1,15 +1,17 @@
 /**
- * js/role-gov.js (v4.9.5 Thai Waterlily Native UI)
+ * js/role-gov.js (v4.9.14 — Thai Waterlily Native UI)
  * หน้างานจริงของ ผู้บริหาร (exec) · ครูธุรการ (clerk) · ครูทั่วไป (general)
- * - แถบเลือกวัน 7 วัน (Weekly Strip) + ไร้เส้นขอบส่วนเกิน + สีหอชุดใหม่ WCAG AA + ไป-กลับ #64798A
- * - ครูทั่วไป (general): เพิ่มแท็บที่ 2 "เรือนพยาบาล" (โหมดดูอย่างเดียว คุมความเป็นส่วนตัว ซ่อนรายละเอียดการรักษา)
+ * - แถบเลือกวัน 7 วัน (Weekly Strip) ปัดซ้าย-ขวาได้ด้วย weekSwipeAttrs()
+ * - ครูทั่วไป (general): แท็บเรือนพยาบาลพร้อมปุ่มค้นหาในกลุ่ม คัดลอกข้อความ และบันทึกภาพ PNG
+ * - มาตรฐานชื่อ "ชื่อเล่น · ชื่อ-สกุล" (มีคำนำหน้า) + รายงาน LINE ระบุรอบอัตโนมัติและคำลงท้ายตามโปรไฟล์
  */
-import { FB } from './firebase-core.js';
+import { FB } from './firebase-core.js?v=4.9.14';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
   DORMS, THAI_MONTHS_FULL, DEFAULT_SYMPTOMS, esc, getDorm, todayISO, addDaysISO, formatThaiDate,
-  avatarHTML, dormTagHTML, sortStudentsMap, THAI_WEEKDAYS_SHORT, getWeekDatesISO, normalizeCaseStatus, parseKnownMultiSelect, weekSwipeAttrs
-} from './shared-utils.js';
+  avatarHTML, dormTagHTML, sortStudentsMap, THAI_WEEKDAYS_SHORT, getWeekDatesISO, normalizeCaseStatus,
+  parseKnownMultiSelect, weekSwipeAttrs, formatStudentLabel, getAutoReportPeriodLabel, exportCardAsPng
+} from './shared-utils.js?v=4.9.14';
 
 export const GovRole = {
   app: null,
@@ -23,6 +25,7 @@ export const GovRole = {
   dirSearch: '',
   clinicSearch: '',
   clinicStatusFilter: 'all',
+  clinicGroupSearchMap: {},
 
   summaryDoc: null,
   rollupDoc: null,
@@ -40,6 +43,7 @@ export const GovRole = {
     this.tab = mode === 'exec' ? 'overview' : mode === 'clerk' ? 'month' : 'numbers';
     this.clinicSearch = '';
     this.clinicStatusFilter = 'all';
+    this.clinicGroupSearchMap = {};
     this.subscribeAll();
   },
 
@@ -53,7 +57,7 @@ export const GovRole = {
 
     if (this.mode === 'general') {
       this.app.addRoleUnsub(FB.watchCollection('infirmaryCases', [where('date', '==', this.dateISO)], (rows) => {
-        this.generalClinicCases = rows || [];
+        this.generalClinicCases = (rows || []).filter(r => !r.date || r.date === this.dateISO);
         if (this.tab === 'clinic_view') this.app.render();
       }));
     }
@@ -297,7 +301,7 @@ export const GovRole = {
   },
 
   /* ========================================================================
-   * แท็บ 2 ของครูทั่วไป: สถานะเรือนพยาบาลวันนี้ (โหมดดูอย่างเดียว คุมความเป็นส่วนตัว)
+   * แท็บ 2 ของครูทั่วไป: สถานะเรือนพยาบาลวันนี้ (โหมดดูอย่างเดียว แสดงครบไม่ซ่อน)
    * ======================================================================== */
   filterGeneralClinicDom(qVal) {
     this.clinicSearch = qVal;
@@ -306,6 +310,82 @@ export const GovRole = {
       const hay = el.getAttribute('data-hay') || '';
       el.style.display = (!q || hay.includes(q)) ? '' : 'none';
     });
+  },
+
+  toggleClinicGroupSearch(statusKey) {
+    if (this.clinicGroupSearchMap[statusKey] === undefined) {
+      this.clinicGroupSearchMap[statusKey] = '';
+    } else {
+      delete this.clinicGroupSearchMap[statusKey];
+    }
+    this.app.render();
+    if (this.clinicGroupSearchMap[statusKey] !== undefined) {
+      const inp = document.getElementById(`govGrpSearch_${encodeURIComponent(statusKey)}`);
+      if (inp) inp.focus();
+    }
+  },
+
+  filterClinicGroupDom(statusKey, qVal) {
+    this.clinicGroupSearchMap[statusKey] = qVal;
+    const q = qVal.trim().toLowerCase();
+    const box = document.getElementById(`govGrpCards_${encodeURIComponent(statusKey)}`);
+    if (!box) return;
+    box.querySelectorAll('[data-gen-clinic-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  copyClinicGroupText(statusKey) {
+    const cases = (this.generalClinicCases || []).map(c => ({ ...c, status: normalizeCaseStatus(c.status) })).filter(c => c.status === statusKey);
+    const particle = this.app.profile?.particle || 'ค่ะ';
+    const periodLbl = getAutoReportPeriodLabel();
+    const lines = [
+      `${statusKey} (${periodLbl})`,
+      `วันที่ ${formatThaiDate(this.dateISO, true)} · จำนวน ${cases.length} คน`,
+      ''
+    ];
+    cases.forEach((c, i) => {
+      const symTxt = Array.isArray(c.symptoms) ? c.symptoms.join(', ') : (c.symptoms || '');
+      lines.push(`${i + 1}. ${formatStudentLabel(c, 'summary')}${symTxt ? ` — ${symTxt}` : ''}`);
+    });
+    lines.push('', `ขอบคุณ${particle} 🙏🏻`);
+    this.app.copyText(lines.join('\n'));
+  },
+
+  async downloadClinicGroupPng(statusKey) {
+    const cases = (this.generalClinicCases || []).map(c => ({ ...c, status: normalizeCaseStatus(c.status) })).filter(c => c.status === statusKey);
+    const schoolName = this.app.getCfg().schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
+    const itemsHtml = cases.map((c, idx) => {
+      const dmTag = c.dormId && c.dormId !== 'day' ? `หอ${getDorm(c.dormId).short}` : 'ไป-กลับ';
+      const symTxt = Array.isArray(c.symptoms) ? c.symptoms.join(', ') : (c.symptoms || '');
+      return `
+        <div style="background:#ffffff;border-radius:14px;padding:11px 13px;font-size:12px;box-shadow:0 1px 3px rgba(32,58,60,0.06);">
+          <div style="display:flex;justify-content:space-between;gap:8px;">
+            <b style="font-size:13.5px;color:#203A3C;">${idx + 1}. ${esc(formatStudentLabel(c, 'card'))}</b>
+            <span style="color:#5E7275;font-size:11px;white-space:nowrap;">(${esc(c.className || '-')}) · ${esc(dmTag)}</span>
+          </div>
+          ${symTxt ? `<div style="color:#203A3C;margin-top:3px;">อาการ: ${esc(symTxt)}</div>` : ''}
+          ${c.hospital ? `<div style="color:#9F1239;font-weight:700;margin-top:2px;">ส่งต่อ: ${esc(c.hospital)}</div>` : ''}
+        </div>
+      `;
+    }).join('');
+    const html = `
+      <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#ffffff;color:#203A3C;width:100%;box-sizing:border-box;">
+        <div style="background:linear-gradient(145deg,#3F8897,#203A3C);color:#ffffff;padding:18px 20px;">
+          <div style="font-size:11px;opacity:.92;">${esc(schoolName)} · งานส่งเสริมสุขภาพ</div>
+          <div style="display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px;">
+            <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;">${esc(statusKey)}</div>
+            <div style="background:rgba(255,255,255,0.22);padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;">${cases.length} คน</div>
+          </div>
+          <div style="font-size:12px;opacity:.92;margin-top:4px;">${formatThaiDate(this.dateISO, true)} · ${getAutoReportPeriodLabel()}</div>
+        </div>
+        <div style="padding:14px 18px 18px;background:#F2F7FD;display:flex;flex-direction:column;gap:8px;">
+          ${itemsHtml || `<div style="background:#ffffff;border-radius:14px;padding:18px;text-align:center;font-size:12px;color:#5E7275;">ไม่มีเคสในสถานะ${esc(statusKey)}</div>`}
+        </div>
+      </div>
+    `;
+    await exportCardAsPng(html, `เรือนพยาบาล_${statusKey}_${this.dateISO}.png`, (m, t) => this.app.toast(m, t));
   },
 
   renderGeneralClinicView(root) {
@@ -336,9 +416,9 @@ export const GovRole = {
       { key: 'ผู้ปกครองรับกลับแล้ว', label: 'ผู้ปกครองรับกลับแล้ว', barBg: '#D5E2EC', dot: '#475569' }
     ];
 
-    const renderReadOnlyCard = (c) => {
-      const hay = `${c.studentNameNoTitle || ''} ${c.nickname || ''} ${c.className || ''} ${c.symptoms || ''}`.toLowerCase();
-      const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+    const renderReadOnlyCard = (c, localQ = '') => {
+      const hay = `${c.studentName || ''} ${c.studentNameNoTitle || ''} ${c.nickname || ''} ${c.className || ''} ${c.symptoms || ''}`.toLowerCase();
+      const hide = ((q && !hay.includes(q)) || (localQ && !hay.includes(localQ))) ? 'style="display:none;"' : '';
       const syms = parseKnownMultiSelect(c.symptoms, symMaster).filter(s => s && s !== '-' && !/^["'\s,]+$/.test(s));
       const tIn = c.time || c.timeIn || '-';
       const tOut = c.closedTime || c.timeOut || '';
@@ -348,8 +428,8 @@ export const GovRole = {
         <div data-gen-clinic-row data-hay="${esc(hay)}" ${hide} class="p-3.5 bg-white space-y-1.5">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <p class="font-bold text-[15px] text-ink truncate">${esc(c.nickname ? `${c.nickname} · ${c.studentNameNoTitle || ''}` : (c.studentNameNoTitle || '-'))}</p>
-              <p class="text-[12px] text-muted tnums">${esc(c.className || '-')} · ${esc(dmTag)} · เข้า ${esc(tIn)} น.${tOut ? ` – ${esc(tOut)} น.` : ''}${c.temp ? ` · ${esc(c.temp)}°C` : ''}</p>
+              <p class="font-bold text-[15px] text-ink truncate">${esc(formatStudentLabel(c, 'card'))}</p>
+              <p class="text-[12px] text-muted tnums">(${esc(c.className || '-')}) · ${esc(dmTag)} · เข้า ${esc(tIn)} น.${tOut ? ` – ${esc(tOut)} น.` : ''}${c.temp ? ` · ${esc(c.temp)}°C` : ''}</p>
             </div>
           </div>
           ${syms.length ? `<p class="text-[13.5px] font-bold text-ink">${esc(syms.join(' · '))}</p>` : ''}
@@ -390,15 +470,26 @@ export const GovRole = {
           ${STATUS_GROUPS.map(g => {
             const list = filtered.filter(c => c.status === g.key);
             if (!list.length) return '';
+            const gEnc = encodeURIComponent(g.key);
+            const showGrpSearch = this.clinicGroupSearchMap[g.key] !== undefined;
+            const gQ = (this.clinicGroupSearchMap[g.key] || '').trim().toLowerCase();
             return `
               <section class="soft-card overflow-hidden">
-                <div class="px-4 py-2.5 flex items-center gap-2" style="background:${g.barBg};color:#203A3C;">
-                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.dot};"></span>
-                  <h3 class="font-bold text-sm">${g.label}</h3>
-                  <span class="px-2 py-0.5 rounded-full bg-white/75 text-xs font-bold tnums">${list.length}</span>
+                <div class="px-3.5 py-2.5 flex items-center justify-between gap-2" style="background:${g.barBg};color:#203A3C;">
+                  <div class="flex items-center gap-2 min-w-0 flex-1">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.dot};"></span>
+                    <h3 class="font-bold text-sm shrink-0">${g.label}</h3>
+                    <span class="px-2 py-0.5 rounded-full bg-white/75 text-xs font-bold tnums shrink-0">${list.length}</span>
+                    ${showGrpSearch ? `<input id="govGrpSearch_${gEnc}" type="text" value="${esc(this.clinicGroupSearchMap[g.key] || '')}" oninput="window.ROLE_GOV.filterClinicGroupDom('${esc(g.key)}',this.value)" placeholder="ค้นหาในกลุ่ม..." class="flex-1 min-w-0 h-7 bg-white/85 rounded-xl px-2.5 text-xs text-ink outline-none" />` : ''}
+                  </div>
+                  <div class="flex items-center gap-0.5 shrink-0">
+                    <button type="button" onclick="window.ROLE_GOV.toggleClinicGroupSearch('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="ค้นหาในกลุ่ม"><i data-lucide="${showGrpSearch ? 'x' : 'search'}" class="w-4 h-4"></i></button>
+                    <button type="button" onclick="window.ROLE_GOV.copyClinicGroupText('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="คัดลอก"><i data-lucide="copy" class="w-4 h-4"></i></button>
+                    <button type="button" onclick="window.ROLE_GOV.downloadClinicGroupPng('${esc(g.key)}')" class="w-8 h-8 rounded-xl hover:bg-black/5 text-ink flex items-center justify-center" title="บันทึกภาพ"><i data-lucide="image" class="w-4 h-4"></i></button>
+                  </div>
                 </div>
-                <div class="divide-y divide-line/60 bg-white">
-                  ${list.map(renderReadOnlyCard).join('')}
+                <div id="govGrpCards_${gEnc}" class="divide-y divide-line/60 bg-white">
+                  ${list.map(c => renderReadOnlyCard(c, gQ)).join('')}
                 </div>
               </section>
             `;
@@ -493,7 +584,7 @@ export const GovRole = {
   },
 
   /* ========================================================================
-   * ผู้บริหาร: สถิติสุขภาพ (สีหอชุดใหม่ WCAG AA + ไป-กลับ #64798A)
+   * ผู้บริหาร: สถิติสุขภาพ
    * ======================================================================== */
   renderExecHealth(root) {
     const stDoc = this.monthStatsDoc || { totalVisits: 0, uniqueCount: 0, dormCnt: {}, symCnt: {} };
@@ -574,8 +665,8 @@ export const GovRole = {
               <tbody>
                 ${rows.map((r, i) => `
                   <tr>
-                    <td class="border border-line py-1 text-center">${i+1}</td>
-                    <td class="name-col border border-line px-2 py-1 whitespace-nowrap">${esc(r.nickname)} · ${esc(r.fullName)} (${esc(r.className)})</td>
+                    <td class="border border-line py-1 text-center tnums">${i+1}</td>
+                    <td class="name-col border border-line px-2 py-1 whitespace-nowrap">${esc(formatStudentLabel(r, 'summary'))}</td>
                     ${days.map(d => `<td class="border border-line py-1 text-center">${esc(r.days?.[String(d)] || '')}</td>`).join('')}
                   </tr>
                 `).join('') || `<tr><td colspan="${days.length+2}" class="py-8 text-center text-muted">ยังไม่มีบันทึกเช็คชื่อของหอนี้ในเดือนที่เลือก</td></tr>`}
@@ -597,13 +688,15 @@ export const GovRole = {
     const pending = DORMS.filter(dm => !dorms[dm.id]?.confirmed).map(dm => `หอ${dm.full}`);
     if (!pending.length) return this.app.toast('ทุกหอนอนยืนยันยอดเช้าครบแล้วค่ะ', 'success');
     const particle = this.app.profile?.particle || 'ค่ะ';
-    const msg = `เรียนครูหอนอน และครูเวรประจำวันทุกท่าน\n\nขออนุญาตติดตามการยืนยันยอดนักเรียนช่วงเช้า ประจำวันที่ ${formatThaiDate(this.dateISO, true)}\nหอนอนที่ยังไม่ได้กดยืนยันยอด: ${pending.join(', ')}\n\nขอบคุณ${particle} 🙏🏻`;
+    const periodLbl = getAutoReportPeriodLabel();
+    const msg = `เรียนครูหอนอน และครูเวรประจำวันทุกท่าน\n\nขออนุญาตติดตามการยืนยันยอดนักเรียน (${periodLbl})\nประจำวันที่ ${formatThaiDate(this.dateISO, true)}\nหอนอนที่ยังไม่ได้กดยืนยันยอด: ${pending.join(', ')}\n\nขอบคุณ${particle} 🙏🏻`;
     this.app.copyText(msg);
   },
 
   copySchoolSummaryMsg() {
     const t = this.getTotals();
     const particle = this.app.profile?.particle || 'ค่ะ';
+    const periodLbl = getAutoReportPeriodLabel();
     const dormLines = DORMS.map(dm => {
       const x = t.dorms[dm.id];
       return x?.confirmed
@@ -613,7 +706,8 @@ export const GovRole = {
     const lines = [
       `เรียนผู้บริหาร และคณะครูทุกท่าน`,
       '',
-      `ขออนุญาตแจ้งสรุปยอดนักเรียนประจำวันที่ ${formatThaiDate(this.dateISO, true)}`,
+      `ขออนุญาตแจ้งสรุปยอดนักเรียน (${periodLbl})`,
+      `ประจำวันที่ ${formatThaiDate(this.dateISO, true)}`,
       `ยอดมาเรียนรวมทั้งโรงเรียน: ${t.presentTotal}/${t.grandTotal} คน`,
       `- นักเรียนประจำ: ${t.bIn}/${t.bTot} คน`,
       `- นักเรียนไป-กลับ: ${(t.day.present || 0) + (t.day.late || 0)}/${t.day.total} คน (มาสาย ${t.day.late || 0})`,
@@ -634,11 +728,12 @@ export const GovRole = {
       });
     });
     const particle = this.app.profile?.particle || 'ค่ะ';
+    const periodLbl = getAutoReportPeriodLabel();
     const lines = [
       `เรียนผู้บริหาร และฝ่ายอาคารสถานที่`,
       '',
-      `ขออนุญาตแจ้งสรุปรายการซ่อมบำรุงอาคารหอนอนทั้ง 6 หอ (${formatThaiDate(todayISO(), true)})`,
-      `จำนวน ${openReps.length} รายการ`,
+      `ขออนุญาตแจ้งสรุปรายการซ่อมบำรุงอาคารหอนอนทั้ง 6 หอ (${periodLbl})`,
+      `วันที่ ${formatThaiDate(todayISO(), true)} · จำนวน ${openReps.length} รายการ`,
       '',
       ...openReps.map((r, i) => `${i + 1}. หอ${r.dormFull} [${r.category}] ${r.detail}${r.urgent ? ' (ด่วน)' : ''} — ${r.status}`),
       '',
@@ -700,11 +795,11 @@ export const GovRole = {
         </div>
         <div id="execDirList" class="soft-card divide-y divide-line/60 overflow-hidden">
           ${byType.map(st => {
-            const hay = `${st.nickname} ${st.fullNameNoTitle} ${st.className} ${st.id}`.toLowerCase();
+            const hay = `${st.nickname} ${st.fullName || ''} ${st.fullNameNoTitle} ${st.className} ${st.id}`.toLowerCase();
             const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
             return `
               <div data-dir-row data-hay="${esc(hay)}" ${hide} class="p-3 bg-white flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-bold text-sm text-ink truncate">${esc(st.nickname)} · ${esc(st.fullNameNoTitle)}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">${esc(st.className)}</span>${dormTagHTML(st)}</div></div></div>
+                <div class="flex items-center gap-2.5 min-w-0">${avatarHTML(st, 'sm')}<div class="min-w-0"><p class="font-bold text-sm text-ink truncate">${esc(formatStudentLabel(st, 'card'))}</p><div class="flex items-center gap-1.5 mt-0.5"><span class="text-muted">(${esc(st.className)})</span>${dormTagHTML(st)}</div></div></div>
                 <span class="text-muted shrink-0 tnums">${esc(st.id)}</span>
               </div>
             `;
