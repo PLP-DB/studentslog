@@ -5,8 +5,8 @@
  * - ดักการทำงานของ FB ทั้งหมด (รวม Wrapper getDocsQuery/setDocPath/updateDocPath/deleteDocPath)
  *   ขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง 100%
  */
-import { FB } from './firebase-core.js';
-import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS } from './shared-utils.js';
+import { FB } from './firebase-core.js?v=4.9.14';
+import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS } from './shared-utils.js?v=4.9.14';
 
 function pad2(n) { return String(n).padStart(2, '0'); }
 function localToday() {
