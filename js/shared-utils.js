@@ -5,7 +5,7 @@
  * แถบเลือกวันที่ปฏิทินกลาง, ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล,
  * เกณฑ์สังเกตอารมณ์, ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
  */
-import { FB } from './firebase-core.js';
+import { FB } from './firebase-core.js?v=4.9.14';
 
 export const DORMS = [
   { id: 'chai1', short: 'ชาย 1', sheetKey: 'ชาย1', name: 'พุทธรักษา', full: 'พุทธรักษา (ชาย 1)', main: '#7A5EC2', dark: '#5F46A1', soft: '#F2EFFB', border: '#DDD4F5' },
