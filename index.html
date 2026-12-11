@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="theme-color" content="#203A3C" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="PLP Care" />
   <link rel="manifest" href="./manifest.json" />
@@ -4345,23 +4346,72 @@
         }
       },
 
-      openSheet(html, resetDirty = false, tall = false) {
-        if (resetDirty) this.sheetDirty = false;
+      _sheetCloseTimer: null,
+
+      openSheet(html, resetDirty = false, tall = false, trackDirty = true) {
+        if (this._sheetCloseTimer) {
+          clearTimeout(this._sheetCloseTimer);
+          this._sheetCloseTimer = null;
+        }
+        if (resetDirty || !trackDirty) this.sheetDirty = false;
+        const backdrop = document.getElementById('sheetBackdrop');
         const panel = document.getElementById('sheetPanel');
-        panel.className = `bg-white w-full max-w-lg ${tall ? 'sheet-panel-tall' : 'sheet-panel-safe'} rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden shadow-sheet anim-sheet`;
+        backdrop.classList.remove('is-closing');
+        panel.className = `bg-white w-full max-w-lg ${tall ? 'sheet-panel-tall' : 'sheet-panel-safe'} rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden shadow-sheet anim-sheet`;
         panel.innerHTML = html;
-        document.getElementById('sheetBackdrop').classList.remove('hidden');
+        backdrop.classList.remove('hidden');
+
+        // Auto-Dirty Guard: หากพิมพ์หรือเปลี่ยนค่าในฟอร์มใดๆ จะติดธง sheetDirty อัตโนมัติ
+        panel.oninput = trackDirty ? (e) => {
+          if (e.target?.hasAttribute?.('data-no-dirty') || e.target?.type === 'search') return;
+          this.sheetDirty = true;
+        } : null;
+        panel.onchange = trackDirty ? (e) => {
+          if (e.target?.hasAttribute?.('data-no-dirty')) return;
+          this.sheetDirty = true;
+        } : null;
+
         if (window.lucide) lucide.createIcons();
       },
 
       requestCloseSheet() {
-        if (this.sheetDirty) this.guardUnsaved(() => this.closeSheet(true));
-        else this.closeSheet(true);
+        if (!this.sheetDirty) {
+          this.closeSheet(true);
+          return;
+        }
+        if (window.PLP && typeof window.PLP.openSheet === 'function') {
+          const dlg = window.PLP.openSheet({
+            title: 'ยังไม่ได้บันทึกข้อมูล',
+            trackDirty: false,
+            bodyHtml: `<p class="text-sm text-[#5E7275] leading-relaxed">มีข้อมูลที่กรอกค้างไว้และยังไม่ได้บันทึก ต้องการปิดหน้าต่างนี้หรือไม่คะ?</p>`,
+            footerHtml: `
+              <button type="button" class="plp-btn plp-btn-primary flex-[1.3]" id="plpStaySheetBtn">กลับไปกรอกต่อ</button>
+              <button type="button" class="plp-btn plp-btn-danger-soft flex-1" id="plpDiscardSheetBtn">ปิดโดยไม่บันทึก</button>
+            `
+          });
+          dlg.el.querySelector('#plpStaySheetBtn').onclick = () => dlg.close();
+          dlg.el.querySelector('#plpDiscardSheetBtn').onclick = () => {
+            dlg.close();
+            this.closeSheet(true);
+          };
+          return;
+        }
+        if (window.confirm('มีข้อมูลที่กรอกค้างไว้และยังไม่ได้บันทึก ต้องการปิดหน้าต่างนี้หรือไม่?')) {
+          this.closeSheet(true);
+        }
       },
 
       closeSheet(force = false) {
         if (force) this.sheetDirty = false;
-        document.getElementById('sheetBackdrop').classList.add('hidden');
+        const backdrop = document.getElementById('sheetBackdrop');
+        if (!backdrop || backdrop.classList.contains('hidden')) return;
+        backdrop.classList.add('is-closing');
+        if (this._sheetCloseTimer) clearTimeout(this._sheetCloseTimer);
+        this._sheetCloseTimer = setTimeout(() => {
+          backdrop.classList.add('hidden');
+          backdrop.classList.remove('is-closing');
+          this._sheetCloseTimer = null;
+        }, 150);
       },
 
       toast(msg, type = 'info') {
