@@ -1,9 +1,8 @@
 /**
  * js/shared-utils.js (v4.9.14 — Thai Waterlily Native UI)
  * ค่าคงที่กลาง, Multi-Role & ครูนอนหอแทน (subDorm), Midnight Auto-Lock,
- * มาตรฐานชื่อนักเรียน ("ชื่อเล่น · ชื่อ-สกุล"), ช่วงเวลารายงาน LINE อัตโนมัติ,
- * แถบเลือกวันที่ปฏิทินกลาง, ปุ่ม Undo Toast, การ์ดข้อมูลฉุกเฉินส่งต่อโรงพยาบาล,
- * เกณฑ์สังเกตอารมณ์, ตัวคำนวณยาพาราเซตามอลและเวลานัดไข้, แปลงรูป Drive และชุดเวรยืดหยุ่นรายเทอม
+ * Student Name Rule 3 รูปแบบ (card / dropdown / line), Custom Surveillance Diseases Config,
+ * 6-Second Undo Toast, Samsung Health Thai Date Picker & Time Picker Wrappers, Skeleton Shimmer
  */
 import { FB } from './firebase-core.js?v=4.9.14';
 
@@ -42,6 +41,42 @@ export const CONTAGIOUS_DISEASES = [
 ];
 
 export const ALL_SURVEILLANCE_DISEASES = [...ATK_DISEASES, ...CONTAGIOUS_DISEASES];
+
+export const DEFAULT_SURVEILLANCE_RULES = [
+  ...ATK_DISEASES.map(name => ({
+    id: `atk_${name.replace(/[^a-zA-Z0-9ก-๙]/g, '_')}`,
+    name,
+    category: 'atk',
+    enabled: true,
+    threshold: 2,
+    windowDays: 7,
+    scope: 'dorm_or_class',
+    measure: 'แยกกักตัว สวมหน้ากากอนามัย ทำความสะอาดจุดสัมผัสร่วม และคัดกรองผู้สัมผัสใกล้ชิด'
+  })),
+  ...CONTAGIOUS_DISEASES.map(name => ({
+    id: `sym_${name.replace(/[^a-zA-Z0-9ก-๙]/g, '_')}`,
+    name,
+    category: 'symptom',
+    enabled: true,
+    threshold: 2,
+    windowDays: 7,
+    scope: 'dorm_or_class',
+    measure: 'เฝ้าระวังอาการใกล้ชิด แยกของใช้ส่วนตัว ทำความสะอาดห้อง/หอนอน และประสานผู้ปกครอง'
+  }))
+];
+
+export function getSurveillanceConfig(cfg) {
+  const rules = Array.isArray(cfg?.surveillanceDiseases) && cfg.surveillanceDiseases.length
+    ? cfg.surveillanceDiseases
+    : DEFAULT_SURVEILLANCE_RULES;
+  const atk = rules.filter(r => r.category === 'atk').map(r => r.name);
+  const symptom = rules.filter(r => r.category !== 'atk').map(r => r.name);
+  return {
+    rules,
+    atk: atk.length ? atk : ATK_DISEASES,
+    symptom: symptom.length ? symptom : CONTAGIOUS_DISEASES
+  };
+}
 
 export const MOOD_CRITERIA = [
   { key: 'ปกติ', desc: 'ยิ้มแย้ม ทำกิจวัตรประจำวันเองได้ สื่อสารและตอบสนองตามปกติ', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
@@ -130,6 +165,7 @@ export const DEFAULT_CONFIG = {
   gasBridgeUrl: '',
   gasBridgeSecret: 'PLP-BRIDGE-2569',
   symptomsList: DEFAULT_SYMPTOMS,
+  surveillanceDiseases: DEFAULT_SURVEILLANCE_RULES,
   holidays: []
 };
 
@@ -154,7 +190,7 @@ export function getMoodMeta(moodKey) {
 }
 
 /* ============================================================================
- * กฎมาตรฐาน v4.9.14: Midnight Auto-Lock / ชื่อนักเรียน / ช่วงเวลารายงาน LINE
+ * กฎมาตรฐาน v4.9.14: Midnight Auto-Lock / Name Rule 3 รูปแบบ / Pickers / Skeleton
  * ============================================================================ */
 export function isDateLocked(dateISO, app, targetId = '') {
   if (!dateISO || dateISO >= todayISO()) return false;
@@ -165,9 +201,9 @@ export function isDateLocked(dateISO, app, targetId = '') {
 }
 
 export function renderReadOnlyBannerHTML(dateISO, customMsg = '') {
-  const msg = customMsg || `ข้อมูลย้อนหลัง (${formatThaiDate(dateISO)}) ถูกล็อกอัตโนมัติหลังเที่ยงคืน — แสดงผลโหมดดูอย่างเดียว (Read-only)`;
+  const msg = customMsg || `ข้อมูลย้อนหลัง (${formatThaiDateBE(dateISO)}) ถูกล็อกอัตโนมัติหลังเที่ยงคืน — แสดงผลโหมดดูอย่างเดียว (Read-only)`;
   return `
-    <div class="soft-card p-3.5 bg-amber-50/90 text-amber-950 flex items-center gap-2.5 text-xs">
+    <div class="soft-card plp-elevated p-3.5 bg-amber-50/95 text-amber-950 flex items-center gap-2.5 text-xs">
       <span class="w-8 h-8 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
         <i data-lucide="lock" class="w-4 h-4"></i>
       </span>
@@ -179,17 +215,60 @@ export function renderReadOnlyBannerHTML(dateISO, customMsg = '') {
   `;
 }
 
+/**
+ * Student Name Rule (Plain text):
+ * - 'card': "ชื่อเล่น · ชื่อจริง"
+ * - 'dropdown' / 'summary': "ชื่อเล่น · ชื่อจริง (ชั้นเรียน)"
+ * - 'line': "ชื่อจริง (ชื่อเล่น) ห้อง ชั้นเรียน"
+ */
 export function formatStudentLabel(st, mode = 'card') {
   if (!st) return '-';
   const nick = String(st.nickname || st.nick || '').trim();
-  const full = String(st.fullName || `${st.title || ''}${st.firstName || ''} ${st.lastName || ''}`.trim() || st.fullNameNoTitle || st.studentName || st.studentNameNoTitle || '').trim();
+  const full = String(
+    st.fullName ||
+    `${st.title || ''}${st.firstName || ''} ${st.lastName || ''}`.trim() ||
+    st.studentName ||
+    st.fullNameNoTitle ||
+    st.studentNameNoTitle ||
+    ''
+  ).trim();
   const room = String(st.className || st.classroom || '').trim();
 
+  if (mode === 'line') {
+    const base = (full && nick) ? `${full} (${nick})` : (full || nick || '-');
+    return room ? `${base} ห้อง ${room}` : base;
+  }
   const base = (nick && full) ? `${nick} · ${full}` : (nick || full || '-');
-  if (mode === 'summary' || mode === 'line') {
+  if (mode === 'summary' || mode === 'dropdown') {
     return room ? `${base} (${room})` : base;
   }
   return base;
+}
+
+/**
+ * Student Name Rule (HTML สำหรับการ์ด / ลิสต์ / สรุป):
+ * ชื่อเล่นตัวหนา ตามด้วย ชื่อจริงตัวบาง · ชั้นเรียน
+ */
+export function formatStudentNameHTML(st, showRoom = true) {
+  if (!st) return '-';
+  const nick = String(st.nickname || st.nick || '').trim();
+  const full = String(
+    st.fullName ||
+    `${st.title || ''}${st.firstName || ''} ${st.lastName || ''}`.trim() ||
+    st.studentName ||
+    st.fullNameNoTitle ||
+    st.studentNameNoTitle ||
+    ''
+  ).trim();
+  const room = String(st.className || st.classroom || '').trim();
+  const primary = esc(nick || full || '-');
+  const subParts = [];
+  if (nick && full) subParts.push(esc(full));
+  if (showRoom && room) subParts.push(esc(room));
+  const sub = subParts.length
+    ? `<span class="text-xs font-normal text-muted ml-1.5">${subParts.join(' · ')}</span>`
+    : '';
+  return `<span class="font-bold text-[#203A3C]">${primary}</span>${sub}`;
 }
 
 export function getAutoReportPeriodLabel(hhmm = nowHHMM()) {
@@ -197,6 +276,43 @@ export function getAutoReportPeriodLabel(hhmm = nowHHMM()) {
   if (t < '11:00') return 'รอบเช้า';
   if (t < '14:00') return 'รอบกลางวัน';
   return 'รอบบ่าย-เย็น';
+}
+
+export function formatThaiDateBE(iso) {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso || '-';
+  const [y, m, d] = iso.split('-').map(Number);
+  return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y + 543}`;
+}
+
+export function openThaiDatePicker({ value = todayISO(), min = '', max = '', title = 'เลือกวันที่', onSelect }) {
+  if (window.PLP && typeof window.PLP.openDatePicker === 'function') {
+    window.PLP.openDatePicker({ value, min, max, title, onSelect });
+  }
+}
+
+export function openThaiTimePicker({ value = nowHHMM(), title = 'เลือกเวลา', presets = ['ตอนนี้', '08:00', '17:00', '20:00'], onSelect }) {
+  if (window.PLP && typeof window.PLP.openTimePicker === 'function') {
+    window.PLP.openTimePicker({ value, title, presets, onSelect });
+  }
+}
+
+export function renderSkeletonListHTML(count = 3) {
+  return `
+    <div class="space-y-3 plp-fade-enter">
+      ${Array.from({ length: count }, () => `
+        <div class="soft-card p-4 space-y-2.5">
+          <div class="flex items-center gap-3">
+            <div class="plp-skeleton w-9 h-9 rounded-2xl shrink-0"></div>
+            <div class="flex-1 space-y-1.5">
+              <div class="plp-skeleton h-3.5 w-2/3"></div>
+              <div class="plp-skeleton h-2.5 w-1/3"></div>
+            </div>
+          </div>
+          <div class="plp-skeleton h-8 w-full"></div>
+        </div>
+      `).join('')}
+    </div>
+  `;
 }
 
 export function addMinutesHHMM(hhmm, addMins) {
@@ -490,18 +606,17 @@ export function setupDayRolloverWatcher(onNewDay) {
 export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subtitle = '', subtitleClass = 'text-muted', accentColor = '#203A3C' }) {
   const isToday = dateISO === todayISO();
   return `
-    <div class="bg-white rounded-2xl border border-line p-1.5 flex items-center justify-between gap-1 shadow-2xs">
+    <div class="bg-white rounded-2xl p-1.5 flex items-center justify-between gap-1">
       <button type="button" onclick="${onDeltaCall}(-1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center shrink-0 active:scale-95 transition">
         <i data-lucide="chevron-left" class="w-4 h-4"></i>
       </button>
-      <div onclick="const inp=this.querySelector('input[type=date]');if(inp){try{if(inp.showPicker)inp.showPicker();else inp.focus();}catch(_){inp.focus();}}" class="relative flex-1 text-center min-w-0 px-1 cursor-pointer select-none rounded-xl hover:bg-canvas/70 py-0.5 transition">
-        <div class="inline-flex items-center justify-center gap-1.5 font-display font-bold text-sm text-ink pointer-events-none">
+      <button type="button" onclick="window.PLP && window.PLP.openDatePicker({ value: '${esc(dateISO)}', onSelect: (iso) => ${onPickCall}(iso) })" class="flex-1 text-center min-w-0 px-1 rounded-xl hover:bg-canvas/70 py-0.5 transition">
+        <div class="inline-flex items-center justify-center gap-1.5 font-display font-bold text-sm text-ink tnums">
           <i data-lucide="calendar" class="w-3.5 h-3.5 text-muted shrink-0"></i>
           <span class="truncate">${formatThaiDate(dateISO, true)}</span>
         </div>
-        ${subtitle ? `<p class="text-[11px] truncate pointer-events-none ${subtitleClass}">${subtitle}</p>` : ''}
-        <input type="date" value="${esc(dateISO)}" onclick="try{if(this.showPicker)this.showPicker();}catch(_){}" onchange="if(this.value) ${onPickCall}(this.value)" aria-label="เลือกวันที่" class="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
-      </div>
+        ${subtitle ? `<p class="text-[11px] truncate ${subtitleClass}">${subtitle}</p>` : ''}
+      </button>
       <div class="flex items-center gap-1 shrink-0">
         ${!isToday ? `<button type="button" onclick="${onPickCall}('${todayISO()}')" class="px-2.5 h-8 rounded-xl text-white text-[11px] font-bold active:scale-95 transition" style="background:${accentColor};">วันนี้</button>` : ''}
         <button type="button" onclick="${onDeltaCall}(1)" class="w-9 h-9 rounded-xl hover:bg-canvas text-muted flex items-center justify-center active:scale-95 transition">
@@ -512,32 +627,30 @@ export function renderDatePickerBarHTML({ dateISO, onDeltaCall, onPickCall, subt
   `;
 }
 
-let _undoCounter = 0;
+/**
+ * แถบแจ้งเตือนพร้อมปุ่ม "เลิกทำ (Undo)" และเส้น Progress ถอยหลัง 6 วินาที
+ */
 export function showUndoToast(msg, onUndo, durationMs = 6000) {
-  const area = document.getElementById('toastArea');
-  if (!area) return;
-  const uid = `undo_${++_undoCounter}`;
-  window.__UNDO_HANDLERS = window.__UNDO_HANDLERS || {};
-  window.__UNDO_HANDLERS[uid] = async () => {
-    const el = document.getElementById(uid);
-    if (el) el.remove();
-    delete window.__UNDO_HANDLERS[uid];
+  if (window.PLP && typeof window.PLP.showUndoToast === 'function') {
+    window.PLP.showUndoToast(msg, onUndo, durationMs);
+    return;
+  }
+  const el = document.createElement('div');
+  el.className = 'plp-undo-toast';
+  el.innerHTML = `
+    <div class="flex items-center justify-between gap-3 px-4 py-3 text-xs font-medium">
+      <span class="truncate">${esc(msg)}</span>
+      <button type="button" class="shrink-0 px-3 py-1 rounded-xl bg-amber-400 text-[#203A3C] font-bold">เลิกทำ</button>
+    </div>
+    <div class="plp-undo-bar" style="animation-duration:${durationMs}ms"></div>
+  `;
+  const btn = el.querySelector('button');
+  btn.onclick = async () => {
+    el.remove();
     try { await onUndo(); } catch (err) { console.error('Undo error:', err); }
   };
-
-  const el = document.createElement('div');
-  el.id = uid;
-  el.className = 'pointer-events-auto bg-ink text-white px-3.5 py-2.5 rounded-2xl shadow-lg text-xs font-medium flex items-center justify-between gap-3';
-  el.innerHTML = `
-    <span class="truncate">${esc(msg)}</span>
-    <button type="button" onclick="window.__UNDO_HANDLERS['${uid}'] && window.__UNDO_HANDLERS['${uid}']()" class="shrink-0 px-3 py-1 rounded-xl bg-amber-400 text-ink font-display font-bold active:scale-95 transition">เลิกทำ</button>
-  `;
-  area.appendChild(el);
-  setTimeout(() => {
-    const node = document.getElementById(uid);
-    if (node) node.remove();
-    if (window.__UNDO_HANDLERS) delete window.__UNDO_HANDLERS[uid];
-  }, durationMs);
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), durationMs);
 }
 
 export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรียนพิษณุโลกปัญญานุกูล') {
@@ -565,8 +678,8 @@ export function buildEmergencyCardHTML(st, med, schoolName = 'โรงเรี
     <div style="font-family:'Google Sans','Sarabun',sans-serif;background:#fff;color:#203A3C;width:100%;box-sizing:border-box;">
       <div style="background:linear-gradient(145deg,#B84343,#8E2E2E);color:#fff;padding:16px 18px;">
         <div style="font-size:11px;opacity:.92;">บัตรข้อมูลสุขภาพฉุกเฉินส่งต่อโรงพยาบาล · ${esc(schoolName)}</div>
-        <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(formatStudentLabel(st, 'card'))}</div>
-        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ห้อง ${esc(st.className)} · ${esc(st.dormitory || '-')}</div>
+        <div style="font-family:'Playpen Sans Thai',sans-serif;font-size:20px;font-weight:700;margin-top:4px;">${esc(formatStudentLabel(st, 'line'))}</div>
+        <div style="font-size:12px;opacity:.95;">รหัส ${esc(st.id)} · ${esc(st.dormitory || '-')}</div>
       </div>
       <div style="padding:14px 18px;display:flex;flex-direction:column;gap:9px;font-size:12px;">
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -614,7 +727,7 @@ export function openEmergencyCardSheet(app, st, med) {
   const htPlain = st.height || med?.height || '-';
   const plainText = [
     `[ข้อมูลฉุกเฉินส่งต่อโรงพยาบาล]`,
-    `ชื่อ: ${formatStudentLabel(st, 'summary')}`,
+    `ชื่อ: ${formatStudentLabel(st, 'line')}`,
     `หอนอน/ประเภท: ${st.dormitory || '-'}`,
     `เลขบัตร ปชช.: ${cidPlain} · วันเกิด: ${bdPlain}${st.age ? ` (อายุ ${st.age} ปี)` : ''}`,
     `น้ำหนัก: ${wtPlain}${wtPlain !== '-' ? ' กก.' : ''} · ส่วนสูง: ${htPlain}${htPlain !== '-' ? ' ซม.' : ''}`,
@@ -631,12 +744,12 @@ export function openEmergencyCardSheet(app, st, med) {
     <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
       <div class="min-w-0">
         <h3 class="font-display font-bold text-base text-rose-700 truncate">การ์ดข้อมูลฉุกเฉินส่งต่อ รพ.</h3>
-        <p class="text-xs text-muted truncate">${esc(formatStudentLabel(st, 'card'))}</p>
+        <p class="text-xs text-muted truncate">${formatStudentNameHTML(st)}</p>
       </div>
       <button onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
     </div>
     <div class="p-4 bg-canvas overflow-y-auto flex-1 space-y-3">
-      <div class="rounded-2xl border border-line overflow-hidden bg-white shadow-card">${cardHtml}</div>
+      <div class="rounded-2xl overflow-hidden bg-white">${cardHtml}</div>
     </div>
     <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb space-y-2">
       <div class="grid grid-cols-2 gap-2">
@@ -645,7 +758,7 @@ export function openEmergencyCardSheet(app, st, med) {
       </div>
       <button onclick="window.APP.exportEmergencyCardPng()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-sm flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-4 h-4"></i> บันทึกภาพการ์ดฉุกเฉินส่ง LINE</button>
     </div>
-  `, false);
+  `, false, false, false);
 }
 
 export function avatarHTML(st, size = 'sm', alertDot = false) {
@@ -679,14 +792,14 @@ export function avatarHTML(st, size = 'sm', alertDot = false) {
 export function dormTagHTML(st) {
   if (!st) return '';
   if (st.studentType === 'ไป-กลับ' || st.dormitory === 'ไป-กลับ') {
-    return '<span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">ไป-กลับ</span>';
+    return '<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-semibold">ไป-กลับ</span>';
   }
   if (st.studentType === 'เรียนตามบ้าน' || st.dormitory === 'เรียนบ้าน') {
-    return '<span class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 text-[11px] font-semibold">เรียนบ้าน</span>';
+    return '<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[11px] font-semibold">เรียนบ้าน</span>';
   }
   const dm = st.dormId ? getDorm(st.dormId) : null;
   if (!dm) return '';
-  return `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>`;
+  return `<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}</span>`;
 }
 
 export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sundayShiftTime = '17:00') {
@@ -736,6 +849,7 @@ export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sunday
     teamNo: activeTeamNo,
     members: baseMembers,
     substitutions: subs,
+    displayNames,
     namesText: displayNames.length ? displayNames.join(', ') : 'ยังไม่กำหนดชื่อครูเวร'
   };
 }

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   PLP Care Design System & Motion Core (v4.9.14)
+   PLP Care Design System & Motion Core (v4.9.14 — Thai Waterlily Native UI)
    8-Point Grid · Single-Direction Shadow · 150-200ms ease-out
    ========================================================================== */
 
@@ -9,10 +9,12 @@
   --plp-surface: #FFFFFF;
   --plp-input-bg: #EBF1F6;
   --plp-ink: #203A3C;
-  --plp-ink-muted: #5B7074;
+  --plp-ink-muted: #5E7275;
   --plp-ink-subtle: #8FA1A5;
+  --plp-accent: #3F8897;
+  --plp-line: #DCE7F0;
 
-  /* Semantic Colors (High Contrast) */
+  /* Semantic Colors (High Contrast WCAG AA) */
   --plp-green: #059669;
   --plp-green-bg: #ECFDF5;
   --plp-green-ink: #065F46;
@@ -32,23 +34,24 @@
   --plp-shadow: 0 4px 14px rgba(32, 58, 60, 0.06);
   --plp-shadow-sheet: 0 -8px 28px rgba(32, 58, 60, 0.12);
 
-  /* Motion */
+  /* Motion (150ms–200ms ease-out / 150ms ease-in exit) */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-in: cubic-bezier(0.4, 0, 1, 1);
   --dur-fast: 150ms;
   --dur-base: 200ms;
 }
 
-/* ---------- Typography & Type Scale ---------- */
+/* ---------- Typography & Type Scale (5 Levels) ---------- */
 body {
   font-family: 'Google Sans', 'Sarabun', sans-serif;
   background-color: var(--plp-bg);
   color: var(--plp-ink);
+  font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
 }
 
-.plp-font-hero { font-family: 'Playpen Sans Thai', 'Google Sans', sans-serif; }
+.plp-font-hero, .font-hero { font-family: 'Playpen Sans Thai', 'Google Sans', sans-serif; }
 .plp-t-hero    { font-size: 20px; font-weight: 700; line-height: 1.35; }
 .plp-t-section { font-size: 16px; font-weight: 700; line-height: 1.4; }
 .plp-t-card    { font-size: 14px; font-weight: 700; line-height: 1.45; }
@@ -67,16 +70,22 @@ body {
   margin-right: auto;
 }
 
-/* ---------- Cards & Elevation ---------- */
-.plp-card {
+/* ---------- Cards & Elevation (Flat white on #F2F7FD; shadow only on elevated) ---------- */
+.plp-card,
+.soft-card {
   background: var(--plp-surface);
   border-radius: var(--radius-card);
-  padding: 16px;
-  /* ไม่มีเงา ไม่มีเส้นขอบ — แยกชั้นด้วยพื้นขาวบนพื้น #F2F7FD */
+  box-shadow: none !important;
+  border: none;
 }
 
-.plp-elevated {
-  box-shadow: var(--plp-shadow);
+.plp-card {
+  padding: 16px;
+}
+
+.plp-elevated,
+.hero-elevated {
+  box-shadow: var(--plp-shadow) !important;
 }
 
 /* ---------- Buttons (3 Weights + All-Check Standard) ---------- */
@@ -101,7 +110,14 @@ body {
 
 .plp-btn:active:not(:disabled) { transform: scale(0.96); }
 .plp-btn:disabled { opacity: 0.6; cursor: not-allowed; }
-.plp-btn:focus-visible { outline: 2px solid var(--plp-ink); outline-offset: 2px; }
+.plp-btn:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--plp-ink);
+  outline-offset: 2px;
+}
 
 .plp-btn-primary {
   background: var(--plp-ink);
@@ -130,16 +146,24 @@ body {
   color: var(--plp-red-ink);
 }
 
-/* ปุ่มติ๊กทั้งหมดมาตรฐานเดียวกันทุกหน้า */
+/* ปุ่มติ๊กทั้งหมดมาตรฐานเดียวกันทุกหน้า (ยังไม่ครบ = เขียวเข้ม / ครบแล้ว = เขียวอ่อน) */
 .plp-btn-checkall {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   background: var(--plp-green);
   color: #FFFFFF;
-  border-radius: var(--radius-pill);
-  min-height: 40px;
+  border-radius: var(--radius-control);
+  min-height: 44px;
   padding: 8px 16px;
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 700;
+  border: none;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
+.plp-btn-checkall:active:not(:disabled) { transform: scale(0.97); }
 .plp-btn-checkall.is-done {
   background: var(--plp-green-bg);
   color: var(--plp-green-ink);
@@ -152,6 +176,7 @@ body {
   border: 2px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
+  display: inline-block;
   animation: plp-spin 0.65s linear infinite;
 }
 @keyframes plp-spin { to { transform: rotate(360deg); } }
@@ -167,9 +192,9 @@ body {
   font-weight: 600;
   line-height: 1.2;
 }
-.plp-badge-green { background: var(--plp-green-bg); color: var(--plp-green-ink); }
-.plp-badge-amber { background: var(--plp-amber-bg); color: var(--plp-amber-ink); }
-.plp-badge-red   { background: var(--plp-red-bg);   color: var(--plp-red-ink); }
+.plp-badge-green   { background: var(--plp-green-bg); color: var(--plp-green-ink); }
+.plp-badge-amber   { background: var(--plp-amber-bg); color: var(--plp-amber-ink); }
+.plp-badge-red     { background: var(--plp-red-bg);   color: var(--plp-red-ink); }
 .plp-badge-neutral { background: var(--plp-input-bg); color: var(--plp-ink); }
 
 /* ---------- Forms & Unified Dropdown (.plp-select) ---------- */
@@ -199,15 +224,37 @@ body {
   border-color: var(--plp-ink);
 }
 
-.plp-select {
+.plp-select,
+#appShell select,
+#sheetPanel select,
+#authGate select {
   appearance: none;
   -webkit-appearance: none;
-  padding-right: 40px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23203A3C' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  padding-right: 34px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='%23203A3C' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 14px center;
+  background-position: right 11px center;
   cursor: pointer;
 }
+
+/* Custom Picker Trigger Button (Thai Date / Time) */
+.plp-picker-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control);
+  background-color: var(--plp-input-bg);
+  color: var(--plp-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.plp-picker-btn:active:not(:disabled) { transform: scale(0.98); }
 
 /* Inline Validation Error + Shake */
 .plp-input-error {
@@ -227,7 +274,7 @@ body {
   75% { transform: translateX(5px); }
 }
 
-/* ---------- Smooth Expand / Collapse (CSS Grid 180ms) ---------- */
+/* ---------- Smooth Expand / Collapse (CSS Grid 180ms ease-out) ---------- */
 .plp-collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -240,25 +287,28 @@ body {
 }
 .plp-collapse > div { overflow: hidden; }
 
-/* ---------- Bottom Sheet (Auto-Height + Exit Animation) ---------- */
+/* ---------- Bottom Sheet (Auto-Height + Exit Animation 150ms ease-in) ---------- */
 .plp-sheet-backdrop {
   position: fixed;
   inset: 0;
   z-index: 900;
   background: rgba(15, 23, 42, 0.42);
+  backdrop-filter: blur(2px);
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  padding-top: max(18px, calc(env(safe-area-inset-top) + 12px));
   animation: plp-fade-in var(--dur-base) var(--ease-out) forwards;
 }
-.plp-sheet-backdrop.is-closing {
+.plp-sheet-backdrop.is-closing,
+#sheetBackdrop.is-closing {
   animation: plp-fade-out var(--dur-fast) var(--ease-in) forwards;
 }
 
 .plp-sheet-panel {
   width: 100%;
   max-width: 512px;
-  max-height: 88dvh;
+  max-height: calc(100dvh - max(22px, calc(env(safe-area-inset-top) + 16px)));
   background: var(--plp-surface);
   border-radius: var(--radius-card) var(--radius-card) 0 0;
   box-shadow: var(--plp-shadow-sheet);
@@ -268,7 +318,13 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
   animation: plp-sheet-up var(--dur-base) var(--ease-out) forwards;
 }
-.plp-sheet-backdrop.is-closing .plp-sheet-panel {
+@media (min-width: 640px) {
+  .plp-sheet-backdrop { align-items: center; padding: 16px; }
+  .plp-sheet-panel { border-radius: var(--radius-card); }
+}
+
+.plp-sheet-backdrop.is-closing .plp-sheet-panel,
+#sheetBackdrop.is-closing #sheetPanel {
   animation: plp-sheet-down var(--dur-fast) var(--ease-in) forwards;
 }
 
@@ -278,9 +334,10 @@ body {
   justify-content: space-between;
   padding: 16px 20px 12px;
   flex-shrink: 0;
+  border-bottom: 1px solid rgba(220, 231, 240, 0.7);
 }
 .plp-sheet-body {
-  padding: 4px 20px 20px;
+  padding: 16px 20px 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -290,6 +347,7 @@ body {
   gap: 8px;
   flex-shrink: 0;
   background: var(--plp-surface);
+  border-top: 1px solid rgba(220, 231, 240, 0.7);
 }
 
 @keyframes plp-fade-in  { from { opacity: 0; } to { opacity: 1; } }
@@ -325,7 +383,7 @@ body {
   background: transparent;
   border: none;
   cursor: pointer;
-  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast);
+  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
 .plp-cal-day:active:not(:disabled) { transform: scale(0.9); }
 .plp-cal-day.is-sun { color: var(--plp-red); }
@@ -341,13 +399,14 @@ body {
   font-weight: 700;
 }
 
-/* ---------- Weekly Strip & Wizard Directional Slide ---------- */
+/* ---------- Weekly Strip, Tab & Wizard Directional Transitions ---------- */
 .plp-slide-next { animation: plp-in-right 180ms var(--ease-out); }
 .plp-slide-prev { animation: plp-in-left 180ms var(--ease-out); }
+.plp-fade-enter { animation: plp-fade-in 150ms var(--ease-out); }
 @keyframes plp-in-right { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: translateX(0); } }
 @keyframes plp-in-left  { from { opacity: 0; transform: translateX(-18px); } to { opacity: 1; transform: translateX(0); } }
 
-/* ---------- Undo Toast + 6-Second Progress Bar ---------- */
+/* ---------- Undo Toast + 6-Second Shrinking Progress Bar ---------- */
 .plp-undo-toast {
   position: fixed;
   left: 50%;
@@ -387,6 +446,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
 }

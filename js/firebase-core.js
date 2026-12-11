@@ -1,11 +1,12 @@
 /**
  * js/firebase-core.js (v4.9.14)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
+ * - ป้องกัน initializeFirestore() ซ้ำด้วย getApps()/try-catch getFirestore()
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
  * - ตรวจยืนยันการบันทึกลงตารางด้วย GET checkCase + เทียบ Fingerprint อัตโนมัติ
  * - คิวส่งซ้ำอัตโนมัติ (Auto-Retry Queue) เมื่อกลับมาออนไลน์
  * - เพิ่ม Wrapper (getDocsQuery / setDocPath / updateDocPath / deleteDocPath) สำหรับ Sandbox Safe Mode
- * - เพิ่ม renameHospitalInCases(oldName, newName) สำหรับอัปเดตชื่อสถานพยาบาลในเคสเดิม
+ * - เพิ่ม renameHospitalInCases(oldName, newName) และรองรับ preEntry + idCardBookLogs
  */
 import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
@@ -17,6 +18,7 @@ import {
   collection, query, where, documentId, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
+// 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
   apiKey: "AIzaSyBeX_pXlYU3iniRpR34crolCLAbCQIpXNc",
   authDomain: "plp-studentslog.firebaseapp.com",
@@ -256,9 +258,6 @@ export const FB = {
     return docs.length;
   },
 
-  /* ========================================================================
-   * Optimize 1: แคชรายชื่อนักเรียน (students/*) ลง localStorage ตาม syncVersion (0 Reads)
-   * ======================================================================== */
   async getStudentsBucketCached(bucketId, syncVersion = '') {
     const key = `plp_stu_v4_${bucketId}`;
     const ver = String(syncVersion || '').trim();
@@ -289,10 +288,6 @@ export const FB = {
     });
   },
 
-  /* ========================================================================
-   * Optimize 2: สรุปสถิติเรือนพยาบาลรายเดือน (infirmaryMonthlyStats/{YYYY-MM})
-   * ลดการอ่านจาก 3,000+ Reads เหลือ 1–2 Reads (และ 0 Reads สำหรับเดือนเก่า)
-   * ======================================================================== */
   buildMonthlyStatsDoc(ym, casesList, symMaster = []) {
     const [y, m] = ym.split('-').map(Number);
     const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 31;
@@ -785,6 +780,7 @@ export const FB = {
         dormId: basePayload.dormId || '',
         className: basePayload.className || '',
         diseases: [...new Set(combinedDiseases)],
+        preEntry: Boolean(basePayload.preEntry),
         source: 'เรือนพยาบาล (จากเคส)',
         createdAt: serverTimestamp(),
         updatedBy: actor
@@ -1001,7 +997,8 @@ export const FB = {
       { col: 'dailyGate', label: 'บันทึกป้อมยามไป-กลับรายวัน', mode: 'docId' },
       { col: 'dailySport', label: 'บันทึกกีฬาเย็นรายวัน', mode: 'docId' },
       { col: 'nurseCalls', label: 'คิวเรียกตัวเรือนพยาบาลรายวัน', mode: 'docId' },
-      { col: 'sleepLogs', label: 'บันทึกเวลานอนรายสัปดาห์', mode: 'docId' }
+      { col: 'sleepLogs', label: 'บันทึกเวลานอนรายสัปดาห์', mode: 'docId' },
+      { col: 'idCardBookLogs', label: 'บันทึกส่ง–รับคืนสมุดบัตร ปชช. รายวัน', mode: 'docId' }
     ];
   },
 

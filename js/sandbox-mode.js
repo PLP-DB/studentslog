@@ -1,9 +1,8 @@
 /**
  * js/sandbox-mode.js (v4.9.14 — Live Pub/Sub Safe Sandbox Mode)
  * โหมดทดลองใช้งานระบบแบบไหลเชื่อมกันสดๆ ระหว่างหอนอน ↔ พยาบาล ↔ ป้อมยาม ↔ ประจำชั้น ↔ ผู้บริหาร
- * - จำลองข้อมูลทั้งหมดในหน่วยความจำ พร้อมระบบแจ้งเตือนสด (In-Memory Pub/Sub)
- * - ดักการทำงานของ FB ทั้งหมด (รวม Wrapper getDocsQuery/setDocPath/updateDocPath/deleteDocPath)
- *   ขณะเปิดโหมดทดลอง เพื่อไม่ให้กระทบ Firestore จริงและ Google Sheets จริง 100%
+ * - ใช้ import ?v=4.9.14 ตรงกันทั้งระบบ ป้องกัน initializeFirestore() ซ้ำ
+ * - รองรับ idCardBookLogs (ระบบส่ง–รับคืนสมุดบัตร ปชช.) และโรคเฝ้าระวังคัสตอม
  */
 import { FB } from './firebase-core.js?v=4.9.14';
 import { DEFAULT_CONFIG, DEFAULT_SYMPTOMS } from './shared-utils.js?v=4.9.14';
@@ -208,7 +207,9 @@ function createInitialSandboxStore() {
     'dormCurrentStatus/ying1': {
       dormId: 'ying1', initialized: true,
       statuses: { 'SBX-003': 'IN_SCHOOL' },
-      homeSince: {}, appointments: {}, belongings: {}, wallets: {}, repairs: []
+      homeSince: {}, appointments: {},
+      belongings: { 'SBX-003': { med: true, idCard: true, disCard: true, items: false } },
+      wallets: {}, repairs: []
     },
     [`dailyDormPublic/${today}_chai1`]: {
       date: today, dormId: 'chai1', confirmedMorning: true, confirmedAt: '07:40', confirmedEvening: false,
@@ -236,6 +237,7 @@ function createInitialSandboxStore() {
     },
     [`dailySport/${today}`]: { date: today, entries: [] },
     [`nurseCalls/${today}`]: { date: today, items: [], queue: [], ackIds: {} },
+    [`idCardBookLogs/${today}`]: { date: today, dorms: {} },
     [`dailySummary/${today}`]: {
       date: today,
       dorms: { chai1: { confirmed: true, confirmedAt: '07:40', total: 2, inSchool: 2, sick: 0, hospital: 0, atHome: 0, fever: 1 } },
@@ -251,7 +253,7 @@ function createInitialSandboxStore() {
       {
         id: 'SBX_PATH_1', date: today, caseId: 'SBX_CASE_1', studentId: 'SBX-001',
         studentName: 'กล้า · ด.ช.กล้า ใจดี (ป.2/1)', dormId: 'chai1', className: 'ป.2/1',
-        diseases: ['Flu A'], source: 'เรือนพยาบาล (จำลอง)'
+        diseases: ['Flu A'], preEntry: false, source: 'เรือนพยาบาล (จำลอง)'
       }
     ],
     auditLogs: [],
@@ -439,9 +441,7 @@ export const SANDBOX = {
     FB.setDocPath = async (pathSegments, payload, merge = false) => {
       if (!self.active) return self._orig.setDocPath(pathSegments, payload, merge);
       const key = pathSegments.join('/');
-      if (merge) {
-        return FB.saveDocMerge(pathSegments, payload);
-      }
+      if (merge) return FB.saveDocMerge(pathSegments, payload);
       self.store.docs[key] = cloneObj(payload || {});
       self._notifyDoc(key);
     };
@@ -498,7 +498,7 @@ export const SANDBOX = {
       const key = pathSegments.join('/');
       if (!self._docSubs[key]) self._docSubs[key] = new Set();
       self._docSubs[key].add(cb);
-      const val = this._readDoc(pathSegments);
+      const val = self._readDoc(pathSegments);
       setTimeout(() => { if (self.active && self._docSubs[key]?.has(cb)) cb(val); }, 0);
       return () => { self._docSubs[key]?.delete(cb); };
     };
@@ -553,7 +553,7 @@ export const SANDBOX = {
           studentId: rec.studentId || '',
           studentName: `${rec.studentNameNoTitle || ''} (${rec.className || '-'})`,
           dormId: rec.dormId || '', className: rec.className || '',
-          diseases: [...new Set(combinedDis)], source: 'เรือนพยาบาล (จำลอง)'
+          diseases: [...new Set(combinedDis)], preEntry: Boolean(rec.preEntry), source: 'เรือนพยาบาล (จำลอง)'
         };
         if (pIdx >= 0) pList[pIdx] = pRec;
         else pList.unshift(pRec);
