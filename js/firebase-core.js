@@ -7,17 +7,16 @@
  * - เพิ่ม Wrapper (getDocsQuery / setDocPath / updateDocPath / deleteDocPath) สำหรับ Sandbox Safe Mode
  * - เพิ่ม renameHospitalInCases(oldName, newName) สำหรับอัปเดตชื่อสถานพยาบาลในเคสเดิม
  */
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
+import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
   getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
-  initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
+  initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
   doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, writeBatch,
   collection, query, where, documentId, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
-// 1. นำค่า firebaseConfig จาก Firebase Console มาวางแทนตรงนี้ (หากวางในไฟล์เดิมแล้วให้ก๊อปค่ามาใส่)
 const firebaseConfig = {
   apiKey: "AIzaSyBeX_pXlYU3iniRpR34crolCLAbCQIpXNc",
   authDomain: "plp-studentslog.firebaseapp.com",
@@ -27,14 +26,19 @@ const firebaseConfig = {
   appId: "1:440101214551:web:ce02ccf139150b82004612"
 };
 
-const app = initializeApp(firebaseConfig);
+const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const provider = new GoogleAuthProvider();
 provider.setCustomParameters({ prompt: 'select_account' });
 
-const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-});
+let db;
+try {
+  db = initializeFirestore(app, {
+    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  });
+} catch (_) {
+  db = getFirestore(app);
+}
 
 const RETRY_STORAGE_KEY = 'plp_sheet_retry_queue_v4';
 
