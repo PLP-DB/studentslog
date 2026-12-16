@@ -401,15 +401,13 @@ export const HomeroomRole = {
   /* ========================================================================
    * แจ้งเตือนโรคเฝ้าระวังเฉพาะห้องนี้ (ใช้ studyRoom · ตัด Pre-entry · รองรับ Co-infection)
    * ======================================================================== */
-  evaluateRoomSurveillance() {
+evaluateRoomSurveillance() {
     if (!this.roomName) return { alerts: [], recentEvents: [] };
     const surv = getSurveillanceConfig(this.app.getCfg());
-    const cfg = this.app.getCfg();
-    const rules = surv.rules || DEFAULT_SURVEILLANCE_RULES || {};
+    const rulesArr = Array.isArray(surv.rules) ? surv.rules : (Array.isArray(DEFAULT_SURVEILLANCE_RULES) ? DEFAULT_SURVEILLANCE_RULES : []);
     const roomStudents = this.getRoomStudents();
     const stuById = new Map(roomStudents.map(s => [s.id, s]));
 
-    // กรองเฉพาะเหตุการณ์ในโรงเรียนของนักเรียนห้องนี้ (match ด้วย studentId หรือ studyRoom/className)
     const eventMap = new Map();
     (this.pathogenLogs || []).forEach(r => {
       if (r.preEntry) return;
@@ -443,20 +441,14 @@ export const HomeroomRole = {
     const recent7Min = addDaysISO(refISO, -6);
     const recentEvents = allRoomEvents.filter(ev => ev.date >= recent7Min && ev.date <= refISO);
 
-    const allDiseases = [...new Set([...(surv.atk || []), ...(surv.symptom || []), ...Object.keys(rules), ...allRoomEvents.flatMap(e => e.diseases)])];
     const alerts = [];
-
-    allDiseases.forEach(dis => {
-      const rule = {
-        enabled: true,
-        count: Number(cfg.outbreakCount) || 2,
-        days: Number(cfg.outbreakWindowDays) || 7,
-        scope: 'dorm_or_class',
-        measure: 'แยกสังเกตอาการ ประสานครูพยาบาล และทำความสะอาดโต๊ะเรียน/อุปกรณ์ในห้อง',
-        ...(rules[dis] || {})
-      };
-      if (rule.enabled === false) return;
-      const minDate = addDaysISO(refISO, -(Math.max(1, Number(rule.days) || 7) - 1));
+    rulesArr.forEach(rule => {
+      if (!rule || rule.enabled === false) return;
+      const dis = String(rule.name || '').trim();
+      if (!dis) return;
+      const limit = Math.max(1, Number(rule.threshold) || 2);
+      const winDays = Math.max(1, Number(rule.windowDays) || 7);
+      const minDate = addDaysISO(refISO, -(winDays - 1));
       const hits = allRoomEvents.filter(ev => ev.date >= minDate && ev.date <= refISO && ev.diseases.includes(dis));
       const uniqMap = new Map();
       hits.forEach(h => {
@@ -464,12 +456,12 @@ export const HomeroomRole = {
         if (!uniqMap.has(k)) uniqMap.set(k, h);
       });
       const uniq = Array.from(uniqMap.values());
-      if (uniq.length >= (Number(rule.count) || 2)) {
+      if (uniq.length >= limit) {
         alerts.push({
           disease: dis,
           count: uniq.length,
-          days: Number(rule.days) || 7,
-          measure: rule.measure,
+          days: winDays,
+          measure: rule.measure || 'แยกสังเกตอาการ ประสานครูพยาบาล และทำความสะอาดโต๊ะเรียน/อุปกรณ์ในห้อง',
           events: uniq
         });
       }

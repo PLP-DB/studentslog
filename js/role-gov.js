@@ -435,22 +435,20 @@ export const GovRole = {
     return Array.from(eventMap.values()).sort((a, b) => b.date.localeCompare(a.date));
   },
 
-  evaluateSchoolOutbreaks(refISO = todayISO()) {
+evaluateSchoolOutbreaks(refISO = todayISO()) {
     const surv = getSurveillanceConfig(this.app?.getCfg() || {});
-    const cfg = this.app?.getCfg() || {};
-    const rules = surv.rules || DEFAULT_SURVEILLANCE_RULES || {};
+    const rulesArr = Array.isArray(surv.rules) ? surv.rules : (Array.isArray(DEFAULT_SURVEILLANCE_RULES) ? DEFAULT_SURVEILLANCE_RULES : []);
     const inSchool = this.getNormalizedPathogenEvents().filter(ev => !ev.preEntry);
-    const allDiseases = [...new Set([...(surv.atk || []), ...(surv.symptom || []), ...Object.keys(rules)])];
     const alerts = [];
 
-    allDiseases.forEach(dis => {
-      const rule = {
-        enabled: true, count: Number(cfg.outbreakCount) || 2, days: Number(cfg.outbreakWindowDays) || 7,
-        scope: 'dorm_or_class', measure: 'ประสานงานส่งเสริมสุขภาพและทำความสะอาดพื้นที่',
-        ...(rules[dis] || {})
-      };
-      if (rule.enabled === false) return;
-      const minDate = addDaysISO(refISO, -(Math.max(1, Number(rule.days) || 7) - 1));
+    rulesArr.forEach(rule => {
+      if (!rule || rule.enabled === false) return;
+      const dis = String(rule.name || '').trim();
+      if (!dis) return;
+      const limit = Math.max(1, Number(rule.threshold) || 2);
+      const winDays = Math.max(1, Number(rule.windowDays) || 7);
+      const scope = rule.scope || 'dorm_or_class';
+      const minDate = addDaysISO(refISO, -(winDays - 1));
       const hits = inSchool.filter(ev => ev.date >= minDate && ev.date <= refISO && ev.diseases.includes(dis));
       if (!hits.length) return;
 
@@ -461,9 +459,9 @@ export const GovRole = {
         if (!buckets[k].map.has(sk)) buckets[k].map.set(sk, ev);
       };
       hits.forEach(ev => {
-        if (rule.scope === 'school') add('school', 'ทั้งโรงเรียน', ev);
-        else if (rule.scope === 'class') { if (ev.className !== '-') add(`c:${ev.className}`, `ห้อง ${ev.className}`, ev); }
-        else if (rule.scope === 'dorm') { if (ev.dormId !== 'day') add(`d:${ev.dormId}`, `หอ${ev.dormShort}`, ev); }
+        if (scope === 'school') add('school', 'ทั้งโรงเรียน', ev);
+        else if (scope === 'class') { if (ev.className !== '-') add(`c:${ev.className}`, `ห้อง ${ev.className}`, ev); }
+        else if (scope === 'dorm') { if (ev.dormId !== 'day') add(`d:${ev.dormId}`, `หอ${ev.dormShort}`, ev); }
         else {
           if (ev.className !== '-') add(`c:${ev.className}`, `ห้อง ${ev.className}`, ev);
           if (ev.dormId !== 'day') add(`d:${ev.dormId}`, `หอ${ev.dormShort}`, ev);
@@ -471,8 +469,15 @@ export const GovRole = {
       });
       Object.values(buckets).forEach(b => {
         const list = Array.from(b.map.values());
-        if (list.length >= (Number(rule.count) || 2)) {
-          alerts.push({ disease: dis, scopeLabel: b.label, count: list.length, days: Number(rule.days) || 7, measure: rule.measure, events: list });
+        if (list.length >= limit) {
+          alerts.push({
+            disease: dis,
+            scopeLabel: b.label,
+            count: list.length,
+            days: winDays,
+            measure: rule.measure || 'ประสานงานส่งเสริมสุขภาพและทำความสะอาดพื้นที่',
+            events: list
+          });
         }
       });
     });
