@@ -129,7 +129,7 @@
     .soft-card {
       background: #ffffff;
       border-radius: 24px;
-      box-shadow: 0 1px 2px rgba(30, 37, 48, 0.03), 0 6px 20px rgba(30, 37, 48, 0.04);
+      box-shadow: none;
     }
     .tnums { font-variant-numeric: tabular-nums; }
 
@@ -215,7 +215,7 @@
 
   <!-- Loading Overlay -->
   <div id="loadingOverlay" class="no-print hidden fixed inset-0 z-[80] bg-slate-900/35 backdrop-blur-[2px] flex items-center justify-center p-6">
-    <div class="soft-card p-6 w-full max-w-[260px] text-center space-y-3">
+    <div class="soft-card plp-elevated p-6 w-full max-w-[260px] text-center space-y-3">
       <div class="w-12 h-12 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center mx-auto">
         <i data-lucide="loader-2" class="w-6 h-6 animate-spin"></i>
       </div>
@@ -283,7 +283,7 @@
 
   <!-- 3. แผงป๊อปอัปด้านล่าง + แจ้งเตือน + พื้นที่สร้างภาพ PNG -->
   <div id="sheetBackdrop" onclick="if(event.target===this) APP.requestCloseSheet()" class="no-print hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[2px] flex items-end sm:items-center justify-center sm:p-4 sheet-backdrop-safe">
-    <div id="sheetPanel" class="bg-white w-full max-w-lg sheet-panel-safe rounded-t-[28px] sm:rounded-[28px] flex flex-col overflow-hidden shadow-sheet anim-sheet"></div>
+    <div id="sheetPanel" class="bg-white w-full max-w-lg sheet-panel-safe rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden shadow-sheet anim-sheet"></div>
   </div>
 
   <div id="toastArea" class="no-print fixed top-16 left-1/2 -translate-x-1/2 z-[60] w-[92%] max-w-sm pointer-events-none space-y-2"></div>
@@ -301,7 +301,8 @@
       DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
-      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT
+      isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT,
+      createDefaultDailyDutyRoster, resolveDailyDutyTeam
     } from './js/shared-utils.js?v=4.9.14';
     import { DormRole } from './js/role-dorm.js?v=4.9.14';
     import { DutyRole } from './js/role-duty.js?v=4.9.14';
@@ -371,6 +372,7 @@
       rosterDirty: false,
       rosterDormId: 'chai1',
       simSundayClock: '15:30',
+      _pendingGenRoster: null,
       staffSearch: '',
       rosterSubTab: 'calendar',
       calYear: new Date().getFullYear(),
@@ -394,6 +396,8 @@
       staffImportPreview: null,
       unlockFormDraft: null,
       deferredInstallPrompt: null,
+      _renderRaf: null,
+      _sheetCloseTimer: null,
 
       init() {
         SANDBOX.init(this);
@@ -407,13 +411,13 @@
         window.addEventListener('beforeinstallprompt', (e) => {
           e.preventDefault();
           this.deferredInstallPrompt = e;
-          if (this.profile) this.render();
+          if (this.profile) this.scheduleRender();
           else if (!document.getElementById('authGate').classList.contains('hidden')) this.renderLoginScreen();
         });
         window.addEventListener('appinstalled', () => {
           this.deferredInstallPrompt = null;
           this.toast('ติดตั้งแอปลงหน้าจอมือถือเรียบร้อยแล้วค่ะ', 'success');
-          if (this.profile) this.render();
+          if (this.profile) this.scheduleRender();
         });
 
         const updateNetBanner = () => {
@@ -432,7 +436,7 @@
 
         FB.setRetryCallback((synced) => {
           this.toast(`ส่งข้อมูลที่ค้างไว้ลงตารางเรียบร้อยแล้ว (${synced} รายการ)`, 'success');
-          this.render();
+          this.scheduleRender();
         });
 
         window.addEventListener('beforeunload', (e) => {
@@ -541,7 +545,7 @@
                 <button type="button" onclick="APP.closeSheet(true)" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">เริ่มใช้งานเลย</button>
               </div>
             </div>
-          `, false);
+          `, false, false, false);
         }, 500);
       },
 
@@ -633,7 +637,7 @@
               </div>
             `}
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       /* ======================================================================
@@ -840,7 +844,7 @@
       },
 
       /* ======================================================================
-       * 2. เข้าสู่ระบบสำเร็จ + ติดตามข้อมูลส่วนตัวแบบสด
+       * 2. เข้าสู่ระบบสำเร็จ + ติดตามข้อมูลส่วนตัวแบบสด (Batch Render กันกะพริบ)
        * ====================================================================== */
       onLoginSuccess(profile) {
         this.profile = profile;
@@ -868,7 +872,7 @@
             FB.flushRetryQueue().catch(() => {});
           }
           if (!this.settingsDirty) this.settingsDraft = JSON.parse(JSON.stringify(merged));
-          this.render();
+          this.scheduleRender();
         });
 
         FB.watchDoc(['config', 'roster'], (data) => {
@@ -879,23 +883,23 @@
             if (!Array.isArray(base.substitutions)) base.substitutions = [];
             this.rosterDraft = base;
           }
-          this.render();
+          this.scheduleRender();
         });
 
         FB.watchDoc(['config', 'unlocks'], (data) => {
           this.unlocks = data?.items || {};
-          this.render();
+          this.scheduleRender();
         });
 
         FB.watchDoc(['config', 'syncMeta'], (data) => {
           this.syncMeta = data;
-          this.render();
+          this.scheduleRender();
         });
 
         FB.watchDoc(['config', 'staffDirectory'], (data) => {
           this.staffDirectory = data || { names: [], staff: [], noEmailStaff: [] };
           this.updateStaffDatalist();
-          this.render();
+          this.scheduleRender();
         });
 
         FB.watchCollection('profileRequests', [where('requesterEmail', '==', profile.email)], (rows) => {
@@ -907,17 +911,17 @@
         if (isAdmin || isExec) {
           FB.watchCollection('users', [], (rows) => {
             this.staffList = rows.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'th'));
-            this.render();
+            this.scheduleRender();
           });
         }
         if (isAdmin) {
           FB.watchCollection('profileRequests', [where('status', '==', 'PENDING')], (rows) => {
             this.profileRequests = rows.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
-            this.render();
+            this.scheduleRender();
           });
           FB.watchCollection('auditLogs', [orderBy('createdAt', 'desc'), limit(30)], (rows) => {
             this.auditLogs = rows;
-            this.render();
+            this.scheduleRender();
           });
         }
 
@@ -935,6 +939,10 @@
         if (!isAdmin && !effRoles.includes(targetRole)) {
           return this.toast('บัญชีของคุณไม่มีสิทธิ์เข้าใช้งานตำแหน่งนี้ค่ะ', 'error');
         }
+        if (this._sheetCloseTimer) { clearTimeout(this._sheetCloseTimer); this._sheetCloseTimer = null; }
+        this.sheetDirty = false;
+        const sb = document.getElementById('sheetBackdrop');
+        if (sb) { sb.classList.add('hidden'); sb.classList.remove('is-closing'); }
 
         const proceed = () => {
           this.clearRoleListeners();
@@ -942,7 +950,6 @@
           if (this.profile?.email) {
             localStorage.setItem(`plp_role_${this.profile.email}`, targetRole);
           }
-          this.closeSheet(true);
 
           if (targetRole === 'dorm') {
             const subActive = isSubDormActive(this.profile.subDorm) ? this.profile.subDorm : null;
@@ -960,7 +967,7 @@
             GovRole.mount(this, targetRole);
           }
 
-          this.render();
+          this.scheduleRender();
           window.scrollTo({ top: 0, behavior: 'instant' });
         };
 
@@ -1009,7 +1016,7 @@
       },
 
       /* ======================================================================
-       * 3. เรนเดอร์ Chrome
+       * 3. เรนเดอร์ Chrome & Anti-Flicker Batch Render
        * ====================================================================== */
       refreshChrome() {
         if (!this.profile) return;
@@ -1106,7 +1113,19 @@
         }
       },
 
+      scheduleRender() {
+        if (this._renderRaf) return;
+        this._renderRaf = requestAnimationFrame(() => {
+          this._renderRaf = null;
+          this.render();
+        });
+      },
+
       render() {
+        if (this._renderRaf) {
+          cancelAnimationFrame(this._renderRaf);
+          this._renderRaf = null;
+        }
         if (!this.profile) return;
         if (SANDBOX.active) SANDBOX.renderBanner();
         this.refreshChrome();
@@ -1123,6 +1142,9 @@
         }
 
         if (window.lucide) lucide.createIcons();
+        if (window.plpAutoGrow) {
+          document.querySelectorAll('textarea.plp-autogrow').forEach(el => window.plpAutoGrow(el));
+        }
       },
 
       /* ======================================================================
@@ -1190,7 +1212,7 @@
               <span>ออกจากระบบ</span>
             </button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       openSettingsSheet() {
@@ -1275,7 +1297,7 @@
 
             <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.14</p>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       openSubDormRequestSheet() {
@@ -1298,7 +1320,7 @@
               <h3 class="font-bold text-base text-ink">ขอนอนหอแทน</h3>
               <p class="text-xs text-muted">ส่งคำขอให้ผู้ดูแลระบบอนุมัติเพื่อเปิดสิทธิ์หอนอนชั่วคราว</p>
             </div>
-            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+            <button type="button" onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
           <div class="p-4 space-y-3 text-xs">
             <div>
@@ -1323,7 +1345,7 @@
           <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
             <button type="button" onclick="APP.submitSubDormRequest()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ส่งคำขอนอนหอแทน</button>
           </div>
-        `, false);
+        `, true, false, true);
       },
 
       async submitSubDormRequest() {
@@ -1387,7 +1409,7 @@
               <h3 class="font-display font-bold text-base text-ink">ขอแก้ไขข้อมูลส่วนตัว / ตำแหน่ง</h3>
               <p class="text-xs text-muted">คำขอจะถูกส่งให้ผู้ดูแลระบบตรวจสอบและอนุมัติก่อนมีผลค่ะ</p>
             </div>
-            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+            <button onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
           <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
             <div class="grid grid-cols-3 gap-2">
@@ -1448,7 +1470,7 @@
           <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
             <button onclick="APP.submitMyProfileRequest()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ส่งคำขอให้ผู้ดูแลระบบอนุมัติ</button>
           </div>
-        `, false);
+        `, true, false, true);
       },
 
       async submitMyProfileRequest() {
@@ -1605,7 +1627,7 @@
           <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
             <button type="button" onclick="APP.confirmRenameHospital()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกและอัปเดตเคส</button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       async confirmRenameHospital() {
@@ -1686,7 +1708,7 @@
         root.innerHTML = `
           <div class="space-y-4 text-xs">
             ${needSeed ? `
-              <section class="hero-brand text-white rounded-3xl p-4 shadow-card space-y-3">
+              <section class="hero-brand text-white rounded-3xl p-4 plp-elevated space-y-3">
                 <h2 class="font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
                 <p class="text-white/85">กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรในระบบค่ะ</p>
                 <button onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-bold text-sm">ติดตั้งข้อมูลตั้งต้นลงระบบ</button>
@@ -1770,15 +1792,25 @@
               <div class="bg-[#EBF1F6] rounded-2xl p-3"><label class="text-muted block">ปิดเรือนพยาบาล</label><input type="time" value="${d.infirmaryCloseTime}" onchange="APP.updateSettingField('infirmaryCloseTime',this.value)" class="w-full font-bold text-base bg-transparent outline-none mt-1 tnums" /></div>
               <div class="bg-[#EDE6FA] rounded-2xl p-3"><label class="text-[#4A2D82] font-bold block">เปลี่ยนเวรอาทิตย์</label><input type="time" value="${d.sundayShiftTime}" onchange="APP.updateSettingField('sundayShiftTime',this.value)" class="w-full font-bold text-base text-[#4A2D82] bg-transparent outline-none mt-1 tnums" /></div>
             </div>
+            <div class="bg-[#E6F1F4] rounded-2xl p-3 space-y-2">
+              <div>
+                <p class="font-bold text-ink">เวลาเวรประจำวันกลางวัน (วน 9 ชุด)</p>
+                <p class="text-[10.5px] text-muted">1 วัน = 1 ชุดเวรกลางวัน (หลังเวลาสิ้นสุดเป็นเวรยามวิกาล/รักษาการณ์)</p>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">เริ่มเวรเช้า</label><input type="time" value="${d.dutyStartTime || '06:30'}" onchange="APP.updateSettingField('dutyStartTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
+                <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">สิ้นสุดเวรเย็น</label><input type="time" value="${d.dutyEndTime || '18:00'}" onchange="APP.updateSettingField('dutyEndTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
+              </div>
+            </div>
           `;
         } else if (sec === 'health') {
           title = 'เกณฑ์สุขภาพและเวลานอนมาตรฐาน';
           body = `
             <div class="grid grid-cols-2 gap-2.5">
-              <div><label class="text-muted block mb-1">เกณฑ์มีไข้ (°C)</label><input type="number" step="0.1" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
-              <div><label class="text-muted block mb-1">หยุดกี่วันตรวจ ATK</label><input type="number" min="1" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
-              <div><label class="text-muted block mb-1">ระบาดเมื่อพบ (คน)</label><input type="number" min="2" value="${d.outbreakCount}" oninput="APP.updateSettingField('outbreakCount',parseInt(this.value,10)||2)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
-              <div><label class="text-muted block mb-1">ภายใน (วัน)</label><input type="number" min="1" value="${d.outbreakWindowDays}" oninput="APP.updateSettingField('outbreakWindowDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+              <div><label class="text-muted block mb-1">เกณฑ์มีไข้ (°C)</label><input type="number" step="0.1" inputmode="decimal" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+              <div><label class="text-muted block mb-1">หยุดกี่วันตรวจ ATK</label><input type="number" min="1" inputmode="numeric" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+              <div><label class="text-muted block mb-1">ระบาดเมื่อพบ (คน)</label><input type="number" min="2" inputmode="numeric" value="${d.outbreakCount}" oninput="APP.updateSettingField('outbreakCount',parseInt(this.value,10)||2)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+              <div><label class="text-muted block mb-1">ภายใน (วัน)</label><input type="number" min="1" inputmode="numeric" value="${d.outbreakWindowDays}" oninput="APP.updateSettingField('outbreakWindowDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
               <div><label class="text-muted block mb-1">นอน–ตื่น วันเรียน</label><div class="flex gap-1"><input type="time" value="${d.weekdayBed}" onchange="APP.updateSettingField('weekdayBed',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /><input type="time" value="${d.weekdayWake}" onchange="APP.updateSettingField('weekdayWake',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /></div></div>
               <div><label class="text-muted block mb-1">นอน–ตื่น วันหยุด</label><div class="flex gap-1"><input type="time" value="${d.weekendBed}" onchange="APP.updateSettingField('weekendBed',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /><input type="time" value="${d.weekendWake}" onchange="APP.updateSettingField('weekendWake',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /></div></div>
             </div>
@@ -1841,7 +1873,7 @@
           <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
             <button type="button" onclick="APP.saveSettings().then(ok=>{if(ok)APP.closeSheet(true);})" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกการตั้งค่า</button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       openHolidayEditSheet(idx = -1, prefillDate = '') {
@@ -1878,7 +1910,7 @@
           <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
             <button type="button" onclick="APP.saveHolidayEdit()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกวันหยุด</button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       saveHolidayEdit() {
@@ -1898,8 +1930,7 @@
         this.settingsDirty = true;
         this.saveSettings().then(ok => { if (ok) this.closeSheet(true); });
       },
-
-      /* ======================================================================
+/* ======================================================================
        * แท็บ 2: ตารางเวรหอ + ปฏิทินรวม
        * ====================================================================== */
       goTodayAdminCal() {
@@ -1967,6 +1998,13 @@
       },
 
       requestGenerateFullTermRoster() {
+        const start = document.getElementById('genStartSun')?.value;
+        const end = document.getElementById('genEndTerm')?.value;
+        const first = document.getElementById('genFirstTeam')?.value;
+        const weeks = parseInt(document.getElementById('genWeeks')?.value, 10) || 2;
+        if (!start || !end || start >= end) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
+        this._pendingGenRoster = { start, end, first, weeks };
+
         const existing = this.rosterDraft?.schedule || [];
         if (existing.length > 0) {
           this.openSheet(`
@@ -1983,17 +2021,19 @@
                 <button onclick="APP.closeSheet(true);APP.generateFullTermRoster();" class="flex-1 h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันสร้างใหม่</button>
               </div>
             </div>
-          `, false);
+          `, false, false, false);
         } else {
+          this.closeSheet(true);
           this.generateFullTermRoster();
         }
       },
 
       generateFullTermRoster() {
-        const start = document.getElementById('genStartSun').value;
-        const end = document.getElementById('genEndTerm').value;
-        const first = document.getElementById('genFirstTeam').value;
-        const weeks = parseInt(document.getElementById('genWeeks').value, 10) || 2;
+        const p = this._pendingGenRoster || {};
+        const start = p.start || document.getElementById('genStartSun')?.value;
+        const end = p.end || document.getElementById('genEndTerm')?.value;
+        const first = p.first || document.getElementById('genFirstTeam')?.value;
+        const weeks = p.weeks || parseInt(document.getElementById('genWeeks')?.value, 10) || 2;
         if (!start || !end || start >= end) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
         const seq = this.getDormTeamKeys(this.rosterDormId);
         let idx = Math.max(0, seq.indexOf(first)), cur = start, rows = [], cnt = 1;
@@ -2004,6 +2044,7 @@
         }
         this.rosterDraft.schedule = rows;
         this.rosterDirty = true;
+        this._pendingGenRoster = null;
         this.toast(`สร้างตารางเวร ${rows.length} รอบ (วน ${seq.length} ชุด) แล้ว กดปุ่มบันทึกด้านล่างค่ะ`, 'info');
         this.render();
       },
@@ -2075,7 +2116,7 @@
           <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
             <button onclick="APP.confirmSubDorm()" class="w-full h-12 rounded-2xl bg-purple-700 text-white font-display font-bold text-sm">ยืนยันมอบหมายครูนอนหอแทน</button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       async confirmSubDorm() {
@@ -2161,7 +2202,7 @@
         root.innerHTML = `
           <div class="space-y-4 text-xs">
             ${(nextShift || expiringSub) ? `
-              <section class="soft-card p-3 bg-amber-50/90 text-amber-950 space-y-1">
+              <section class="soft-card plp-elevated p-3 bg-amber-50/90 text-amber-950 space-y-1">
                 ${nextShift ? `<p class="font-bold">แจ้งเตือนล่วงหน้า: เปลี่ยนเวรเป็น ${esc(nextShift.teamNo)} วันที่ ${formatThaiDate(nextShift.start)}</p>` : ''}
                 ${expiringSub ? `<p class="font-semibold">สิทธิ์นอนหอแทน ${esc(expiringSub.subName)} จะหมดอายุ ${formatThaiDate(expiringSub.endDate)}</p>` : ''}
               </section>
@@ -2180,92 +2221,294 @@
       },
 
       renderAdminCalendarView(root) {
+        const rd = this.rosterDraft || createDefaultRoster();
+        const holidays = this.settingsDraft?.holidays || this.getCfg().holidays || [];
         const y = this.calYear, m = this.calMonth;
         const firstDay = new Date(y, m, 1).getDay();
         const daysInMonth = new Date(y, m + 1, 0).getDate();
-        const holidays = this.settingsDraft?.holidays || this.getCfg().holidays || [];
-        const rd = this.rosterDraft || createDefaultRoster();
-        const schedule = rd.schedule || [];
-        const subs = (rd.substitutions || []).filter(s => s.active !== false);
-        const unlockList = Object.values(this.unlocks || {});
-        const sel = this.calSelectedISO || todayISO();
+        const today = todayISO();
+        const sel = this.calSelectedISO || today;
 
-        const getDayEvents = (iso) => {
-          const hols = holidays.filter(h => h.endDate && h.endDate >= h.date ? (iso >= h.date && iso <= h.endDate) : h.date === iso);
-          const shiftStarts = schedule.filter(sc => sc.start === iso);
-          const activeShift = schedule.find(sc => iso >= sc.start && iso < sc.end) || null;
-          const daySubs = subs.filter(s => (!s.startDate || iso >= s.startDate) && (!s.endDate || iso <= s.endDate));
-          const dayUnlocks = unlockList.filter(u => u.date === iso);
-          return { hols, shiftStarts, activeShift, daySubs, dayUnlocks };
+        const getEventsForISO = (iso) => {
+          const hols = holidays.filter(h => (h.endDate && h.endDate >= h.date) ? (iso >= h.date && iso <= h.endDate) : h.date === iso);
+          const shifts = (rd.schedule || []).filter(sc => sc.start === iso);
+          const subs = (rd.substitutions || []).filter(s => s.active !== false && iso >= s.startDate && iso <= s.endDate);
+          return { hols, shifts, subs };
         };
 
-        const selEv = getDayEvents(sel);
         const cells = [];
         for (let i = 0; i < firstDay; i++) cells.push('<div></div>');
         for (let d = 1; d <= daysInMonth; d++) {
           const iso = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
-          const ev = getDayEvents(iso);
+          const ev = getEventsForISO(iso);
           const isSel = iso === sel;
-          const isHol = ev.hols.length > 0 && (this.calFilter === 'all' || this.calFilter === 'holiday');
-          const showShift = ev.shiftStarts.length > 0 && (this.calFilter === 'all' || this.calFilter === 'shift');
-          const showSub = ev.daySubs.length > 0 && (this.calFilter === 'all' || this.calFilter === 'sub');
-          const showUnl = ev.dayUnlocks.length > 0 && (this.calFilter === 'all' || this.calFilter === 'unlock');
-
+          const isToday = iso === today;
           cells.push(`
-            <button type="button" onclick="APP.calSelectedISO='${iso}';APP.render();" class="h-11 rounded-2xl flex flex-col items-center justify-center relative transition ${isSel ? 'bg-[#203A3C] text-white font-bold' : isHol ? 'bg-rose-50 text-rose-800 font-semibold' : 'hover:bg-[#F2F7FD] text-ink'}">
-              <span class="text-xs tnums leading-none">${d}</span>
-              <div class="flex items-center gap-0.5 mt-1">
-                ${showShift ? '<span class="w-1.5 h-1.5 rounded-full bg-purple-500"></span>' : ''}
-                ${showSub ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>' : ''}
-                ${showUnl ? '<span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>' : ''}
-              </div>
+            <button type="button" onclick="APP.calSelectedISO='${iso}';APP.render();" class="py-1.5 rounded-2xl flex flex-col items-center gap-0.5 transition ${isSel ? 'bg-[#203A3C] text-white font-bold' : isToday ? 'bg-[#E6F1F4] text-ink font-bold' : 'hover:bg-[#F2F7FD] text-ink'}">
+              <span class="text-xs tnums">${d}</span>
+              <span class="flex items-center gap-0.5 h-1.5">
+                ${ev.hols.length ? '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>' : ''}
+                ${ev.shifts.length ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>' : ''}
+                ${ev.subs.length ? '<span class="w-1.5 h-1.5 rounded-full bg-purple-500"></span>' : ''}
+              </span>
             </button>
           `);
         }
 
+        const selEv = getEventsForISO(sel);
+        const navMonth = (delta) => {
+          const dt = new Date(y, m + delta, 1);
+          return `APP.calYear=${dt.getFullYear()};APP.calMonth=${dt.getMonth()};APP.render();`;
+        };
+
         root.innerHTML = `
           <div class="space-y-3 text-xs">
-            <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-              ${[['all','ทั้งหมด'],['holiday','วันหยุด'],['shift','เปลี่ยนเวร'],['sub','นอนหอแทน'],['unlock','ปลดล็อก']].map(([k, l]) => `
-                <button type="button" onclick="APP.calFilter='${k}';APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold ${this.calFilter===k?'bg-[#203A3C] text-white':'bg-white text-ink shadow-2xs'}">${l}</button>
-              `).join('')}
-            </div>
-
             <section class="soft-card p-4 space-y-3">
               <div class="flex items-center justify-between gap-2">
-                <button type="button" onclick="APP.calMonth--;if(APP.calMonth<0){APP.calMonth=11;APP.calYear--;}APP.render();" class="w-8 h-8 rounded-full bg-[#EBF1F6] flex items-center justify-center"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+                <button type="button" onclick="${navMonth(-1)}" class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink flex items-center justify-center"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
                 <div class="text-center">
                   <p class="font-bold text-sm text-ink tnums">${THAI_MONTHS_FULL[m]} ${y + 543}</p>
+                  <button type="button" onclick="APP.goTodayAdminCal()" class="text-[11px] font-semibold text-[#3F8897]">กลับวันนี้</button>
                 </div>
-                <div class="flex items-center gap-1">
-                  <button type="button" onclick="APP.goTodayAdminCal()" class="h-8 px-2.5 rounded-full bg-[#EBF1F6] font-bold text-[11px]">วันนี้</button>
-                  <button type="button" onclick="APP.calMonth++;if(APP.calMonth>11){APP.calMonth=0;APP.calYear++;}APP.render();" class="w-8 h-8 rounded-full bg-[#EBF1F6] flex items-center justify-center"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
-                </div>
+                <button type="button" onclick="${navMonth(1)}" class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink flex items-center justify-center"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
               </div>
               <div class="grid grid-cols-7 gap-1 text-center text-[10.5px] font-bold text-muted">
-                ${THAI_WEEKDAYS_SHORT.map(w => `<span>${w}</span>`).join('')}
+                ${THAI_WEEKDAYS_SHORT.map((wd, idx) => `<div class="${idx===0?'text-rose-600':''}">${wd}</div>`).join('')}
               </div>
               <div class="grid grid-cols-7 gap-1">${cells.join('')}</div>
+              <div class="flex items-center justify-center gap-3 pt-1 text-[10.5px] text-muted border-t border-line/60">
+                <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>วันหยุด</span>
+                <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span>วันเปลี่ยนเวร</span>
+                <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500"></span>นอนหอแทน</span>
+              </div>
             </section>
 
-            <section class="soft-card p-4 space-y-2.5">
+            <section class="soft-card p-4 space-y-2">
               <div class="flex items-center justify-between gap-2">
-                <h3 class="font-bold text-sm text-ink">${formatThaiDate(sel, true)}</h3>
-                ${selEv.activeShift ? `<span class="px-2.5 py-0.5 rounded-full bg-[#EDE6FA] text-[#5B21B6] font-bold text-[11px]">เวรหอ: ${esc(selEv.activeShift.teamNo)}</span>` : ''}
+                <p class="font-bold text-sm text-ink tnums">${formatThaiDate(sel, true)}</p>
+                <button type="button" onclick="APP.openHolidayEditSheet(-1,'${sel}')" class="px-2.5 py-1 rounded-full bg-[#EBF1F6] text-ink font-semibold text-[11px]">+ วันหยุดวันนี้</button>
               </div>
-              ${selEv.hols.map(h => `<p class="p-2.5 rounded-xl bg-rose-50 text-rose-800 font-bold">วันหยุด: ${esc(h.label || 'วันหยุด')}</p>`).join('')}
-              ${selEv.shiftStarts.map(sc => `<p class="p-2.5 rounded-xl bg-[#EDE6FA] text-[#5B21B6] font-bold">วันอาทิตย์เปลี่ยนเวร → ${esc(sc.teamNo)} (ตัดรอบ ${this.getCfg().sundayShiftTime || '17:00'} น.)</p>`).join('')}
-              ${selEv.daySubs.map(s => `<p class="p-2.5 rounded-xl bg-amber-50 text-amber-900 font-semibold">นอนหอแทน: ${esc(s.subName)} (หอ${getDorm(s.dormId).short})</p>`).join('')}
-              ${selEv.dayUnlocks.map(u => `<p class="p-2.5 rounded-xl bg-sky-50 text-sky-900 font-semibold">ปลดล็อกย้อนหลัง: ${esc(u.targetLabel)}</p>`).join('')}
-              ${(!selEv.hols.length && !selEv.shiftStarts.length && !selEv.daySubs.length && !selEv.dayUnlocks.length) ? '<p class="text-muted">ไม่มีรายการพิเศษในวันนี้</p>' : ''}
-              <div class="grid grid-cols-3 gap-1.5 pt-1">
-                <button type="button" onclick="APP.openHolidayEditSheet(-1,'${sel}')" class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold">+ วันหยุด</button>
-                <button type="button" onclick="APP.openSubDormSheet();APP.subDormFormDraft.startDate='${sel}';APP.subDormFormDraft.endDate='${sel}';APP.renderSubDormSheet();" class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold">+ นอนหอแทน</button>
-                <button type="button" onclick="APP.openUnlockSheet();APP.unlockFormDraft.date='${sel}';" class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold">+ ปลดล็อก</button>
-              </div>
+              ${selEv.hols.map(h => `<p class="p-2.5 rounded-xl bg-rose-50 text-rose-900 font-semibold">วันหยุด: ${esc(h.label || 'วันหยุดโรงเรียน')}</p>`).join('')}
+              ${selEv.shifts.map(sc => `<p class="p-2.5 rounded-xl bg-amber-50 text-amber-950 font-semibold">วันเปลี่ยนเวร: ขึ้นเวร ${esc(sc.teamNo)} (${formatThaiDate(sc.start)} – ${formatThaiDate(sc.end)})</p>`).join('')}
+              ${selEv.subs.map(s => `<p class="p-2.5 rounded-xl bg-purple-50 text-purple-950 font-semibold">นอนหอแทน: ${esc(s.subName)} → หอ${getDorm(s.dormId).short}</p>`).join('')}
+              ${(!selEv.hols.length && !selEv.shifts.length && !selEv.subs.length) ? '<p class="text-muted text-center py-2">ไม่มีรายการพิเศษในวันนี้</p>' : ''}
             </section>
           </div>
         `;
+      },
+
+      openAdminRosterToolsSheet(mode = 'generate') {
+        const rd = this.rosterDraft || createDefaultRoster();
+        const dm = getDorm(this.rosterDormId);
+        const dormTeams = (rd.teams && rd.teams[dm.id]) || createDefaultRoster().teams[dm.id];
+        const teamKeys = Object.keys(dormTeams);
+        const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
+        const isGen = mode === 'generate';
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+            <h3 class="plp-t-section text-ink">${isGen ? `สร้างรอบเวรทั้งภาคเรียน (วน ${teamKeys.length} ชุด)` : 'ทดสอบวันอาทิตย์เปลี่ยนเวร'}</h3>
+            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+          <div class="p-4 space-y-3 text-xs sheet-safe-pb">
+            ${isGen ? `
+              <p class="text-muted leading-relaxed">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร <span class="tnums">${esc(cut)}</span> น.)</p>
+              <div class="grid grid-cols-2 gap-2">
+                <div class="plp-field"><label class="plp-label">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="plp-input !min-h-[40px]" /></div>
+                <div class="plp-field"><label class="plp-label">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="plp-input !min-h-[40px]" /></div>
+                <div class="plp-field"><label class="plp-label">ชุดเริ่มต้น</label><select id="genFirstTeam" class="plp-select !min-h-[40px]">${teamKeys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
+                <div class="plp-field"><label class="plp-label">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" inputmode="numeric" value="2" class="plp-input !min-h-[40px] tnums" /></div>
+              </div>
+              <button type="button" onclick="APP.requestGenerateFullTermRoster()" class="plp-btn plp-btn-primary w-full">สร้างตารางเวรทั้งภาคเรียน</button>
+            ` : `
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-muted">จำลองเวลาวันอาทิตย์เพื่อตรวจสิทธิ์รับเข้า–ส่งออก</p>
+                <span class="plp-badge plp-badge-neutral tnums shrink-0">ตัด ${esc(cut)} น.</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="simBtnBefore" type="button" onclick="APP.setSimSundayClockSheet('15:30')" class="h-10 rounded-2xl font-bold transition"></button>
+                <button id="simBtnAfter" type="button" onclick="APP.setSimSundayClockSheet('17:30')" class="h-10 rounded-2xl font-bold transition"></button>
+              </div>
+              <div id="simSundayResultBox" class="p-3.5 rounded-2xl bg-[#F2F7FD] text-ink leading-relaxed"></div>
+            `}
+          </div>
+        `, false, false, false);
+
+        if (!isGen) this.setSimSundayClockSheet(this.simSundayClock || '15:30');
+      },
+
+      setSimSundayClockSheet(hhmm) {
+        this.simSundayClock = hhmm;
+        const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
+        const isAfterCut = hhmm >= cut;
+        const b1 = document.getElementById('simBtnBefore');
+        const b2 = document.getElementById('simBtnAfter');
+        const box = document.getElementById('simSundayResultBox');
+        if (b1) {
+          b1.textContent = 'เวลา 15:30 น.';
+          b1.className = `h-10 rounded-2xl font-bold transition ${!isAfterCut ? 'bg-amber-600 text-white' : 'bg-[#EBF1F6] text-ink'}`;
+        }
+        if (b2) {
+          b2.textContent = 'เวลา 17:30 น.';
+          b2.className = `h-10 rounded-2xl font-bold transition ${isAfterCut ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}`;
+        }
+        if (box) {
+          box.innerHTML = `เวลา <b class="tnums">${esc(hhmm)} น.</b> งานรับเข้า–ส่งออกเป็นสิทธิ์ของ <b class="${isAfterCut ? 'text-indigo-700' : 'text-amber-700'}">${isAfterCut ? 'ชุดขึ้นเวรใหม่' : 'ชุดลงเวรเดิม'}</b>`;
+        }
+      },
+
+     dailyDutyEditTab: '1',
+      dailyDutyDraft: null,
+
+      openDailyDutyRosterSheet() {
+        const base = this.rosterDraft?.dailyDuty || this.roster?.dailyDuty || createDefaultDailyDutyRoster();
+        this.dailyDutyDraft = JSON.parse(JSON.stringify(base));
+        if (!this.dailyDutyDraft.teams) this.dailyDutyDraft.teams = createDefaultDailyDutyRoster().teams;
+        if (!this.dailyDutyDraft.overrides) this.dailyDutyDraft.overrides = {};
+        for (let i = 1; i <= 9; i++) {
+          if (!Array.isArray(this.dailyDutyDraft.teams[String(i)]) || !this.dailyDutyDraft.teams[String(i)].length) {
+            this.dailyDutyDraft.teams[String(i)] = [{ name: '', particle: 'ค่ะ' }];
+          }
+        }
+        this.renderDailyDutyRosterSheet();
+      },
+
+      addDailyDutyMember(tStr) {
+        this.dailyDutyDraft.teams[tStr].push({ name: '', particle: 'ค่ะ' });
+        this.sheetDirty = true;
+        this.renderDailyDutyRosterSheet();
+      },
+
+      removeDailyDutyMember(tStr, idx) {
+        const arr = this.dailyDutyDraft.teams[tStr];
+        if (!arr || arr.length <= 1) return this.toast('ต้องมีอย่างน้อย 1 ช่องชื่อครูค่ะ', 'info');
+        arr.splice(idx, 1);
+        this.sheetDirty = true;
+        this.renderDailyDutyRosterSheet();
+      },
+
+      updateDailyDutyMember(tStr, idx, field, val) {
+        this.dailyDutyDraft.teams[tStr][idx][field] = val;
+        if (field === 'name') {
+          const hit = (this.staffDirectory?.staff || []).find(s => s.name === val.trim());
+          if (hit?.particle) this.dailyDutyDraft.teams[tStr][idx].particle = hit.particle;
+        }
+        this.sheetDirty = true;
+      },
+
+      addDailyDutyOverride() {
+        const dt = document.getElementById('ddOverrideDate')?.value;
+        const tm = parseInt(document.getElementById('ddOverrideTeam')?.value, 10);
+        if (!dt || isNaN(tm)) return this.toast('กรุณาเลือกวันที่และชุดเวรค่ะ', 'error');
+        this.dailyDutyDraft.overrides[dt] = tm;
+        this.sheetDirty = true;
+        this.renderDailyDutyRosterSheet();
+      },
+
+      removeDailyDutyOverride(dt) {
+        delete this.dailyDutyDraft.overrides[dt];
+        this.sheetDirty = true;
+        this.renderDailyDutyRosterSheet();
+      },
+
+      renderDailyDutyRosterSheet() {
+        const d = this.dailyDutyDraft;
+        const tStr = String(this.dailyDutyEditTab || '1');
+        const members = d.teams[tStr] || [];
+        const previewToday = resolveDailyDutyTeam({ dailyDuty: d }, todayISO(), nowHHMM(), this.getCfg());
+        const overrides = Object.entries(d.overrides || {}).sort((a, b) => a[0].localeCompare(b[0]));
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="plp-t-section text-ink truncate">เวรประจำวัน 9 ชุด (แบบ A)</h3>
+              <p class="text-xs text-muted tnums">วน 1→9 ต่อเนื่องทุกวัน · ${esc(previewToday.startTime)}–${esc(previewToday.endTime)} น.</p>
+            </div>
+            <button type="button" onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+
+          <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+            <div class="p-3.5 rounded-2xl bg-[#E6F1F4] space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <p class="font-bold text-ink">1. กำหนดวันตั้งต้นวงรอบ</p>
+                <span class="plp-badge !bg-white !text-[#203A3C] tnums">วันนี้ = ${esc(previewToday.teamLabel)}</span>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[11px] text-muted block mb-1">วันที่ตั้งต้น</label>
+                  <input type="date" value="${esc(d.anchorDate)}" onchange="APP.dailyDutyDraft.anchorDate=this.value;APP.sheetDirty=true;APP.renderDailyDutyRosterSheet();" class="w-full h-10 bg-white rounded-xl px-2.5 font-bold outline-none" />
+                </div>
+                <div>
+                  <label class="text-[11px] text-muted block mb-1">ชุดเวรของวันนั้น</label>
+                  <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.sheetDirty=true;APP.renderDailyDutyRosterSheet();" class="w-full h-10 bg-white rounded-xl px-2.5 font-bold outline-none">
+                    ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="space-y-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <p class="font-bold text-ink">2. รายชื่อครูเวรแต่ละชุด</p>
+                <button type="button" onclick="APP.addDailyDutyMember('${tStr}')" class="px-2.5 py-1 rounded-full bg-[#203A3C] text-white font-bold text-[11px]">+ เพิ่มคน</button>
+              </div>
+              <div class="grid grid-cols-9 gap-1">
+                ${[1,2,3,4,5,6,7,8,9].map(n => {
+                  const on = String(n) === tStr;
+                  const cnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
+                  return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.renderDailyDutyRosterSheet();" class="py-1.5 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${cnt}</span></button>`;
+                }).join('')}
+              </div>
+              <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
+                <p class="font-bold text-ink">สมาชิกชุดที่ ${tStr}</p>
+                ${members.map((m, idx) => `
+                  <div class="flex gap-1.5">
+                    <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateDailyDutyMember('${tStr}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx + 1}" class="flex-1 h-9 bg-white rounded-xl px-2.5 text-sm outline-none" />
+                    <select onchange="APP.updateDailyDutyMember('${tStr}',${idx},'particle',this.value)" class="h-9 bg-white rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                    ${members.length > 1 ? `<button type="button" onclick="APP.removeDailyDutyMember('${tStr}',${idx})" class="w-8 h-9 rounded-xl bg-white text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-amber-50/75 space-y-2.5">
+              <p class="font-bold text-amber-950">3. สลับชุดเวรเฉพาะวัน (กรณีพิเศษ)</p>
+              <div class="flex gap-1.5">
+                <input id="ddOverrideDate" type="date" value="${todayISO()}" class="flex-1 h-9 bg-white rounded-xl px-2 font-semibold outline-none" />
+                <select id="ddOverrideTeam" class="h-9 bg-white rounded-xl px-2 font-bold outline-none">${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
+                <button type="button" onclick="APP.addDailyDutyOverride()" class="px-3 h-9 rounded-xl bg-amber-600 text-white font-bold">เพิ่ม</button>
+              </div>
+              ${overrides.length ? `
+                <div class="space-y-1">
+                  ${overrides.map(([dt, tm]) => `
+                    <div class="flex items-center justify-between bg-white rounded-xl px-3 py-2">
+                      <span class="font-semibold text-ink tnums">${formatThaiDate(dt)} → <b>ชุดที่ ${tm}</b></span>
+                      <button type="button" onclick="APP.removeDailyDutyOverride('${dt}')" class="text-rose-600 font-bold">ลบ</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : '<p class="text-[11px] text-amber-900/70">ยังไม่มีรายการสลับชุดเฉพาะวัน</p>'}
+            </div>
+          </div>
+
+          <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+            <button type="button" onclick="APP.saveDailyDutyRoster(this)" class="plp-btn plp-btn-primary w-full">บันทึกเวรประจำวัน 9 ชุด</button>
+          </div>
+        `, false, true, true);
+      },
+
+      async saveDailyDutyRoster(btnEl) {
+        if (!this.dailyDutyDraft) return;
+        const run = async () => {
+          if (!this.rosterDraft) this.rosterDraft = createDefaultRoster();
+          this.rosterDraft.dailyDuty = JSON.parse(JSON.stringify(this.dailyDutyDraft));
+          await FB.saveDocMerge(['config', 'roster'], { dailyDuty: this.rosterDraft.dailyDuty });
+          await FB.logAudit(`บันทึกตารางเวรประจำวัน 9 ชุด (ตั้งต้น ${formatThaiDate(this.dailyDutyDraft.anchorDate)} = ชุดที่ ${this.dailyDutyDraft.anchorTeam})`);
+          this.closeSheet(true);
+          this.toast('บันทึกเวรประจำวัน 9 ชุดเรียบร้อยแล้วค่ะ', 'success');
+        };
+        if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังบันทึก...');
+        else await run();
       },
 
       renderAdminRosterManage(root) {
@@ -2273,23 +2516,33 @@
         const dm = getDorm(this.rosterDormId);
         const dormTeams = (rd.teams && rd.teams[dm.id]) || createDefaultRoster().teams[dm.id];
         const teamKeys = Object.keys(dormTeams);
-        const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
-        const isAfterCut = this.simSundayClock >= cut;
         const activeSubs = (rd.substitutions || []).filter(s => s.active !== false);
 
         root.innerHTML = `
           <div class="space-y-4 text-xs">
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="APP.openAdminRosterToolsSheet('generate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="calendar-plus" class="w-3.5 h-3.5 text-[#3F8897]"></i> สร้างรอบเวรทั้งเทอม
+              </button>
+              <button type="button" onclick="APP.openAdminRosterToolsSheet('simulate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="clock" class="w-3.5 h-3.5 text-amber-600"></i> ทดสอบเปลี่ยนเวร
+              </button>
+            </div>
+              <button type="button" onclick="APP.openDailyDutyRosterSheet()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition">
+              <i data-lucide="shield-check" class="w-4 h-4 text-[#CDE59F]"></i> จัดการเวรประจำวัน 9 ชุด (วนต่อเนื่องไม่เว้นวันหยุด)
+            </button>
+
+            <section class="soft-card p-4 space-y-3">
               <div class="flex items-start justify-between gap-2">
                 <div>
-                  <h2 class="font-display font-bold text-sm text-ink">ชุดเวรครูหอนอน (ปรับจำนวนชุดและคนได้อิสระ)</h2>
+                  <h2 class="plp-t-card text-ink">ชุดเวรครูหอนอน (ปรับจำนวนชุดและคนได้อิสระ)</h2>
                   <p class="text-muted mt-0.5">พิมพ์ชื่อเพื่อเลือกจากทำเนียบครู (รองรับ 2–6+ ชุด และกี่คนต่อชุดก็ได้)</p>
                 </div>
-                <button onclick="APP.addRosterTeam('${dm.id}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ เพิ่มชุด</button>
+                <button type="button" onclick="APP.addRosterTeam('${dm.id}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ เพิ่มชุด</button>
               </div>
 
               <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-                ${DORMS.map(d => `<button onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-xl font-semibold border" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
+                ${DORMS.map(d => `<button type="button" onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-full font-semibold border" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
               </div>
 
               <div class="space-y-2.5">
@@ -2314,80 +2567,52 @@
               </div>
             </section>
 
-            <section class="bg-purple-50/70 border border-purple-200 rounded-3xl p-4 shadow-card space-y-3">
+            <section class="soft-card p-4 bg-purple-50/70 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
-                  <h2 class="font-display font-bold text-sm text-purple-950">ครูนอนหอแทน (${activeSubs.length})</h2>
+                  <h2 class="plp-t-card text-purple-950 tnums">ครูนอนหอแทน (${activeSubs.length})</h2>
                   <p class="text-purple-900/80">เปิดสิทธิ์ชั่วคราวให้ครูที่มาอยู่หอแทน หมดอายุอัตโนมัติเมื่อครบกำหนด</p>
                 </div>
-                <button onclick="APP.openSubDormSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 text-white font-semibold">+ นอนหอแทน</button>
+                <button type="button" onclick="APP.openSubDormSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 text-white font-semibold">+ นอนหอแทน</button>
               </div>
               <div class="space-y-1.5">
                 ${activeSubs.map(s => `
-                  <div class="p-3 rounded-2xl bg-white border border-purple-200 flex items-center justify-between gap-2">
+                  <div class="p-3 rounded-2xl bg-white flex items-center justify-between gap-2">
                     <div class="min-w-0">
                       <p class="font-bold text-ink truncate">${esc(s.subName)} → หอ${getDorm(s.dormId).short}</p>
-                      <p class="text-muted">${formatThaiDate(s.startDate)} – ${formatThaiDate(s.endDate)} ${s.replacingName ? `· แทน ${esc(s.replacingName)}` : ''}</p>
+                      <p class="text-muted tnums">${formatThaiDate(s.startDate)} – ${formatThaiDate(s.endDate)} ${s.replacingName ? `· แทน ${esc(s.replacingName)}` : ''}</p>
                     </div>
-                    <button onclick="APP.revokeSubDorm('${esc(s.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">ยกเลิก</button>
+                    <button type="button" onclick="APP.revokeSubDorm('${esc(s.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">ยกเลิก</button>
                   </div>
                 `).join('') || '<p class="text-center text-purple-900/70 py-2">ยังไม่มีรายการครูนอนหอแทนในช่วงนี้</p>'}
               </div>
             </section>
 
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
-              <div>
-                <h2 class="font-display font-bold text-sm text-ink">สร้างรอบเวรทั้งภาคเรียนอัตโนมัติ (วน ${teamKeys.length} ชุด)</h2>
-                <p class="text-muted mt-0.5">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร ${cut} น.)</p>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <div><label class="text-muted block mb-1">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
-                <div><label class="text-muted block mb-1">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
-                <div><label class="text-muted block mb-1">ชุดเริ่มต้น</label><select id="genFirstTeam" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none">${teamKeys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
-                <div><label class="text-muted block mb-1">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" value="2" class="w-full h-10 bg-canvas border border-line rounded-xl px-3 outline-none" /></div>
-              </div>
-              <button onclick="APP.requestGenerateFullTermRoster()" class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">สร้างตารางเวรทั้งภาคเรียน</button>
-            </section>
-
-            <section class="bg-indigo-50/70 border border-indigo-200 rounded-3xl p-4 space-y-2.5">
-              <div class="flex items-center justify-between gap-2">
-                <p class="font-display font-bold text-sm text-indigo-950">ทดสอบวันอาทิตย์เปลี่ยนเวร</p>
-                <span class="px-2 py-0.5 rounded-lg bg-white text-indigo-800 font-bold">ตัด ${cut} น.</span>
-              </div>
-              <div class="grid grid-cols-2 gap-2">
-                <button onclick="APP.simSundayClock='15:30';APP.render();" class="h-9 rounded-xl font-semibold border ${!isAfterCut ? 'bg-amber-600 text-white border-transparent' : 'bg-white text-ink border-indigo-200'}">เวลา 15:30 น.</button>
-                <button onclick="APP.simSundayClock='17:30';APP.render();" class="h-9 rounded-xl font-semibold border ${isAfterCut ? 'bg-indigo-700 text-white border-transparent' : 'bg-white text-ink border-indigo-200'}">เวลา 17:30 น.</button>
-              </div>
-              <p class="bg-white rounded-xl p-2.5 border border-indigo-100 text-ink">
-                เวลา ${this.simSundayClock} น. งานรับเข้า–ส่งออกเป็นสิทธิ์ของ <b class="${isAfterCut ? 'text-indigo-700' : 'text-amber-700'}">${isAfterCut ? 'ชุดขึ้นเวรใหม่' : 'ชุดลงเวรเดิม'}</b>
-              </p>
-            </section>
-
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+            <section class="soft-card p-4 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <div>
-                  <h3 class="font-display font-bold text-sm text-ink">แก้ไขตารางเวรที่สร้างแล้ว (${(rd.schedule || []).length} รอบ)</h3>
+                  <h3 class="plp-t-card text-ink tnums">แก้ไขตารางเวรที่สร้างแล้ว (${(rd.schedule || []).length} รอบ)</h3>
                   <p class="text-muted">แก้ช่วงวันที่ สลับชุดเวร หรือเพิ่ม/ลบรอบเฉพาะกิจได้ทันที</p>
                 </div>
-                <button onclick="APP.addOneRosterRow()" class="shrink-0 px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold text-ink">+ เพิ่มรอบ</button>
+                <button type="button" onclick="APP.addOneRosterRow()" class="shrink-0 px-3 py-1.5 rounded-xl bg-[#EBF1F6] font-semibold text-ink">+ เพิ่มรอบ</button>
               </div>
 
               <div class="space-y-2.5">
                 ${(rd.schedule || []).map((sc, idx) => `
-                  <div class="p-3 rounded-2xl bg-canvas border border-line space-y-2">
+                  <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="font-display font-bold text-ink">รอบที่ ${idx + 1}</span>
+                      <span class="font-display font-bold text-ink tnums">รอบที่ ${idx + 1}</span>
                       <div class="flex items-center gap-1.5">
-                        <select onchange="APP.rosterDraft.schedule[${idx}].teamNo=this.value;APP.markRosterDirty();" class="bg-white border border-line rounded-xl px-2.5 py-1 font-bold text-ink outline-none">
+                        <select onchange="APP.rosterDraft.schedule[${idx}].teamNo=this.value;APP.markRosterDirty();" class="bg-white rounded-xl px-2.5 py-1 font-bold text-ink outline-none">
                           ${[...new Set([...teamKeys, sc.teamNo])].map(t => `<option value="${esc(t)}" ${sc.teamNo === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
                         </select>
-                        <button onclick="APP.removeRosterRow(${idx})" class="w-8 h-8 rounded-xl bg-white border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                        <button type="button" onclick="APP.removeRosterRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                       </div>
                     </div>
                     <div class="flex items-center gap-1.5">
-                      <input type="date" value="${sc.start}" onchange="APP.rosterDraft.schedule[${idx}].start=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white border border-line rounded-xl px-2 outline-none" />
+                      <input type="date" value="${sc.start}" onchange="APP.rosterDraft.schedule[${idx}].start=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white rounded-xl px-2 outline-none" />
                       <span class="text-muted shrink-0">เย็น →</span>
-                      <input type="date" value="${sc.end}" onchange="APP.rosterDraft.schedule[${idx}].end=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white border border-line rounded-xl px-2 outline-none" />
+                      <input type="date" value="${sc.end}" onchange="APP.rosterDraft.schedule[${idx}].end=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white rounded-xl px-2 outline-none" />
                       <span class="text-muted shrink-0">เช้า</span>
                     </div>
                   </div>
@@ -2397,7 +2622,8 @@
           </div>
         `;
       },
-/* ======================================================================
+
+      /* ======================================================================
        * แท็บ 3: บุคลากร (จัดกลุ่มตามตำแหน่ง + รออนุมัติคำขอ + คนไม่มีอีเมล) & ซิงก์ชีต
        * ====================================================================== */
       getBridgeInputs() {
@@ -2449,7 +2675,6 @@
         finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
       },
 
-      /* --- ซิงก์บุคลากรสองทางกับแท็บ StaffData --- */
       diffStaffRecords(sheetRec, sysRec) {
         const normRoles = (arr) => [...new Set((arr || ['general']).filter(Boolean))].sort().join(',');
         const sRoles = normRoles(sheetRec.roles);
@@ -2639,7 +2864,7 @@
               <button onclick="APP.closeSheet(true)" class="px-4 h-12 rounded-2xl bg-canvas border border-line font-semibold">ยกเลิก</button>
               <button id="btnCommitStaffImport" onclick="APP.commitStaffImport()" class="flex-1 h-12 rounded-2xl bg-emerald-600 text-white font-display font-bold text-xs">ยืนยันซิงก์</button>
             </div>
-          `, false, true);
+          `, false, true, false);
           this.updateStaffImportSummaryLabel();
         } catch (err) { this.toast(`ดึงข้อมูล StaffData ไม่สำเร็จ: ${err.message}`, 'error'); }
         finally { this.syncBusy = false; this.hideLoadingOverlay(); this.render(); }
@@ -2840,7 +3065,7 @@
                 </div>
                 <input id="selLinkNoEmail" type="hidden" value="${esc(autoMatch ? autoMatch.name : '')}" />
                 <p id="selLinkNoEmailBadge" class="text-[11px] font-semibold ${autoMatch ? 'text-emerald-700' : 'text-muted'}">${autoMatch ? `เลือกผูกกับ: ${esc(autoMatch.name)}` : 'ยังไม่ผูก (สร้างเป็นบุคลากรใหม่)'}</p>
-                <input type="text" oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('[data-noemail-opt]').forEach(el=>{el.style.display=(!q||(el.getAttribute('data-hay')||'').includes(q))?'':'none';});" placeholder="พิมพ์ค้นหาชื่อครูที่ยังไม่ผูกอีเมล..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
+                <input type="text" data-no-dirty oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('[data-noemail-opt]').forEach(el=>{el.style.display=(!q||(el.getAttribute('data-hay')||'').includes(q))?'':'none';});" placeholder="พิมพ์ค้นหาชื่อครูที่ยังไม่ผูกอีเมล..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
                 <div class="max-h-36 overflow-y-auto space-y-1">
                   ${noEmailList.map(x => {
                     const rolesLbl = (x.roles || []).map(r => getRoleMeta(r).label).join(', ');
@@ -2886,7 +3111,7 @@
             <button type="button" onclick="APP.doRejectProfileRequest('${esc(req.id)}')" class="flex-1 h-11 rounded-2xl bg-rose-50 text-rose-700 font-bold text-sm">ไม่อนุมัติ</button>
             <button type="button" onclick="APP.doApproveProfileRequest('${esc(req.id)}')" class="flex-[1.5] h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm">${approveBtnText}</button>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       selectLinkNoEmail(name) {
@@ -3156,7 +3381,7 @@
                 <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ซิงก์ชีต & ดูแลระบบ</button>
               </div>
 
-              <section class="bg-white rounded-3xl border ${isConnected ? 'border-emerald-200' : 'border-amber-300'} p-4 shadow-card space-y-3">
+              <section class="soft-card p-4 space-y-3">
                 <div class="flex items-start justify-between gap-2">
                   <div>
                     <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold text-[11px] ${isConnected ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-900 border border-amber-200'}">
@@ -3168,7 +3393,7 @@
                 </div>
 
                 <div class="grid grid-cols-2 gap-2">
-                  <button onclick="APP.openAdminManualSheet()" class="h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 shadow-2xs active:scale-[0.98] transition">
+                  <button onclick="APP.openAdminManualSheet()" class="h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
                     <i data-lucide="book-open-check" class="w-4 h-4"></i> คู่มือดูแลระบบ (PDF)
                   </button>
                   <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
@@ -3196,37 +3421,37 @@
                 </div>
               </section>
 
-              <section class="bg-white rounded-3xl border border-sky-200/80 p-4 shadow-card space-y-3.5">
+              <section class="soft-card p-4 space-y-3.5">
                 <div class="flex items-center gap-2">
                   <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
                   <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดภาคเรียน</h2>
                 </div>
 
-                <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
+                <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
                   <div>
                     <h3 class="font-display font-bold text-sm text-ink">1. อัปเดตรายชื่อนักเรียน รูปถ่าย ยา และน้ำหนักตัว</h3>
                     <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> มีนักเรียนย้ายเข้า–ออก, เปลี่ยนยาประจำตัว หรือแก้ข้อมูลในชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันที (ปกติระบบซิงก์อัตโนมัติใน 3–5 นาที)</p>
                   </div>
                   ${this.syncMeta ? `
-                    <div class="bg-emerald-50/80 border border-emerald-200 rounded-xl p-2.5 text-emerald-950 space-y-0.5 tnums">
+                    <div class="bg-emerald-50/80 rounded-xl p-2.5 text-emerald-950 space-y-0.5 tnums">
                       <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
                       <p class="text-[10.5px] text-emerald-900">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
                     </div>
                   ` : ''}
-                  <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm shadow-2xs active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
+                  <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
                 </div>
 
-                <div class="p-3.5 rounded-2xl bg-canvas/80 border border-line space-y-2.5">
+                <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
                   <div>
                     <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์รายชื่อครูและสิทธิ์ใช้งาน (สองทาง)</h3>
                     <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> เพิ่มหรือแก้ไขชื่อครูหลายๆ คนพร้อมกันในชีต <code>StaffData</code> (หากแก้ทีละคนในแอป ระบบส่งลงชีตให้อัตโนมัติอยู่แล้ว)</p>
                   </div>
                   <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs active:scale-[0.98] transition">ดึงรายชื่อครูจากชีต (ตรวจเทียบก่อนนำเข้า)</button>
-                  <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white border border-line font-semibold text-ink">ส่งรายชื่อครูทั้งหมดจากแอปไปสำรองในชีต</button>
+                  <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white font-semibold text-ink">ส่งรายชื่อครูทั้งหมดจากแอปไปสำรองในชีต</button>
                 </div>
               </section>
 
-              <section class="bg-amber-50/50 rounded-3xl border border-amber-200 p-4 shadow-card space-y-3">
+              <section class="soft-card p-4 bg-amber-50/50 space-y-3">
                 <button type="button" onclick="APP.syncZonesOpen.repair=!APP.syncZonesOpen.repair;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
                   <div>
                     <div class="flex items-center gap-2">
@@ -3242,16 +3467,16 @@
                   <div class="space-y-3 pt-2 border-t border-amber-200/70">
                     <button onclick="APP.syncInfirmaryByMode('today')" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs">ดึงข้อมูลเรือนพยาบาลเฉพาะวันนี้ (เร็ว & ประหยัดสุด)</button>
 
-                    <div class="p-3 rounded-2xl bg-white border border-line space-y-2">
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
                       <p class="font-semibold text-ink">ดึงข้อมูลเรือนพยาบาลเจาะจงช่วงวันที่</p>
                       <div class="grid grid-cols-2 gap-2">
-                        <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 outline-none" />
-                        <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-canvas border border-line rounded-xl px-2 outline-none" />
+                        <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
+                        <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
                       </div>
-                      <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-canvas border border-line font-semibold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
+                      <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-canvas font-semibold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
                     </div>
 
-                    <div class="p-3 rounded-2xl bg-white border border-emerald-200 space-y-2">
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
                       <p class="font-semibold text-emerald-950">คำนวณสรุปกราฟสถิติรายเดือนใหม่ทั้งหมด</p>
                       <p class="text-muted leading-snug">กดเมื่อพบว่าตัวเลขบนกราฟไม่ตรงกับจำนวนเคสจริง (ช่วยลดโควตา Firebase Reads ได้ถึง 95%)</p>
                       <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-600 text-white font-display font-bold text-xs">สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</button>
@@ -3260,7 +3485,7 @@
                 ` : ''}
               </section>
 
-              <section class="bg-rose-50/50 rounded-3xl border border-rose-200 p-4 shadow-card space-y-3">
+              <section class="soft-card p-4 bg-rose-50/50 space-y-3">
                 <button type="button" onclick="APP.syncZonesOpen.danger=!APP.syncZonesOpen.danger;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
                   <div>
                     <div class="flex items-center gap-2">
@@ -3274,19 +3499,19 @@
 
                 ${z.danger ? `
                   <div class="space-y-3 pt-2 border-t border-rose-200/70">
-                    <div class="p-3 rounded-2xl bg-white border border-rose-200 space-y-2">
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
                       <p class="font-display font-bold text-sm text-rose-900">0. รีเซตข้อมูลแบบคัสตอม (Custom Reset)</p>
-                      <p class="text-muted leading-snug">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะรายการที่ต้องการได้อย่างละเอียด (เหมาะสำหรับช่วงทดลองระบบหรือแก้ไขข้อมูลที่กรอกผิด)</p>
+                      <p class="text-muted leading-snug">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะรายการที่ต้องการได้อย่างละเอียด</p>
                       <button type="button" onclick="APP.openCustomResetSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือรีเซตข้อมูลแบบคัสตอม</button>
                     </div>
 
-                    <div class="p-3 rounded-2xl bg-white border border-rose-200 space-y-2">
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
                       <p class="font-display font-bold text-sm text-rose-900">1. ปิดปีการศึกษา & ล้างข้อมูลรายวันปีเก่า (Year-End Archive)</p>
-                      <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าเพื่อให้ระบบเบาและอยู่แผนฟรีตลอดไป โดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
+                      <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าโดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
                       <button onclick="APP.openYearEndArchiveSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือปิดปีการศึกษา</button>
                     </div>
 
-                    <div class="p-3 rounded-2xl bg-white border border-amber-200 space-y-2">
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
                       <p class="font-semibold text-amber-950">2. นำเข้าประวัติเรือนพยาบาลย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว)</p>
                       <p class="text-muted leading-snug">อ่านทุกแถวจากแท็บเดิมและแท็บ App มาใส่ในระบบ (ใช้เฉพาะตอนติดตั้งครั้งแรกหรือหลังล้างข้อมูล)</p>
                       <button onclick="APP.syncInfirmaryByMode('all')" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold text-xs">ยืนยันนำเข้าประวัติทั้งหมด</button>
@@ -3327,12 +3552,12 @@
             </div>
 
             ${this.profileRequests.length ? `
-              <section class="bg-amber-50 border-2 border-amber-300 rounded-3xl p-4 space-y-2.5 shadow-card">
+              <section class="soft-card plp-elevated bg-amber-50 p-4 space-y-2.5">
                 <h2 class="font-display font-bold text-sm text-amber-950 flex items-center gap-1.5">
                   <i data-lucide="bell-ring" class="w-4 h-4 text-amber-700"></i> คำขอแก้ไขข้อมูลรออนุมัติ (${this.profileRequests.length})
                 </h2>
                 ${this.profileRequests.map(req => `
-                  <div class="bg-white rounded-2xl p-3 border border-amber-200 flex items-center justify-between gap-2">
+                  <div class="bg-white rounded-2xl p-3 flex items-center justify-between gap-2">
                     <div class="min-w-0">
                       <p class="font-bold text-sm text-ink truncate">${esc(req.currentName || req.requesterEmail)}</p>
                       <p class="text-amber-800 truncate">${req.requestType==='SUB_DORM' ? `ขอนอนหอแทน: หอ${getDorm(req.requestedDormId).short} (${formatThaiDate(req.startDate)}–${formatThaiDate(req.endDate)})` : req.requestType==='NEW_ACCESS' ? `ขอสิทธิ์ใหม่: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}` : `ขอแก้เป็น: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`}</p>
@@ -3345,15 +3570,16 @@
 
             <div class="grid grid-cols-2 gap-2">
               <button type="button" onclick="APP.openStaffSheet(null)" class="h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs">+ เพิ่มบุคลากร</button>
-              <button type="button" onclick="APP.toggleBatchEditMode()" class="h-11 rounded-2xl font-bold text-xs transition ${this.batchEditMode ? 'bg-amber-600 text-white' : 'bg-white text-ink shadow-2xs'}">${this.batchEditMode ? 'ออกจากแก้ไขหลายคน' : 'แก้ไขหลายคน (Batch)'}</button>
+              <button type="button" onclick="APP.toggleBatchEditMode()" class="h-11 rounded-2xl font-bold text-xs transition ${this.batchEditMode ? 'bg-amber-600 text-white' : 'bg-white text-ink'}">${this.batchEditMode ? 'ออกจากแก้ไขหลายคน' : 'แก้ไขหลายคน (Batch)'}</button>
             </div>
 
             <div class="flex items-center gap-2">
-              <div class="relative flex-1">
-                <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-                <input type="text" value="${esc(this.staffSearch)}" oninput="APP.filterStaffDomList(this.value)" placeholder="ค้นหาชื่อครู อีเมล หรือตำแหน่ง..." class="w-full h-11 bg-white border border-line rounded-2xl pl-10 pr-4 text-sm outline-none" />
+              <div class="plp-search-wrap flex-1">
+                <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                <input id="adminStaffSearchInp" type="search" value="${esc(this.staffSearch)}" oninput="const cb=document.getElementById('adminStaffSearchClr');if(cb)cb.classList.toggle('hidden',!this.value);APP.filterStaffDomList(this.value)" placeholder="ค้นหาชื่อครู อีเมล หรือตำแหน่ง..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-10 text-sm outline-none" />
+                <button id="adminStaffSearchClr" type="button" aria-label="ล้างคำค้นหา" onclick="const i=document.getElementById('adminStaffSearchInp');if(i){i.value='';i.dispatchEvent(new Event('input'));i.focus();}" class="plp-search-clear ${this.staffSearch ? '' : 'hidden'}">×</button>
               </div>
-              <button onclick="APP.staffViewMode=APP.staffViewMode==='grouped'?'all':'grouped';APP.render();" class="shrink-0 h-11 px-3 rounded-2xl bg-white border border-line font-semibold text-ink">
+              <button onclick="APP.staffViewMode=APP.staffViewMode==='grouped'?'all':'grouped';APP.render();" class="shrink-0 h-11 px-3 rounded-2xl bg-white font-semibold text-ink">
                 ${this.staffViewMode === 'grouped' ? 'ดูรวม' : 'จัดกลุ่ม'}
               </button>
             </div>
@@ -3406,20 +3632,20 @@
               ${this.staffViewMode === 'grouped' ? groups.map(g => {
                 const collapsed = Boolean(this.collapsedGroups[g.key]);
                 return `
-                  <div class="bg-white rounded-3xl border border-line overflow-hidden shadow-card">
-                    <button type="button" onclick="APP.collapsedGroups['${g.key}']=!APP.collapsedGroups['${g.key}'];APP.render();" class="w-full px-4 py-3 flex items-center justify-between text-left bg-canvas/70 border-b border-line/70">
+                  <div class="soft-card overflow-hidden">
+                    <button type="button" onclick="APP.collapsedGroups['${g.key}']=!APP.collapsedGroups['${g.key}'];APP.render();" class="w-full px-4 py-3 flex items-center justify-between text-left bg-[#EBF1F6]/70">
                       <div class="flex items-center gap-2 min-w-0">
                         <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.color};"></span>
                         <span class="font-display font-bold text-sm text-ink truncate">${esc(g.label)}</span>
-                        <span class="px-2 py-0.5 rounded-full bg-white border border-line text-[11px] font-bold text-muted tnums">${g.items.length}</span>
+                        <span class="px-2 py-0.5 rounded-full bg-white text-[11px] font-bold text-muted tnums">${g.items.length}</span>
                       </div>
                       <i data-lucide="${collapsed ? 'chevron-down' : 'chevron-up'}" class="w-4 h-4 text-muted shrink-0"></i>
                     </button>
-                    ${!collapsed ? `<div class="divide-y divide-line">${g.items.map(u => this.renderStaffRowCard(u, Boolean(g.isNoEmail))).join('')}</div>` : ''}
+                    ${!collapsed ? `<div class="divide-y divide-line/60">${g.items.map(u => this.renderStaffRowCard(u, Boolean(g.isNoEmail))).join('')}</div>` : ''}
                   </div>
                 `;
               }).join('') : `
-                <div class="bg-white rounded-3xl border border-line divide-y divide-line overflow-hidden shadow-card">
+                <div class="soft-card divide-y divide-line/60 overflow-hidden">
                   ${this.staffList.map(u => this.renderStaffRowCard(u, false)).join('')}
                   ${noEmailList.map(u => this.renderStaffRowCard(u, true)).join('')}
                 </div>
@@ -3483,7 +3709,7 @@
               <h3 class="font-display font-bold text-base">${d.isEdit ? 'แก้ไขข้อมูลบุคลากร' : 'เพิ่มบุคลากรและกำหนดตำแหน่ง'}</h3>
               <p class="text-xs text-muted">เว้นว่างอีเมลได้หากต้องการเพิ่มเฉพาะรายชื่อเข้าทำเนียบก่อน</p>
             </div>
-            <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+            <button onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
           <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
             <div>
@@ -3534,10 +3760,10 @@
             ` : ''}
           </div>
           <div class="p-4 bg-white border-t border-line sheet-safe-pb shrink-0 flex gap-2">
-            ${d.isNoEmailOrigin ? `<button onclick="APP.deleteNoEmailStaff('${esc(d.origName)}')" class="h-12 px-4 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-xs">ลบชื่อ</button>` : ''}
+            ${d.isNoEmailOrigin ? `<button onclick="APP.deleteNoEmailStaff('${esc(d.origName)}')" class="h-12 px-4 rounded-2xl bg-rose-50 text-rose-700 font-semibold text-xs">ลบชื่อ</button>` : ''}
             <button onclick="APP.saveStaffForm()" class="flex-1 h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกและอัปเดตทำเนียบครู</button>
           </div>
-        `, false);
+        `, true, false, true);
       },
 
       async deleteNoEmailStaff(origName) {
@@ -3625,7 +3851,7 @@
         root.innerHTML = `
           <div class="space-y-4 text-xs">
             ${retryQueue.length ? `
-              <section class="bg-rose-50 border border-rose-200 rounded-3xl p-4 space-y-2.5">
+              <section class="soft-card plp-elevated bg-rose-50 p-4 space-y-2.5">
                 <div class="flex items-center justify-between gap-2">
                   <div>
                     <h2 class="font-display font-bold text-sm text-rose-900">คิวส่งลงตารางที่รอสัญญาณ (${retryQueue.length} รายการ)</h2>
@@ -3637,21 +3863,21 @@
             ` : ''}
 
             <div class="grid grid-cols-2 gap-2.5">
-              <button onclick="APP.openAdminManualSheet()" class="p-3.5 rounded-3xl bg-sky-50 border border-sky-200 text-left space-y-1 shadow-card active:scale-[0.98] transition">
+              <button onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 bg-sky-50 text-left space-y-1 active:scale-[0.98] transition">
                 <span class="w-8 h-8 rounded-xl bg-sky-700 text-white flex items-center justify-center"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
                 <p class="font-display font-bold text-sm text-sky-950 pt-1">คู่มือดูแลระบบ</p>
                 <p class="text-[11px] text-sky-900/80">ส่งมอบงาน & พิมพ์ PDF</p>
               </button>
-              <button onclick="APP.openYearEndArchiveSheet()" class="p-3.5 rounded-3xl bg-rose-50 border border-rose-200 text-left space-y-1 shadow-card active:scale-[0.98] transition">
+              <button onclick="APP.openYearEndArchiveSheet()" class="soft-card p-3.5 bg-rose-50 text-left space-y-1 active:scale-[0.98] transition">
                 <span class="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center"><i data-lucide="archive" class="w-4 h-4"></i></span>
                 <p class="font-display font-bold text-sm text-rose-950 pt-1">ปิดปีการศึกษา</p>
                 <p class="text-[11px] text-rose-900/80">ล้างข้อมูลรายวันปีเก่า</p>
               </button>
             </div>
 
-            <section class="bg-white rounded-3xl border border-line p-4 shadow-card space-y-3">
+            <section class="soft-card p-4 space-y-3">
               <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock)</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
-              ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
+              ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
             </section>
             <section class="soft-card p-4 space-y-2.5">
               <h2 class="font-bold text-sm text-ink">ประวัติการทำงานล่าสุด</h2>
@@ -3839,7 +4065,7 @@
               </button>
             </div>
           </div>
-        `, false, true);
+        `, false, true, false);
       },
 
       async executeCustomReset() {
@@ -4066,7 +4292,7 @@
               <button onclick="APP.resetDormStatusForNewYear()" class="w-full h-10 rounded-xl bg-sky-700 text-white font-display font-bold text-xs">รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอ (เตรียมขึ้นปีใหม่)</button>
             </div>
           </div>
-        `, false, true);
+        `, false, true, false);
       },
 
       updateArchiveConfirmBtn() {
@@ -4198,7 +4424,7 @@
               <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
             </button>
           </div>
-        `, false, true);
+        `, false, true, false);
       },
 
       printAdminManual() {
@@ -4253,7 +4479,7 @@
               <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
             </button>
           </div>
-        `, false, true);
+        `, false, true, false);
       },
 
       printRoleManual(roleId) {
@@ -4291,7 +4517,7 @@
             <div><label class="text-muted block mb-1">หน่วยงาน / หอนอน</label><select onchange="APP.unlockFormDraft.targetId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none"><option value="all">ทุกหน่วยงาน (ทั้งโรงเรียน)</option><option value="nurse">เรือนพยาบาล</option><option value="duty">ครูเวรประจำวัน / ป้อมยาม / กีฬา</option><option value="homeroom">ครูประจำชั้น</option>${DORMS.map(d=>`<option value="${d.id}">หอ${d.full}</option>`).join('')}</select></div>
           </div>
           <div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="APP.confirmUnlock()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันปลดล็อก</button></div>
-        `, false);
+        `, false, false, false);
       },
 
       async confirmUnlock() {
@@ -4330,7 +4556,7 @@
             <div class="flex items-start gap-3"><span class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0"><i data-lucide="alert-triangle" class="w-5 h-5"></i></span><div><h3 class="font-display font-bold text-base text-ink">ยังไม่ได้บันทึกข้อมูล</h3><p class="text-sm text-muted mt-0.5">หากเปลี่ยนหน้าตอนนี้ ข้อมูลที่แก้ไขไว้จะหายไปนะคะ</p></div></div>
             <div class="flex gap-2.5"><button onclick="APP.closeSheet(true)" class="flex-[1.3] h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">กลับไปบันทึกก่อน</button><button onclick="APP.confirmDiscard()" class="flex-1 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 font-semibold text-sm">ออกโดยไม่บันทึก</button></div>
           </div>
-        `, false);
+        `, false, false, false);
       },
 
       confirmDiscard() {
@@ -4346,8 +4572,6 @@
         }
       },
 
-      _sheetCloseTimer: null,
-
       openSheet(html, resetDirty = false, tall = false, trackDirty = true) {
         if (this._sheetCloseTimer) {
           clearTimeout(this._sheetCloseTimer);
@@ -4361,7 +4585,6 @@
         panel.innerHTML = html;
         backdrop.classList.remove('hidden');
 
-        // Auto-Dirty Guard: หากพิมพ์หรือเปลี่ยนค่าในฟอร์มใดๆ จะติดธง sheetDirty อัตโนมัติ
         panel.oninput = trackDirty ? (e) => {
           if (e.target?.hasAttribute?.('data-no-dirty') || e.target?.type === 'search') return;
           this.sheetDirty = true;

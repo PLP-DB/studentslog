@@ -153,6 +153,8 @@ export const DEFAULT_CONFIG = {
   dismissalTime: '16:00',
   infirmaryCloseTime: '16:30',
   sundayShiftTime: '17:00',
+  dutyStartTime: '06:30',
+  dutyEndTime: '18:00',
   feverThreshold: 37.5,
   atkReturnDays: 7,
   outbreakCount: 2,
@@ -1019,4 +1021,120 @@ export function getHolidayLabel(iso, holidays = []) {
 
 export function weekSwipeAttrs(roleGlobalExpr) {
   return `ontouchstart="window.__wkSwipeX=event.touches[0].clientX;window.__wkSwipeY=event.touches[0].clientY;" ontouchend="if(window.__wkSwipeX!=null){const dx=event.changedTouches[0].clientX-window.__wkSwipeX;const dy=event.changedTouches[0].clientY-window.__wkSwipeY;window.__wkSwipeX=null;if(Math.abs(dx)>48 && Math.abs(dx)>Math.abs(dy)*1.3){${roleGlobalExpr}.changeDate(dx<0?7:-7);}}"`;
+}
+
+/* ============================================================================
+ * Helpers เพิ่มเติมสำหรับ Anti-Flicker, Auto-Grow, Search Clear และ SVG Ring
+ * ============================================================================ */
+export function plpAutoGrow(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.max(40, el.scrollHeight)}px`;
+}
+if (typeof window !== 'undefined') window.plpAutoGrow = plpAutoGrow;
+
+export function renderSearchBoxHTML({ id = '', value = '', oninputExpr = '', placeholder = 'ค้นหา...', bgClass = 'bg-white', extraAttrs = '' }) {
+  const hasVal = String(value || '').trim().length > 0;
+  const uid = id || `plpSearch_${Math.random().toString(36).slice(2, 8)}`;
+  const clearFn = `const i=document.getElementById('${uid}');if(i){i.value='';i.dispatchEvent(new Event('input'));i.focus();}`;
+  return `
+    <div class="plp-search-wrap">
+      <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+      <input id="${esc(uid)}" type="search" value="${esc(value)}" ${extraAttrs}
+        oninput="const cb=document.getElementById('${uid}_clr');if(cb)cb.classList.toggle('hidden',!this.value);${oninputExpr}"
+        placeholder="${esc(placeholder)}"
+        class="w-full h-11 ${bgClass} rounded-2xl pl-10 pr-10 text-sm text-ink outline-none" />
+      <button id="${esc(uid)}_clr" type="button" aria-label="ล้างคำค้นหา" onclick="${clearFn}" class="plp-search-clear ${hasVal ? '' : 'hidden'}">×</button>
+    </div>
+  `;
+}
+
+export function renderWeekDayRingHTML(dayNum, ratio0to1, strokeColor, isSel, isToday) {
+  const r = 11;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(1, Number(ratio0to1) || 0));
+  const offset = c * (1 - clamped);
+  const numCls = isSel ? 'text-ink font-bold' : isToday ? 'text-[#3F8897] font-bold' : 'text-ink/85 font-semibold';
+  return `
+    <div class="relative w-7 h-7 flex items-center justify-center">
+      ${clamped > 0 ? `
+        <svg class="plp-ring-svg absolute inset-0" viewBox="0 0 28 28">
+          <circle class="plp-ring-track" cx="14" cy="14" r="${r}" />
+          <circle class="plp-ring-fill" cx="14" cy="14" r="${r}" stroke="${esc(strokeColor)}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" />
+        </svg>
+      ` : ''}
+      <span class="relative z-10 text-[12px] tnums leading-none ${numCls}">${dayNum}</span>
+    </div>
+  `;
+}
+
+/* ============================================================================
+ * ระบบคำนวณเวรประจำวัน 9 ชุด (แบบ A: 1 วัน = 1 ชุดเวรกลางวัน วนต่อเนื่องไม่เว้นวันหยุด)
+ * ============================================================================ */
+export function createDefaultDailyDutyRoster() {
+  const teams = {};
+  for (let i = 1; i <= 9; i++) {
+    teams[String(i)] = [{ name: '', particle: 'ค่ะ' }];
+  }
+  return {
+    anchorDate: todayISO(),
+    anchorTeam: 1,
+    teams,
+    overrides: {}
+  };
+}
+
+export function resolveDailyDutyTeam(rosterDoc, dateISO = todayISO(), clockHHMM = nowHHMM(), cfg = {}) {
+  const dd = rosterDoc?.dailyDuty || createDefaultDailyDutyRoster();
+  const startTime = cfg?.dutyStartTime || '06:30';
+  const endTime = cfg?.dutyEndTime || '18:00';
+  const anchorDate = dd.anchorDate || todayISO();
+  const anchorTeam = Math.max(1, Math.min(9, parseInt(dd.anchorTeam, 10) || 1));
+
+  const overrideVal = dd.overrides?.[dateISO];
+  const isOverridden = overrideVal != null && overrideVal !== '';
+  let teamNum;
+  if (isOverridden) {
+    teamNum = Math.max(1, Math.min(9, parseInt(overrideVal, 10) || 1));
+  } else {
+    const diffDays = daysBetweenISO(anchorDate, dateISO);
+    teamNum = ((((anchorTeam - 1) + diffDays) % 9) + 9) % 9 + 1;
+  }
+
+  const rawMembers = Array.isArray(dd.teams?.[String(teamNum)]) ? dd.teams[String(teamNum)] : [];
+  const members = rawMembers.filter(m => m && String(m.name || '').trim() !== '');
+  const names = members.map(m => String(m.name).trim());
+
+  const isToday = dateISO === todayISO();
+  let shiftPhase = 'ACTIVE';
+  let shiftStatusText = `เวรกลางวัน ${startTime}–${endTime} น.`;
+  if (isToday) {
+    if (clockHHMM < startTime) {
+      shiftPhase = 'BEFORE_SHIFT';
+      shiftStatusText = `ยังไม่ถึงเวลาเปลี่ยนชุดเวร (เริ่ม ${startTime} น.)`;
+    } else if (clockHHMM > endTime) {
+      shiftPhase = 'AFTER_SHIFT';
+      shiftStatusText = `เลยเวลาเวรกลางวัน (${endTime} น.) · ช่วงเวรยามวิกาล`;
+    }
+  }
+
+  return {
+    teamNum,
+    teamLabel: `ชุดที่ ${teamNum}`,
+    members,
+    names,
+    namesText: names.length ? names.join(', ') : 'ยังไม่กำหนดรายชื่อครูเวรชุดนี้',
+    startTime,
+    endTime,
+    shiftPhase,
+    shiftStatusText,
+    isOverridden
+  };
+}
+
+/* ============================================================================
+ * คืนชื่อห้องที่นักเรียนนั่งเรียนจริง (รองรับห้องเรียนคละออทิสติกจาก StudentData)
+ * ============================================================================ */
+export function resolveStudyRoom(st, fallbackClassName = '') {
+  return String(st?.studyRoom || st?.className || fallbackClassName || '').trim();
 }

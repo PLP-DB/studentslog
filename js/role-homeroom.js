@@ -1,83 +1,187 @@
 /**
- * js/role-homeroom.js (v4.9.14 — Thai Waterlily Native UI)
- * หน้างานจริงของ ครูประจำชั้น (3 แท็บ: ห้องเรียน · ยาและพยบ. · ส่งกลับ)
- * - Midnight Auto-Lock: ล็อกแก้ไขย้อนหลังอัตโนมัติเมื่อ dateISO < todayISO() (ยกเว้น Admin / ปลดล็อก)
- * - ปฏิทิน พ.ศ. สไตล์ Samsung Health + Skeleton Shimmer ตอนเปลี่ยนวัน
- * - รับกลับก่อนเวลา: ปุ่ม .plp-btn-checkall "✓ ปกติทั้งหมด", Custom Time Picker, Smooth Expand (.plp-collapse),
- *   Auto-Dirty Guard, Button Lock + Inline Validation
- * - Student Name Rule 3 รูปแบบ (card / dropdown / line) + เชื่อมสถานะเรือนพยาบาลด้วย normalizeCaseStatus()
+ * js/role-homeroom.js (v4.9.14 — Thai Waterlily Native UI · Anti-Flicker Edition)
+ * หน้างานจริงของ ครูประจำชั้น (รองรับห้องเรียนปกติ & ห้องเรียนคละออทิสติกจาก StudentData.studyRoom)
+ * - รวมสถานะเด็กประจำ (6 หอ) + เด็กไป-กลับ (ป้อมยาม: มาเรียน / มาสาย / ยังไม่มา / ขาด-ลา / กลับแล้ว) ในหน้าเดียว
+ * - แถบแจ้งเตือนเด็กในห้องที่อยู่เรือนพยาบาล / รอกลับห้อง / เฝ้าระวังต่อเนื่องแบบเรียลไทม์ (ไม่มีปุ่มส่งคิว)
+ * - แจ้งเตือนโรคเฝ้าระวังเฉพาะห้อง (ใช้ studyRoom ร่วมกับฝั่งพยาบาล ตัด Pre-entry)
+ * - ข้อความคัดลอกส่ง LINE แบบ Formal + ยืนยันเช็กชื่อประจำชั้น + Midnight Auto-Lock + Anti-Flicker
  */
 import { FB } from './firebase-core.js?v=4.9.14';
 import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 import {
-  DORMS, DEFAULT_SYMPTOMS, esc, todayISO, nowHHMM, addDaysISO, formatThaiDate, formatThaiDateBE,
-  avatarHTML, dormTagHTML, updateDailySummaryDay, sortStudentsMap,
-  showUndoToast, THAI_WEEKDAYS_SHORT, getWeekDatesISO, isWeekendISO, getHolidayLabel, weekSwipeAttrs,
-  normalizeCaseStatus, parseKnownMultiSelect, isDateLocked, renderReadOnlyBannerHTML,
-  formatStudentLabel, formatStudentNameHTML, getAutoReportPeriodLabel,
-  openThaiDatePicker, openThaiTimePicker, renderSkeletonListHTML
+  DORMS, DEFAULT_SURVEILLANCE_RULES, getSurveillanceConfig,
+  esc, getDorm, todayISO, nowHHMM, addDaysISO,
+  formatThaiDate, formatThaiDateBE, avatarHTML, sortStudentsMap,
+  showUndoToast, openEmergencyCardSheet,
+  THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, getWeekDatesISO, weekSwipeAttrs,
+  normalizeCaseStatus, isDateLocked, renderReadOnlyBannerHTML,
+  formatStudentLabel, formatStudentNameHTML, openThaiDatePicker,
+  renderSkeletonListHTML, renderSearchBoxHTML, renderWeekDayRingHTML,
+  resolveStudyRoom
 } from './shared-utils.js?v=4.9.14';
 
-const GUARDIAN_TYPES = ['บิดา', 'มารดา', 'ปู่/ย่า/ตา/ยาย', 'พี่น้อง', 'รับจ้างรับ-ส่ง', 'อื่นๆ'];
-const EARLY_REASONS = ['ธุระส่วนตัว', 'ป่วย/พบแพทย์', 'อื่นๆ'];
-const CLOSED_CLINIC_STATUSES = ['ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว', 'รับกลับห้อง/หอแล้ว', 'เสร็จสิ้น'];
+function encodeRoomDocKey(roomName) {
+  return String(roomName || 'unknown').trim().replace(/[\/\s#?]+/g, '_');
+}
 
 export const HomeroomRole = {
   app: null,
-  className: 'ป.6/1',
+  roomName: '',
+  lockedRoomName: '',
   dateISO: todayISO(),
-  tab: 'room',
-  roomFilter: 'all',
+  tab: 'today',            // 'today' | 'roster'
+  statusFilter: 'all',     // 'all' | 'present' | 'late' | 'absent' | 'medical'
   search: '',
-  allBuckets: {},
-  _studentsLoaded: false,
-  _loadingDaily: false,
-  dormPubMap: {},
-  dormStatusMap: {},
-  gateDoc: null,
-  clinicAlerts: [],
-  earlyDraft: null,
-  dailyUnsubs: [],
+  hideMovedToMixed: false,
 
-  mount(app, className) {
-    this.app = app;
-    this.className = className || 'ป.6/1';
-    this.dateISO = todayISO();
-    this.tab = 'room';
-    this.roomFilter = 'all';
-    this.search = '';
-    this.loadStaticStudents();
-    this.subscribeDaily();
+  // Data & listeners
+  allStudents: [],
+  _studentsLoaded: false,
+  allMedicalMap: {},
+  _medicalLoaded: false,
+  dailyUnsubs: [],
+  dormPubMap: {},
+  gateDoc: null,
+  homeroomDoc: null,
+  infirmaryCases: [],
+  pathogenLogs: [],
+
+  // UI & Anti-Flicker
+  weekConfirmMap: {},
+  _loadedWeekKey: '',
+  _loadingDaily: false,
+  _showSkeleton: false,
+  _skelTimer: null,
+  _editStudentDraft: null,
+
+  scheduleAppRender() {
+    if (!this.app) return;
+    if (typeof this.app.scheduleRender === 'function') this.app.scheduleRender();
+    else this.app.render();
   },
 
-  isReadOnly() {
-    return isDateLocked(this.dateISO, this.app, 'homeroom');
+  mount(app, className = '') {
+    this.app = app;
+    this.dateISO = todayISO();
+    this.tab = 'today';
+    this.statusFilter = 'all';
+    this.search = '';
+    this.lockedRoomName = String(className || '').trim();
+    this.roomName = this.lockedRoomName;
+    this._loadedWeekKey = '';
+    this.loadStaticStudents().then(() => {
+      if (!this.roomName) {
+        const rooms = this.getAvailableRooms();
+        if (rooms.length) this.roomName = rooms[0].name;
+      }
+      this.subscribeDailyData();
+    });
   },
 
   clearDailyListeners() {
     this.dailyUnsubs.forEach(fn => { try { fn(); } catch (_) {} });
     this.dailyUnsubs = [];
+    if (this._skelTimer) { clearTimeout(this._skelTimer); this._skelTimer = null; }
   },
 
   async loadStaticStudents() {
-    if (this._studentsLoaded && Object.keys(this.allBuckets).length) return;
+    if (this._studentsLoaded && this.allStudents.length) return;
     const syncVer = this.app.syncMeta?.lastStudentSyncIso || '';
-    await Promise.all(['chai1','chai2','chai3','chai4','ying1','ying2','day','homeschool'].map(async bKey => {
+    const list = [];
+    const buckets = [...DORMS, { id: 'day', short: 'ไป-กลับ', full: 'ไป-กลับ', main: '#3F8897', soft: '#E6F1F4' }];
+    for (const dm of buckets) {
       try {
-        const data = await FB.getStudentsBucketCached(bKey, syncVer);
-        this.allBuckets[bKey] = sortStudentsMap(data?.items);
+        const data = await FB.getStudentsBucketCached(dm.id, syncVer);
+        sortStudentsMap(data?.items).forEach(st => {
+          list.push({
+            ...st,
+            dormId: st.dormId || dm.id,
+            dormShort: dm.short,
+            dormFull: dm.full,
+            dormColor: dm.main,
+            isDayStudent: dm.id === 'day',
+            studyRoom: String(st.studyRoom || '').trim()
+          });
+        });
       } catch (_) {}
-    }));
+    }
+    this.allStudents = list;
     this._studentsLoaded = true;
-    this.app.render();
+    this.scheduleAppRender();
   },
 
-  subscribeDaily() {
+  async ensureMedicalForStudent(st) {
+    if (!st?.id) return {};
+    if (this.allMedicalMap[st.id]) return this.allMedicalMap[st.id];
+    const bucket = st.dormId || 'day';
+    try {
+      const docData = await FB.getDocOnce(['studentMedical', bucket]);
+      Object.assign(this.allMedicalMap, docData?.items || {});
+    } catch (_) {}
+    return this.allMedicalMap[st.id] || {};
+  },
+
+  getAvailableRooms() {
+    const mixedSet = new Set();
+    const regularSet = new Set();
+    this.allStudents.forEach(st => {
+      if (st.studyRoom) mixedSet.add(st.studyRoom);
+      if (st.className) regularSet.add(st.className);
+    });
+    const mixed = [...mixedSet].sort((a, b) => a.localeCompare(b, 'th')).map(name => ({ name, isMixed: true }));
+    const regular = [...regularSet]
+      .filter(n => !mixedSet.has(n))
+      .sort((a, b) => a.localeCompare(b, 'th'))
+      .map(name => ({ name, isMixed: false }));
+    return [...mixed, ...regular];
+  },
+
+  isCurrentRoomMixed() {
+    if (!this.roomName) return false;
+    return this.allStudents.some(st => st.studyRoom === this.roomName);
+  },
+
+  getRoomStudents() {
+    if (!this.roomName) return [];
+    const isMixed = this.isCurrentRoomMixed();
+    if (isMixed) {
+      return this.allStudents
+        .filter(st => st.studyRoom === this.roomName)
+        .sort((a, b) => String(a.className || '').localeCompare(String(b.className || ''), 'th') || String(a.nickname || '').localeCompare(String(b.nickname || ''), 'th'));
+    }
+    return this.allStudents.filter(st => {
+      if (st.className !== this.roomName) return false;
+      if (this.hideMovedToMixed && st.studyRoom && st.studyRoom !== this.roomName) return false;
+      return true;
+    });
+  },
+
+  countMovedToMixedInStandardRoom() {
+    if (!this.roomName || this.isCurrentRoomMixed()) return 0;
+    return this.allStudents.filter(st => st.className === this.roomName && st.studyRoom && st.studyRoom !== this.roomName).length;
+  },
+
+  subscribeDailyData() {
     this.clearDailyListeners();
     this._loadingDaily = true;
+    this._showSkeleton = false;
+    this.dormPubMap = {};
     this.gateDoc = null;
-    this.clinicAlerts = [];
-    this.app.render();
+    this.homeroomDoc = null;
+    this.infirmaryCases = [];
+
+    this._skelTimer = setTimeout(() => {
+      if (this._loadingDaily) {
+        this._showSkeleton = true;
+        this.scheduleAppRender();
+      }
+    }, 180);
+
+    const markLoaded = () => {
+      this._loadingDaily = false;
+      this._showSkeleton = false;
+      if (this._skelTimer) { clearTimeout(this._skelTimer); this._skelTimer = null; }
+    };
 
     const addDaily = (unsub) => {
       if (typeof unsub === 'function') {
@@ -86,30 +190,65 @@ export const HomeroomRole = {
       }
     };
 
+    this.loadWeekConfirmDots(this.dateISO);
+
     DORMS.forEach(dm => {
       addDaily(FB.watchDoc(['dailyDormPublic', `${this.dateISO}_${dm.id}`], (data) => {
         this.dormPubMap[dm.id] = data || {};
-        this.app.render();
-      }));
-      addDaily(FB.watchDoc(['dormCurrentStatus', dm.id], (data) => {
-        this.dormStatusMap[dm.id] = data || {};
-        this.app.render();
+        markLoaded();
+        this.scheduleAppRender();
       }));
     });
 
     addDaily(FB.watchDoc(['dailyGate', this.dateISO], (data) => {
-      this.gateDoc = data || { records: {} };
-      this._loadingDaily = false;
-      this.app.render();
+      this.gateDoc = data || { date: this.dateISO, records: {} };
+      markLoaded();
+      this.scheduleAppRender();
     }));
 
+    if (this.roomName) {
+      const hrKey = `${this.dateISO}_${encodeRoomDocKey(this.roomName)}`;
+      addDaily(FB.watchDoc(['dailyHomeroom', hrKey], (data) => {
+        this.homeroomDoc = data || { date: this.dateISO, roomName: this.roomName, overrides: {}, notes: {} };
+        this.weekConfirmMap[this.dateISO] = Boolean(this.homeroomDoc.confirmed);
+        markLoaded();
+        this.scheduleAppRender();
+      }));
+    }
+
     addDaily(FB.watchCollection('infirmaryCases', [where('date', '==', this.dateISO)], (rows) => {
-      this.clinicAlerts = (rows || [])
-        .filter(c => (!c.date || c.date === this.dateISO) && (c.className || '').trim() === this.className.trim())
-        .map(c => ({ ...c, status: normalizeCaseStatus(c.status) }));
-      this._loadingDaily = false;
-      this.app.render();
+      this.infirmaryCases = (rows || [])
+        .filter(r => !r.date || r.date === this.dateISO)
+        .map(r => ({ ...r, status: normalizeCaseStatus(r.status) }));
+      markLoaded();
+      this.scheduleAppRender();
     }));
+
+    addDaily(FB.watchCollection('pathogenLogs', [], (rows) => {
+      this.pathogenLogs = (rows || []).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+      this.scheduleAppRender();
+    }));
+  },
+
+  loadWeekConfirmDots(refISO) {
+    if (!this.roomName) return;
+    const days = getWeekDatesISO(refISO);
+    const key = `${encodeRoomDocKey(this.roomName)}_${days[0]}`;
+    if (this._loadedWeekKey === key) return;
+    this._loadedWeekKey = key;
+    const rKey = encodeRoomDocKey(this.roomName);
+    Promise.all(days.map(iso =>
+      FB.getDocOnce(['dailyHomeroom', `${iso}_${rKey}`])
+        .then(d => ({ iso, ok: Boolean(d?.confirmed) }))
+        .catch(() => ({ iso, ok: false }))
+    )).then(rows => {
+      rows.forEach(r => { this.weekConfirmMap[r.iso] = r.ok; });
+      this.scheduleAppRender();
+    });
+  },
+
+  canEditDate() {
+    return !isDateLocked(this.dateISO, this.app, 'homeroom');
   },
 
   changeDate(delta) {
@@ -119,99 +258,251 @@ export const HomeroomRole = {
   pickDate(newISO) {
     if (!newISO || newISO === this.dateISO) return;
     this.dateISO = newISO;
-    this.subscribeDaily();
+    this.subscribeDailyData();
+  },
+
+  selectRoom(roomName) {
+    this.roomName = String(roomName || '').trim();
+    this._loadedWeekKey = '';
+    this.statusFilter = 'all';
+    this.subscribeDailyData();
   },
 
   openCalendarPicker() {
     openThaiDatePicker({
       value: this.dateISO,
-      title: `เลือกวันที่ · ห้อง ${this.className}`,
+      title: `เลือกวันที่ · ห้อง ${this.roomName || '-'}`,
       onSelect: (iso) => this.pickDate(iso)
     });
   },
 
-  openEarlyTimePicker() {
-    if (!this.earlyDraft) return;
-    openThaiTimePicker({
-      value: this.earlyDraft.timeVal || nowHHMM(),
-      title: 'เวลารับนักเรียนกลับก่อนเวลา',
-      presets: ['ตอนนี้', '11:30', '13:00', '14:30', '15:00'],
-      onSelect: (hhmm) => {
-        this.earlyDraft.timeVal = hhmm;
-        const lbl = document.getElementById('hrEarlyTimeValLbl');
-        if (lbl) lbl.textContent = `${hhmm} น.`;
-        this.app.sheetDirty = true;
-      }
-    });
-  },
-
-  getMyStudents() {
-    const all = Object.values(this.allBuckets).flat();
-    return all.filter(st => (st.className || '').trim() === this.className.trim());
-  },
-
-  getActiveClinicMap() {
-    const map = {};
-    this.clinicAlerts.forEach(c => {
-      const st = normalizeCaseStatus(c.status);
-      if (!CLOSED_CLINIC_STATUSES.includes(st) && c.studentId) map[c.studentId] = c;
-    });
-    return map;
-  },
-
   getTheme() {
-    return { main: '#203A3C', dark: '#152729', soft: '#E6F1F4', border: '#C3DCE2', title: `ครูประจำชั้น ${this.className}`, icon: 'book-open' };
+    return {
+      main: '#2D6E6B',
+      dark: '#1D4C4A',
+      soft: '#E6F4F3',
+      border: '#B8DDD9',
+      title: this.roomName ? `ประจำชั้น ${this.roomName}` : 'ครูประจำชั้น',
+      icon: 'graduation-cap'
+    };
   },
 
   getNavItems() {
-    const activeCnt = Object.keys(this.getActiveClinicMap()).length;
-    const recs = this.gateDoc?.records || {};
-    const dayInClass = this.getMyStudents().filter(st =>
-      st.studentType === 'ไป-กลับ' && ['PRESENT', 'LATE'].includes(recs[st.id]?.status) && !recs[st.id]?.earlyLeave && !recs[st.id]?.dismissed
-    ).length;
-
+    const roomAlerts = this.getRoomInfirmaryCases();
+    const waitPick = roomAlerts.filter(c => c.status === 'รอกลับห้อง/หอ').length;
     return [
-      { id: 'room', label: 'ห้องเรียน', icon: 'users', badge: 0 },
-      { id: 'meds_clinic', label: 'ยาและพยบ.', icon: 'pill', badge: activeCnt },
-      { id: 'dismiss', label: 'ส่งกลับ', icon: 'log-out', badge: dayInClass }
+      { id: 'today', label: 'เช็กชื่อวันนี้', icon: 'clipboard-check', badge: waitPick, red: waitPick > 0 },
+      { id: 'roster', label: 'รายชื่อห้อง', icon: 'users', badge: 0 }
     ];
   },
 
-  getFixedBarConfig() { return null; },
+  getFixedBarConfig() {
+    return null;
+  },
 
-  filterDomList(qVal) {
-    this.search = qVal;
-    const q = qVal.trim().toLowerCase();
-    document.querySelectorAll('[data-hr-row]').forEach(el => {
-      const hay = el.getAttribute('data-hay') || '';
-      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+  /* ========================================================================
+   * สรุปสถานะนักเรียนแต่ละคน (รวมข้อมูลหอนอน 6 หอ + ป้อมยามไป-กลับ + เรือนพยาบาล + โน้ตครูประจำชั้น)
+   * ======================================================================== */
+  getRoomInfirmaryCases() {
+    const roomStudents = this.getRoomStudents();
+    const idSet = new Set(roomStudents.map(s => s.id));
+    return this.infirmaryCases.filter(c => idSet.has(c.studentId));
+  },
+
+  getStudentEffectiveStatus(st) {
+    const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
+    const hrOv = this.homeroomDoc?.overrides?.[st.id] || '';
+    const hrNote = String(this.homeroomDoc?.notes?.[st.id] || '').trim();
+    const casesToday = this.infirmaryCases.filter(c => c.studentId === st.id);
+    const activeCase = casesToday.find(c => !['ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว'].includes(c.status)) || null;
+    const careCase = casesToday.find(c => String(c.continuousCare || '').trim() && !c.careResolved && c.status !== 'ผู้ปกครองรับกลับแล้ว') || null;
+    const parentPicked = casesToday.some(c => c.status === 'ผู้ปกครองรับกลับแล้ว');
+
+    let group = 'present';   // 'present' | 'late' | 'absent' | 'medical'
+    let label = 'มาเรียน';
+    let badgeCls = 'plp-badge-green';
+    let subDetail = '';
+    let temp = '';
+    let isFever = false;
+
+    if (st.isDayStudent) {
+      const gRec = this.gateDoc?.records?.[st.id] || {};
+      temp = gRec.temp || '';
+      isFever = !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
+      if (gRec.status === 'DEPARTED' || parentPicked) {
+        group = 'present';
+        label = `รับกลับแล้ว${gRec.departedAt ? ` ${gRec.departedAt}` : ''}`;
+        badgeCls = 'plp-badge-neutral';
+      } else if (gRec.status === 'LATE' || gRec.isLate) {
+        group = 'late';
+        label = `มาสาย ${gRec.arrivedAt || ''}`.trim();
+        badgeCls = 'plp-badge-amber';
+      } else if (gRec.status === 'ARRIVED') {
+        group = 'present';
+        label = `มาเรียน ${gRec.arrivedAt || ''}`.trim();
+        badgeCls = 'plp-badge-green';
+      } else if (gRec.status === 'ABSENT') {
+        group = 'absent';
+        label = 'ขาด/ลา';
+        badgeCls = 'plp-badge-red';
+      } else {
+        group = 'absent';
+        label = 'ยังไม่มา (ป้อมยาม)';
+        badgeCls = 'plp-badge-amber';
+      }
+      if (gRec.note) subDetail = gRec.note;
+    } else {
+      const pub = this.dormPubMap?.[st.dormId] || {};
+      const dSt = pub.statuses?.[st.id] || 'IN_SCHOOL';
+      const mT = pub.morningTemps?.[st.id] || '';
+      const eT = pub.eveningTemps?.[st.id] || '';
+      temp = eT || mT;
+      isFever = !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
+      if (dSt === 'AT_HOME' || parentPicked) {
+        group = 'absent';
+        label = 'กลับบ้าน';
+        badgeCls = 'plp-badge-neutral';
+      } else if (dSt === 'HOSPITAL') {
+        group = 'medical';
+        label = 'อยู่ รพ.';
+        badgeCls = 'plp-badge-red';
+      } else if (dSt === 'INFIRMARY') {
+        group = 'medical';
+        label = 'เรือนพยบ.';
+        badgeCls = 'plp-badge-amber';
+      } else {
+        group = 'present';
+        label = 'มาเรียน (หอนอน)';
+        badgeCls = 'plp-badge-green';
+      }
+      const dNote = (pub.morningNotes?.[st.id] || pub.eveningNotes?.[st.id] || '').trim();
+      if (dNote) subDetail = dNote;
+    }
+
+    // ถ้ามีเคสที่กำลังอยู่ในเรือนพยาบาล/ส่งต่อ รพ. ให้สะท้อนทันที
+    if (activeCase) {
+      group = 'medical';
+      label = activeCase.status;
+      badgeCls = activeCase.status === 'รอส่งต่อ รพ.' ? 'plp-badge-red' : 'plp-badge-amber';
+    }
+
+    // ครูประจำชั้นสามารถปรับสถานะเฉพาะหน้าห้องเรียนได้ (ไม่เขียนทับหอนอน/ป้อมยาม)
+    if (hrOv === 'PRESENT') {
+      group = 'present'; label = 'มาเรียน (ปจช.)'; badgeCls = 'plp-badge-green';
+    } else if (hrOv === 'LATE') {
+      group = 'late'; label = 'มาสาย (ปจช.)'; badgeCls = 'plp-badge-amber';
+    } else if (hrOv === 'ABSENT') {
+      group = 'absent'; label = 'ขาด/ลา (ปจช.)'; badgeCls = 'plp-badge-red';
+    }
+
+    return { group, label, badgeCls, subDetail, temp, isFever, activeCase, careCase, hrOv, hrNote };
+  },
+
+  /* ========================================================================
+   * แจ้งเตือนโรคเฝ้าระวังเฉพาะห้องนี้ (ใช้ studyRoom · ตัด Pre-entry · รองรับ Co-infection)
+   * ======================================================================== */
+  evaluateRoomSurveillance() {
+    if (!this.roomName) return { alerts: [], recentEvents: [] };
+    const surv = getSurveillanceConfig(this.app.getCfg());
+    const cfg = this.app.getCfg();
+    const rules = surv.rules || DEFAULT_SURVEILLANCE_RULES || {};
+    const roomStudents = this.getRoomStudents();
+    const stuById = new Map(roomStudents.map(s => [s.id, s]));
+
+    // กรองเฉพาะเหตุการณ์ในโรงเรียนของนักเรียนห้องนี้ (match ด้วย studentId หรือ studyRoom/className)
+    const eventMap = new Map();
+    (this.pathogenLogs || []).forEach(r => {
+      if (r.preEntry) return;
+      const date = String(r.date || '').slice(0, 10);
+      if (!date) return;
+      const st = r.studentId ? stuById.get(r.studentId) : null;
+      const matchedRoom = Boolean(st) || String(r.className || '').trim() === this.roomName;
+      if (!matchedRoom) return;
+
+      const disArr = Array.isArray(r.diseases) && r.diseases.length
+        ? r.diseases.map(x => String(x || '').trim()).filter(Boolean)
+        : String(r.pathogen || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (!disArr.length) return;
+
+      const key = `${date}__${r.studentId || r.studentName}`;
+      if (!eventMap.has(key)) {
+        eventMap.set(key, {
+          date,
+          studentId: r.studentId || '',
+          studentName: st ? formatStudentLabel(st, 'dropdown') : (r.studentName || '-'),
+          diseases: [...new Set(disArr)]
+        });
+      } else {
+        const ex = eventMap.get(key);
+        disArr.forEach(d => { if (!ex.diseases.includes(d)) ex.diseases.push(d); });
+      }
     });
+
+    const allRoomEvents = Array.from(eventMap.values()).sort((a, b) => b.date.localeCompare(a.date));
+    const refISO = this.dateISO || todayISO();
+    const recent7Min = addDaysISO(refISO, -6);
+    const recentEvents = allRoomEvents.filter(ev => ev.date >= recent7Min && ev.date <= refISO);
+
+    const allDiseases = [...new Set([...(surv.atk || []), ...(surv.symptom || []), ...Object.keys(rules), ...allRoomEvents.flatMap(e => e.diseases)])];
+    const alerts = [];
+
+    allDiseases.forEach(dis => {
+      const rule = {
+        enabled: true,
+        count: Number(cfg.outbreakCount) || 2,
+        days: Number(cfg.outbreakWindowDays) || 7,
+        scope: 'dorm_or_class',
+        measure: 'แยกสังเกตอาการ ประสานครูพยาบาล และทำความสะอาดโต๊ะเรียน/อุปกรณ์ในห้อง',
+        ...(rules[dis] || {})
+      };
+      if (rule.enabled === false) return;
+      const minDate = addDaysISO(refISO, -(Math.max(1, Number(rule.days) || 7) - 1));
+      const hits = allRoomEvents.filter(ev => ev.date >= minDate && ev.date <= refISO && ev.diseases.includes(dis));
+      const uniqMap = new Map();
+      hits.forEach(h => {
+        const k = h.studentId || h.studentName;
+        if (!uniqMap.has(k)) uniqMap.set(k, h);
+      });
+      const uniq = Array.from(uniqMap.values());
+      if (uniq.length >= (Number(rule.count) || 2)) {
+        alerts.push({
+          disease: dis,
+          count: uniq.length,
+          days: Number(rule.days) || 7,
+          measure: rule.measure,
+          events: uniq
+        });
+      }
+    });
+
+    return { alerts, recentEvents };
   },
 
   renderWeeklyStripHTML() {
     const days = getWeekDatesISO(this.dateISO);
     const today = todayISO();
+    const swipeDir = window.__wkSwipeDir || '';
+    if (swipeDir) window.__wkSwipeDir = '';
+    const animCls = swipeDir === 'next' ? 'plp-slide-next' : swipeDir === 'prev' ? 'plp-slide-prev' : '';
 
     return `
-      <section ${weekSwipeAttrs('window.ROLE_HOMEROOM')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none">
-        <div class="grid grid-cols-7 gap-0.5 flex-1 text-center">
+      <section ${weekSwipeAttrs('window.ROLE_HOMEROOM')} class="soft-card px-2.5 py-2 flex items-center gap-1 select-none overflow-hidden">
+        <div class="grid grid-cols-7 gap-0.5 flex-1 text-center ${animCls}">
           ${days.map((iso, i) => {
+            const done = Boolean(this.weekConfirmMap[iso]);
             const isSel = iso === this.dateISO;
             const isToday = iso === today;
             const dayNum = Number(iso.slice(8, 10));
             return `
-              <button type="button" onclick="window.ROLE_HOMEROOM.pickDate('${iso}')" class="flex flex-col items-center gap-0.5 py-1.5 rounded-2xl transition ${isSel ? 'bg-[#EBF1F6]' : 'hover:bg-[#F2F7FD]'}">
+              <button type="button" onclick="window.ROLE_HOMEROOM.pickDate('${iso}')" class="flex flex-col items-center gap-0.5 py-1 rounded-2xl transition ${isSel ? 'bg-[#EBF1F6]' : 'hover:bg-[#F2F7FD]'}">
                 <span class="text-[10px] font-semibold ${isSel ? 'text-ink' : 'text-muted'}">${THAI_WEEKDAYS_SHORT[i]}</span>
-                <div class="w-8 h-6 flex items-center justify-center">
-                  <span class="text-[12px] font-bold tnums leading-none ${isSel ? 'text-ink' : isToday ? 'text-[#3F8897]' : 'text-ink/85'}">${dayNum}</span>
-                </div>
+                ${renderWeekDayRingHTML(dayNum, done ? 1 : 0, '#059669', isSel, isToday)}
               </button>
             `;
           }).join('')}
         </div>
-
         <div class="relative shrink-0 pl-1 border-l border-line/70">
-          <button type="button" onclick="window.ROLE_HOMEROOM.openCalendarPicker()" class="w-9 h-11 rounded-2xl bg-[#EBF1F6] text-ink/80 flex items-center justify-center active:scale-95 transition" title="เลือกวันที่ (${formatThaiDateBE(this.dateISO)})">
+          <button type="button" onclick="window.ROLE_HOMEROOM.openCalendarPicker()" class="w-9 h-12 rounded-2xl bg-[#EBF1F6] text-ink/80 flex items-center justify-center active:scale-95 transition" title="เลือกวันที่ (${formatThaiDateBE(this.dateISO)})">
             <i data-lucide="calendar" class="w-4 h-4"></i>
           </button>
         </div>
@@ -219,231 +510,309 @@ export const HomeroomRole = {
     `;
   },
 
-  render(root) {
-    const myStudents = this.getMyStudents();
-    const dayList = myStudents.filter(s => s.studentType === 'ไป-กลับ');
-    const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
-    const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
-
-    const locked = this.isReadOnly();
-    const isWknd = isWeekendISO(this.dateISO);
-    const holLabel = getHolidayLabel(this.dateISO, this.app.getCfg().holidays || []);
-
-    root.innerHTML = `
-      <div class="space-y-4">
-        ${this.renderWeeklyStripHTML()}
-        ${locked ? renderReadOnlyBannerHTML(this.dateISO) : ''}
-        ${isWknd ? `
-          <div class="soft-card plp-elevated p-3.5 bg-rose-50 text-rose-900 flex items-center gap-2.5 text-xs">
-            <i data-lucide="lock" class="w-4 h-4 text-rose-600 shrink-0"></i>
-            <div><p class="font-bold">วันหยุดเสาร์–อาทิตย์</p><p class="text-[11px] text-rose-800">ปิดการบันทึกเช็คชื่อและรับกลับก่อนเวลาในวันเสาร์–อาทิตย์ค่ะ</p></div>
-          </div>
-        ` : holLabel ? `
-          <div class="soft-card plp-elevated p-3.5 bg-amber-50 text-amber-950 flex items-center gap-2.5 text-xs">
-            <i data-lucide="calendar-off" class="w-4 h-4 text-amber-600 shrink-0"></i>
-            <div><p class="font-bold">แจ้งเตือนวันหยุด: ${esc(holLabel)}</p><p class="text-[11px] text-amber-800">วันนี้ตรงกับวันหยุดโรงเรียน/ราชการในปฏิทินระบบ</p></div>
-          </div>
-        ` : ''}
-        <div id="hrTabMount"></div>
-      </div>
+  renderRoomSelectorIfAllowed() {
+    const canSwitch = !this.lockedRoomName || this.app?.profile?.role === 'admin' || (this.app?.profile?.roles || []).includes('admin') || (this.app?.profile?.roles || []).includes('exec');
+    if (!canSwitch) return '';
+    const rooms = this.getAvailableRooms();
+    if (!rooms.length) return '';
+    return `
+      <section class="soft-card p-3 flex items-center justify-between gap-2">
+        <span class="font-bold text-ink shrink-0">เลือกห้องเรียน</span>
+        <select onchange="window.ROLE_HOMEROOM.selectRoom(this.value)" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-bold text-xs text-ink outline-none">
+          ${rooms.map(r => `<option value="${esc(r.name)}" ${this.roomName===r.name?'selected':''}>${esc(r.name)}${r.isMixed ? ' (ห้องคละ)' : ''}</option>`).join('')}
+        </select>
+      </section>
     `;
-    const mount = document.getElementById('hrTabMount');
-    if (this._loadingDaily) {
-      mount.innerHTML = renderSkeletonListHTML(3);
-      return;
-    }
-    if (this.tab === 'room') this.renderRoomTab(mount, myStudents, dayList, boarderList, homeList);
-    else if (this.tab === 'meds_clinic') this.renderMedsClinicTab(mount, dayList);
-    else this.renderDismissTab(mount, dayList);
   },
 
-  /* ========================================================================
-   * แท็บ 1: ห้องเรียน
-   * ======================================================================== */
-  renderRoomTab(root, myStudents, dayList, boarderList, homeList) {
-    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
-    const recs = this.gateDoc?.records || {};
-    const clinicMap = this.getActiveClinicMap();
-    const activeCases = Object.values(clinicMap);
-    const feverTh = Number(this.app.getCfg().feverThreshold) || 37.5;
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+  render(root) {
+    if (this._showSkeleton) {
+      root.innerHTML = `<div class="space-y-4 text-xs">${this.renderWeeklyStripHTML()}${renderSkeletonListHTML(3)}</div>`;
+      return;
+    }
+    if (this.tab === 'roster') this.renderRosterTab(root);
+    else this.renderTodayTab(root);
+  },
 
-    const dayPresent = dayList.filter(st => ['PRESENT','LATE'].includes(recs[st.id]?.status)).length;
-    const boarderPresent = boarderList.filter(st => (this.dormPubMap[st.dormId]?.statuses?.[st.id] || 'IN_SCHOOL') === 'IN_SCHOOL').length;
-    const pendingGate = dayList.filter(st => !recs[st.id]?.status);
-    const q = this.search.trim().toLowerCase();
+  renderTodayTab(root) {
+    const editable = this.canEditDate();
+    const roomStudents = this.getRoomStudents();
+    const isMixed = this.isCurrentRoomMixed();
+    const movedCnt = this.countMovedToMixedInStandardRoom();
 
-    const filteredAll = myStudents.filter(st => {
-      if (this.roomFilter === 'day') return st.studentType === 'ไป-กลับ';
-      if (this.roomFilter === 'boarder') return st.studentType === 'ประจำ';
-      if (this.roomFilter === 'alert') {
-        const pub = this.dormPubMap[st.dormId] || {};
-        const temp = parseFloat(pub.morningTemps?.[st.id]);
-        const isFever = pub.confirmedMorning && !isNaN(temp) && temp >= feverTh;
-        const r = recs[st.id] || {};
-        return Boolean(clinicMap[st.id] || isFever || (r.bodyOk === false) || r.status === 'LATE');
-      }
+    const rows = roomStudents.map(st => ({ st, info: this.getStudentEffectiveStatus(st) }));
+    const counts = {
+      total: rows.length,
+      present: rows.filter(x => x.info.group === 'present' || x.info.group === 'late').length,
+      late: rows.filter(x => x.info.group === 'late').length,
+      absent: rows.filter(x => x.info.group === 'absent').length,
+      medical: rows.filter(x => x.info.group === 'medical').length
+    };
+
+    // เรือนพยาบาล + รอกลับห้อง + เฝ้าระวังต่อเนื่องเฉพาะเด็กในห้องนี้
+    const roomCases = this.getRoomInfirmaryCases();
+    const waitPickCases = roomCases.filter(c => c.status === 'รอกลับห้อง/หอ');
+    const activeInfCases = roomCases.filter(c => !['รอกลับห้อง/หอ', 'ครูรับกลับแล้ว', 'ผู้ปกครองรับกลับแล้ว'].includes(c.status));
+    const careCases = roomCases.filter(c => String(c.continuousCare || '').trim() && !c.careResolved && c.status !== 'ผู้ปกครองรับกลับแล้ว');
+
+    // โรคเฝ้าระวังเฉพาะห้องนี้
+    const surv = this.evaluateRoomSurveillance();
+    const isConfirmed = Boolean(this.homeroomDoc?.confirmed);
+
+    const filterChips = [
+      { key: 'all', label: `ทั้งหมด (${counts.total})`, show: true },
+      { key: 'present', label: `มาเรียน (${counts.present})`, show: counts.present > 0 || this.statusFilter === 'present' },
+      { key: 'late', label: `มาสาย (${counts.late})`, show: counts.late > 0 || this.statusFilter === 'late' },
+      { key: 'absent', label: `ไม่มา/กลับบ้าน (${counts.absent})`, show: counts.absent > 0 || this.statusFilter === 'absent' },
+      { key: 'medical', label: `พยบ./รพ. (${counts.medical})`, show: counts.medical > 0 || this.statusFilter === 'medical' }
+    ].filter(c => c.show);
+
+    const visibleRows = rows.filter(x => {
+      if (this.statusFilter === 'present') return x.info.group === 'present' || x.info.group === 'late';
+      if (this.statusFilter === 'late') return x.info.group === 'late';
+      if (this.statusFilter === 'absent') return x.info.group === 'absent';
+      if (this.statusFilter === 'medical') return x.info.group === 'medical';
       return true;
     });
 
+    const q = (this.search || '').trim().toLowerCase();
+
     root.innerHTML = `
-      <div class="space-y-4 text-xs plp-fade-enter">
-        <section class="rounded-[24px] p-5 plp-elevated space-y-3 text-[#203A3C]" style="background:#CDE59F;">
-          <div class="flex items-center justify-between gap-2">
-            <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold tnums">ห้อง ${esc(this.className)} · ${formatThaiDate(this.dateISO, true)}</span>
-            <button type="button" onclick="window.ROLE_HOMEROOM.copyClassCheckSummary()" class="h-8 px-3 rounded-full bg-[#203A3C] text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
-              <i data-lucide="copy" class="w-3 h-3"></i> ส่ง LINE
-            </button>
-          </div>
-          <h2 class="font-hero font-bold text-2xl leading-none tnums">${dayPresent + boarderPresent}<span class="text-sm font-sans font-semibold text-[#203A3C]/75"> / ${dayList.length + boarderList.length} คน มาเรียน</span></h2>
-          <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${dayPresent}/${dayList.length}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ไป-กลับ</p></div>
-            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums">${boarderPresent}/${boarderList.length}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">ประจำ</p></div>
-            <div class="bg-white/65 rounded-2xl py-2"><p class="font-bold text-base leading-none tnums ${activeCases.length ? 'text-purple-700' : ''}">${activeCases.length}</p><p class="text-[10.5px] text-[#203A3C]/75 mt-1">อยู่เรือนพยบ.</p></div>
-          </div>
-        </section>
+      <div class="space-y-4 text-xs">
+        ${this.renderWeeklyStripHTML()}
+        ${!editable ? renderReadOnlyBannerHTML(this.dateISO) : ''}
+        ${this.renderRoomSelectorIfAllowed()}
 
-        ${activeCases.length ? `
-          <section class="soft-card plp-elevated overflow-hidden">
-            <div class="px-4 py-2.5 bg-[#EDE6F9] flex items-center justify-between">
-              <h3 class="plp-t-card text-[#4A2D82] tnums">อยู่เรือนพยาบาลตอนนี้ (${activeCases.length})</h3>
-              <button type="button" onclick="window.ROLE_HOMEROOM.tab='meds_clinic';window.APP.render();" class="text-[11px] font-bold text-[#4A2D82]">ดูทั้งหมด ›</button>
-            </div>
-            <div class="divide-y divide-line/60 bg-white">
-              ${activeCases.map(c => {
-                const st = myStudents.find(x => x.id === c.studentId) || c;
-                const normSt = normalizeCaseStatus(c.status);
-                const ready = normSt === 'รอกลับห้อง/หอ';
-                const syms = parseKnownMultiSelect(c.symptoms, symMaster);
-                const tIn = c.time || c.timeIn || '-';
-                return `
-                  <div class="p-3.5 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                      <p class="text-[11px] text-muted tnums">เข้า ${esc(tIn)} น. · ${esc(syms.slice(0, 2).join(', ') || '-')}</p>
-                    </div>
-                    <span class="shrink-0 plp-badge ${ready ? 'plp-badge-green' : 'plp-badge-neutral'}">
-                      ${ready ? '✓ ไปรับกลับได้' : esc(normSt)}
-                    </span>
+        ${!this.roomName ? `
+          <div class="soft-card p-8 text-center text-muted">
+            <p class="font-bold text-sm text-ink">ยังไม่ได้กำหนดห้องเรียนประจำชั้น</p>
+            <p class="mt-1">กรุณาติดต่อผู้ดูแลระบบเพื่อระบุห้องเรียนในโปรไฟล์บุคลากรค่ะ</p>
+          </div>
+        ` : `
+          <!-- แจ้งเตือนโรคเฝ้าระวังเฉพาะห้องนี้ -->
+          ${surv.alerts.length ? `
+            <section class="soft-card plp-elevated bg-rose-50 p-4 border border-rose-200 space-y-2">
+              <div class="flex items-center gap-2 text-rose-900">
+                <i data-lucide="shield-alert" class="w-4 h-4 text-[#DC2626] shrink-0"></i>
+                <h2 class="font-bold text-sm">แจ้งเตือนโรคเฝ้าระวังในห้อง ${esc(this.roomName)}</h2>
+              </div>
+              ${surv.alerts.map(al => `
+                <div class="p-3 rounded-2xl bg-white space-y-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <b class="text-rose-950">${esc(al.disease)}</b>
+                    <span class="plp-badge plp-badge-red tnums">พบ ${al.count} คน / ${al.days} วัน</span>
                   </div>
-                `;
-              }).join('')}
-            </div>
-          </section>
-        ` : ''}
-
-        ${pendingGate.length ? `
-          <section class="soft-card overflow-hidden">
-            <div class="px-4 py-2.5 bg-amber-50 flex items-center justify-between">
-              <h3 class="plp-t-card text-amber-900 tnums">ยังไม่มา / รอข้อมูลป้อมยาม (${pendingGate.length})</h3>
-            </div>
-            <div class="divide-y divide-line/60 bg-white">
-              ${pendingGate.map(st => `
-                <div class="p-3.5 space-y-2">
-                  <div class="flex items-center gap-2.5 min-w-0">
-                    ${avatarHTML(st, 'sm')}
-                    <div class="min-w-0">
-                      <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                      <p class="text-[11px] text-muted">ไป-กลับ · ยังไม่มีข้อมูลเข้าโรงเรียน</p>
-                    </div>
-                  </div>
-                  ${canAct ? `
-                    <div class="grid grid-cols-3 gap-1.5">
-                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LATE')" class="h-9 rounded-2xl bg-[#203A3C] text-white font-bold">รับมาสาย</button>
-                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_SICK')" class="h-9 rounded-2xl bg-[#EBF1F6] text-ink font-bold">ลาป่วย</button>
-                      <button type="button" onclick="window.ROLE_HOMEROOM.markDayStatus('${esc(st.id)}','LEAVE_PERSONAL')" class="h-9 rounded-2xl bg-[#EBF1F6] text-ink font-bold">ลากิจ</button>
-                    </div>
-                  ` : ''}
+                  <p class="text-[11.5px] text-rose-900 leading-snug"><b>มาตรการ:</b> ${esc(al.measure)}</p>
+                  <p class="text-[11px] text-muted">${al.events.map(e => `${esc(e.studentName)} (${formatThaiDate(e.date)})`).join(', ')}</p>
                 </div>
               `).join('')}
+            </section>
+          ` : surv.recentEvents.length ? `
+            <section class="soft-card p-3.5 bg-amber-50/85 text-amber-950 space-y-1">
+              <p class="font-bold flex items-center gap-1.5"><i data-lucide="info" class="w-4 h-4 text-amber-700 shrink-0"></i> พบโรคติดต่อในห้องรอบ 7 วัน (${surv.recentEvents.length} รายการ · ยังไม่ถึงเกณฑ์ระบาด)</p>
+              <p class="text-[11px] leading-snug">${surv.recentEvents.map(e => `${esc(e.studentName)}: ${esc(e.diseases.join(', '))} (${formatThaiDate(e.date)})`).join(' · ')}</p>
+            </section>
+          ` : ''}
+
+          <!-- แถบแจ้งเตือนเด็กในห้องที่อยู่เรือนพยาบาล / รอกลับห้อง / เฝ้าระวังต่อเนื่อง -->
+          ${(waitPickCases.length || activeInfCases.length || careCases.length) ? `
+            <section class="soft-card plp-elevated overflow-hidden">
+              <div class="px-4 py-2.5 ${waitPickCases.length ? 'bg-[#DCF0F3]' : 'bg-[#EDE6FA]'} flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2.5 h-2.5 rounded-full ${waitPickCases.length ? 'bg-[#3F8897]' : 'bg-[#7C3AED]'} shrink-0"></span>
+                  <h2 class="font-bold text-sm text-ink truncate">แจ้งเตือนเรือนพยาบาลห้อง ${esc(this.roomName)}</h2>
+                </div>
+                ${waitPickCases.length ? `<span class="plp-badge !bg-[#203A3C] !text-white tnums shrink-0">รอกลับห้อง ${waitPickCases.length}</span>` : ''}
+              </div>
+
+              <div class="divide-y divide-line/60 bg-white">
+                ${waitPickCases.map(c => {
+                  const st = roomStudents.find(x => x.id === c.studentId) || c;
+                  return `
+                    <div class="p-3.5 bg-[#F2F7FD]/70 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="plp-badge !bg-[#3F8897] !text-white text-[10px]">รอกลับห้องเรียน</span>
+                          <span class="plp-t-card truncate">${formatStudentNameHTML(st)}</span>
+                        </div>
+                        ${c.service ? `<p class="text-[11px] text-muted mt-0.5 leading-snug">การดูแล: ${esc(c.service)}</p>` : ''}
+                      </div>
+                      <span class="text-[11px] font-bold text-[#3F8897] shrink-0 tnums">${esc(c.time || '-')} น.</span>
+                    </div>
+                  `;
+                }).join('')}
+
+                ${activeInfCases.map(c => {
+                  const st = roomStudents.find(x => x.id === c.studentId) || c;
+                  return `
+                    <div class="p-3.5 flex items-center justify-between gap-2">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="plp-badge ${c.status==='รอส่งต่อ รพ.'?'plp-badge-red':'plp-badge-amber'} text-[10px]">${esc(c.status)}</span>
+                          <span class="plp-t-card truncate">${formatStudentNameHTML(st)}</span>
+                        </div>
+                        ${c.hospital ? `<p class="text-[11px] text-rose-700 font-semibold mt-0.5">ส่งต่อ: ${esc(c.hospital)}</p>` : ''}
+                      </div>
+                      <span class="text-[11px] text-muted shrink-0 tnums">${esc(c.time || '-')} น.</span>
+                    </div>
+                  `;
+                }).join('')}
+
+                ${careCases.map(c => {
+                  const st = roomStudents.find(x => x.id === c.studentId) || c;
+                  return `
+                    <div class="p-3.5 bg-purple-50/40">
+                      <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="plp-badge !bg-[#EDE6FA] !text-[#5B21B6] text-[10px]">พยาบาลฝากเฝ้าระวัง</span>
+                        <span class="plp-t-card truncate">${formatStudentNameHTML(st)}</span>
+                      </div>
+                      <p class="text-[11.5px] text-rose-700 font-semibold mt-0.5 leading-snug">${esc(c.continuousCare)}</p>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          ` : ''}
+
+          <!-- การ์ดสรุปยอดประจำวัน + ปุ่มยืนยันเช็กชื่อ & คัดลอก LINE แบบ Formal -->
+          <section class="soft-card p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  <h2 class="plp-t-section text-ink">ห้อง ${esc(this.roomName)}</h2>
+                  ${isMixed ? '<span class="plp-badge !bg-[#E6F4F3] !text-[#2D6E6B] text-[10.5px]">ห้องเรียนคละ</span>' : ''}
+                </div>
+                <p class="text-[11px] text-muted tnums mt-0.5">${formatThaiDate(this.dateISO, true)} · ทั้งหมด ${counts.total} คน</p>
+              </div>
+              <button type="button" onclick="window.ROLE_HOMEROOM.copyFormalAttendanceLine()" class="shrink-0 h-9 px-3 rounded-full bg-[#EBF1F6] text-ink font-bold flex items-center gap-1 active:scale-95 transition">
+                <i data-lucide="copy" class="w-3.5 h-3.5 text-[#059669]"></i> คัดลอก LINE
+              </button>
             </div>
+
+            <div class="grid grid-cols-4 gap-1.5 text-center tnums">
+              <div class="py-2 rounded-2xl bg-[#ECFDF5]"><b class="text-base text-[#065F46]">${counts.present}</b><p class="text-[10px] text-[#065F46]">มาเรียน</p></div>
+              <div class="py-2 rounded-2xl bg-amber-50"><b class="text-base text-amber-800">${counts.late}</b><p class="text-[10px] text-amber-900">มาสาย</p></div>
+              <div class="py-2 rounded-2xl bg-[#EBF1F6]"><b class="text-base text-ink">${counts.absent}</b><p class="text-[10px] text-muted">ไม่มา/บ้าน</p></div>
+              <div class="py-2 rounded-2xl bg-rose-50"><b class="text-base text-rose-700">${counts.medical}</b><p class="text-[10px] text-rose-800">พยบ./รพ.</p></div>
+            </div>
+
+            ${editable ? `
+              <button type="button" onclick="window.ROLE_HOMEROOM.confirmHomeroomToday(this)" class="plp-btn-checkall w-full ${isConfirmed ? 'is-done' : ''}">
+                <i data-lucide="${isConfirmed ? 'check-circle-2' : 'check'}" class="w-4 h-4"></i>
+                <span>${isConfirmed ? `ยืนยันยอดห้องเรียนแล้ว (${esc(this.homeroomDoc?.confirmedAt || '-')} น.) ✓` : 'ยืนยันเช็กชื่อประจำวันห้องนี้'}</span>
+              </button>
+            ` : ''}
+
+            ${movedCnt > 0 ? `
+              <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-2xl bg-[#F2F7FD] text-[11px]">
+                <span class="text-muted">มีเด็กในทะเบียนนี้เรียนห้องคละ ${movedCnt} คน</span>
+                <button type="button" onclick="window.ROLE_HOMEROOM.hideMovedToMixed=!window.ROLE_HOMEROOM.hideMovedToMixed;window.APP.render();" class="font-bold text-[#3F8897]">${this.hideMovedToMixed ? 'แสดงด้วย' : 'ซ่อนไว้ก่อน'}</button>
+              </div>
+            ` : ''}
+
+            ${renderSearchBoxHTML({
+              id: 'homeroomSearchInp',
+              value: this.search,
+              oninputExpr: 'window.ROLE_HOMEROOM.filterStudentListDom(this.value)',
+              placeholder: 'ค้นหาชื่อเล่น ชื่อจริง หอนอน หรือชั้นเรียน...',
+              bgClass: 'bg-[#EBF1F6]'
+            })}
+
+            ${filterChips.length > 1 ? `
+              <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+                ${filterChips.map(fc => `
+                  <button type="button" onclick="window.ROLE_HOMEROOM.statusFilter='${fc.key}';window.APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] transition ${this.statusFilter===fc.key ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${fc.label}</button>
+                `).join('')}
+              </div>
+            ` : ''}
           </section>
-        ` : ''}
 
-        <div class="space-y-2">
-          <div class="relative">
-            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"></i>
-            <input type="search" value="${esc(this.search)}" oninput="window.ROLE_HOMEROOM.filterDomList(this.value)" placeholder="ค้นหาชื่อนักเรียนในห้อง..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-4 text-sm outline-none" />
-          </div>
-          <div class="flex gap-1.5 overflow-x-auto pb-0.5">
-            ${[['all',`ทั้งหมด (${myStudents.length})`],['day',`ไป-กลับ (${dayList.length})`],['boarder',`ประจำ (${boarderList.length})`],['alert','มีประเด็น/ไข้']].map(([k, lbl]) => `
-              <button type="button" onclick="window.ROLE_HOMEROOM.roomFilter='${k}';window.APP.render();" class="shrink-0 px-3 h-8 rounded-full font-bold transition ${this.roomFilter===k?'bg-[#203A3C] text-white':'bg-white text-ink'}">${lbl}</button>
-            `).join('')}
-          </div>
-        </div>
+          <!-- รายชื่อนักเรียนในห้อง (รวมประจำ 6 หอ + ไป-กลับ) -->
+          <section id="homeroomListWrap" class="soft-card overflow-hidden divide-y divide-line/60">
+            ${visibleRows.map(({ st, info }) => {
+              const hay = `${st.nickname || ''} ${st.fullName || ''} ${st.fullNameNoTitle || ''} ${st.className || ''} ${st.dormShort || ''} ${info.label}`.toLowerCase();
+              const movedBadge = (!isMixed && st.studyRoom && st.studyRoom !== this.roomName)
+                ? `<span class="plp-badge plp-badge-neutral !py-0.5 !px-2 text-[10px]">เรียนห้อง ${esc(st.studyRoom)}</span>`
+                : (isMixed && st.className)
+                  ? `<span class="plp-badge !bg-[#E6F4F3] !text-[#2D6E6B] !py-0.5 !px-2 text-[10px]">ทะเบียน ${esc(st.className)}</span>`
+                  : '';
 
-        <section class="soft-card overflow-hidden divide-y divide-line/60">
-          ${filteredAll.map(st => {
-            const hay = `${st.nickname} ${st.fullName || ''} ${st.fullNameNoTitle}`.toLowerCase();
-            const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
-            const cCase = clinicMap[st.id];
-            const isDay = st.studentType === 'ไป-กลับ';
-            const isBoarder = st.studentType === 'ประจำ';
-
-            let rightBadge = '';
-            let subLine = '';
-
-            if (isDay) {
-              const r = recs[st.id] || {};
-              subLine = r.arrivedAt ? `เข้า ${r.arrivedAt} น.${r.dropoffBy ? ` · ${r.dropoffBy}` : ''}` : 'ไป-กลับ';
-              if (r.earlyLeave) rightBadge = `<span class="plp-badge plp-badge-red tnums">กลับก่อน ${r.earlyLeaveAt || ''}</span>`;
-              else if (r.dismissed) rightBadge = `<span class="plp-badge plp-badge-neutral">รับกลับแล้ว</span>`;
-              else if (r.status === 'PRESENT') rightBadge = `<span class="plp-badge plp-badge-green">มาเรียน ✓</span>`;
-              else if (r.status === 'LATE') rightBadge = `<span class="plp-badge plp-badge-amber">มาสาย</span>`;
-              else if (r.status === 'LEAVE_SICK') rightBadge = `<span class="plp-badge plp-badge-amber">ลาป่วย</span>`;
-              else if (r.status === 'LEAVE_PERSONAL') rightBadge = `<span class="plp-badge plp-badge-neutral">ลากิจ</span>`;
-              else rightBadge = `<span class="plp-badge plp-badge-neutral">ยังไม่มา</span>`;
-            } else if (isBoarder) {
-              const pub = this.dormPubMap[st.dormId] || {};
-              const submitted = Boolean(pub.confirmedMorning);
-              const temp = pub.morningTemps?.[st.id] || '';
-              const mood = pub.morningMoods?.[st.id] || 'ปกติ';
-              const isFever = submitted && !isNaN(parseFloat(temp)) && parseFloat(temp) >= feverTh;
-              const s = pub.statuses?.[st.id] || 'IN_SCHOOL';
-              subLine = submitted ? `อารมณ์: ${mood}${temp ? ` · ${temp}°C` : ''}` : 'รอหอยืนยันเช้า';
-              if (isFever) rightBadge = `<span class="plp-badge !bg-[#DC2626] !text-white tnums">${esc(temp)}°C</span>`;
-              else if (!submitted) rightBadge = `<span class="plp-badge plp-badge-amber">รอยืนยัน</span>`;
-              else rightBadge = `<span class="plp-badge plp-badge-green">${s==='AT_HOME'?'กลับบ้าน':s==='HOSPITAL'?'ส่ง รพ.':s==='INFIRMARY'?'เรือนพยบ.':'มาเรียน'}</span>`;
-            } else {
-              subLine = 'เรียนตามบ้าน';
-              rightBadge = `<span class="plp-badge plp-badge-amber">เรียนบ้าน</span>`;
-            }
-
-            return `
-              <button type="button" data-hr-row data-hay="${esc(hay)}" ${hide} onclick="window.ROLE_HOMEROOM.openStudentDetailSheet('${esc(st.id)}')" class="w-full p-3.5 bg-white flex items-center justify-between gap-2 text-left active:bg-[#F2F7FD] transition">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  ${avatarHTML(st, 'sm')}
-                  <div class="min-w-0">
-                    <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                    <div class="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px] text-muted tnums">
-                      ${isBoarder ? dormTagHTML(st) : ''}
-                      <span>${esc(subLine)}</span>
-                      ${cCase ? `<span class="plp-badge plp-badge-amber !py-0.5 !px-2 text-[10px]">อยู่เรือนพยบ.</span>` : ''}
+              return `
+                <button type="button" data-hr-row data-hay="${esc(hay)}" ${q && !hay.includes(q) ? 'style="display:none;"' : ''} onclick="window.ROLE_HOMEROOM.openStudentSheet('${esc(st.id)}')" class="w-full p-3.5 bg-white text-left flex items-start justify-between gap-2.5 active:bg-[#F2F7FD] transition">
+                  <div class="flex items-start gap-2.5 min-w-0">
+                    ${avatarHTML(st, 'sm', info.isFever)}
+                    <div class="min-w-0 space-y-0.5">
+                      <p class="plp-t-card truncate">${formatStudentNameHTML(st)}</p>
+                      <div class="flex items-center gap-1.5 flex-wrap text-[11px]">
+                        <span class="font-semibold" style="color:${st.dormColor};">${st.isDayStudent ? 'ไป-กลับ' : `หอ${esc(st.dormShort)}`}</span>
+                        ${movedBadge}
+                        ${info.temp ? `<span class="tnums font-bold ${info.isFever ? 'text-rose-600' : 'text-muted'}">· ${esc(info.temp)}°C</span>` : ''}
+                      </div>
+                      ${info.subDetail ? `<p class="text-[11px] text-muted leading-snug">${esc(info.subDetail)}</p>` : ''}
+                      ${info.hrNote ? `<p class="text-[11px] text-[#2D6E6B] font-semibold leading-snug">โน้ต ปจช.: ${esc(info.hrNote)}</p>` : ''}
+                      ${info.careCase ? `<p class="text-[11px] text-rose-700 font-semibold leading-snug">เฝ้าระวัง: ${esc(info.careCase.continuousCare)}</p>` : ''}
                     </div>
                   </div>
-                </div>
-                <div class="shrink-0 flex items-center gap-1">
-                  ${rightBadge}
-                  <i data-lucide="chevron-right" class="w-4 h-4 text-muted/60"></i>
-                </div>
-              </button>
-            `;
-          }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่พบรายชื่อนักเรียน</div>'}
-        </section>
+                  <span class="plp-badge ${info.badgeCls} shrink-0 tnums">${esc(info.label)}</span>
+                </button>
+              `;
+            }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่พบรายชื่อนักเรียนในตัวกรองนี้</div>'}
+          </section>
+        `}
       </div>
     `;
   },
 
-  openStudentDetailSheet(sid) {
-    const st = this.getMyStudents().find(x => x.id === sid);
+  filterStudentListDom(qVal) {
+    this.search = qVal;
+    const q = qVal.trim().toLowerCase();
+    const box = document.getElementById('homeroomListWrap');
+    if (!box) return;
+    box.querySelectorAll('[data-hr-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  async confirmHomeroomToday(btnEl) {
+    if (!this.canEditDate() || !this.roomName) return;
+    const run = async () => {
+      const hrKey = `${this.dateISO}_${encodeRoomDocKey(this.roomName)}`;
+      const prevConfirmed = Boolean(this.homeroomDoc?.confirmed);
+      const prevAt = this.homeroomDoc?.confirmedAt || '';
+      const nowT = nowHHMM();
+      const actor = this.app.profile?.name || this.app.profile?.email || 'ครูประจำชั้น';
+
+      await FB.saveDocMerge(['dailyHomeroom', hrKey], {
+        date: this.dateISO,
+        roomName: this.roomName,
+        confirmed: true,
+        confirmedAt: nowT,
+        confirmedBy: actor
+      });
+      this.weekConfirmMap[this.dateISO] = true;
+      await FB.logAudit(`ครูประจำชั้นยืนยันยอดห้อง ${this.roomName} (${formatThaiDate(this.dateISO)})`);
+
+      showUndoToast(`ยืนยันยอดห้อง ${this.roomName} แล้ว (${nowT} น.)`, async () => {
+        await FB.saveDocMerge(['dailyHomeroom', hrKey], { confirmed: prevConfirmed, confirmedAt: prevAt });
+        this.weekConfirmMap[this.dateISO] = prevConfirmed;
+      });
+    };
+    if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังยืนยัน...');
+    else await run();
+  },
+
+  openStudentSheet(sid) {
+    const st = this.allStudents.find(x => x.id === sid);
     if (!st) return;
-    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
-    const isDay = st.studentType === 'ไป-กลับ';
-    const isBoarder = st.studentType === 'ประจำ';
-    const r = this.gateDoc?.records?.[st.id] || {};
-    const pub = isBoarder ? (this.dormPubMap[st.dormId] || {}) : {};
-    const appt = isBoarder ? this.dormStatusMap[st.dormId]?.appointments?.[st.id] : null;
-    const bc = r.bodyCheck || {};
+    const editable = this.canEditDate();
+    const info = this.getStudentEffectiveStatus(st);
+    this._editStudentDraft = {
+      sid: st.id,
+      override: info.hrOv || '',
+      note: info.hrNote || ''
+    };
+    const d = this._editStudentDraft;
 
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
@@ -451,478 +820,181 @@ export const HomeroomRole = {
           ${avatarHTML(st, 'sm')}
           <div class="min-w-0">
             <h3 class="plp-t-section truncate">${formatStudentNameHTML(st)}</h3>
-            <p class="text-xs text-muted">${esc(st.studentType)}</p>
+            <p class="text-xs text-muted">${st.isDayStudent ? 'นักเรียนไป-กลับ' : `หอ${esc(st.dormFull)}`}${st.studyRoom ? ` · ห้องคละ ${esc(st.studyRoom)}` : ''}</p>
           </div>
         </div>
-        <button type="button" onclick="window.APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+        <button type="button" onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
-      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs sheet-safe-pb">
-        ${st.foodAllergy ? `<div class="p-3 rounded-2xl bg-rose-50 text-rose-800 font-bold">แพ้อาหาร/ยา: ${esc(st.foodAllergy)}</div>` : ''}
-
-        ${isDay ? `
-          <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-1.5">
-            <p class="font-bold text-ink">ข้อมูลรับเข้าจากป้อมยาม</p>
-            ${r.arrivedAt ? `
-              <p>เวลาเข้า: <b class="tnums">${esc(r.arrivedAt)} น.</b> (${r.status === 'LATE' ? 'มาสาย' : 'มาเรียนปกติ'})</p>
-              <p>ผู้มาส่ง: <b>${esc(r.dropoffBy || '-')}</b></p>
-              <p>ยากลางวัน: <b>${(st.noonMeds || []).length ? (r.medReceived ? 'รับฝากยาแล้ว ✓' : 'ยังไม่ได้รับฝากยา') : 'ไม่มียา'}</b></p>
-              <p>ตรวจร่างกาย: <b>${r.bodyOk !== false ? 'ปกติทั้งหมด ✓' : esc(r.bodyNote || 'พบความผิดปกติ')}</b></p>
-              ${bc.otherNote ? `<p>หมายเหตุ: ${esc(bc.otherNote)}</p>` : ''}
-            ` : '<p class="text-muted">ยังไม่มีข้อมูลรับเข้าจากป้อมยาม</p>'}
-          </div>
-          ${canAct && ['PRESENT', 'LATE'].includes(r.status) && !r.earlyLeave && !r.dismissed ? `
-            <button type="button" onclick="window.APP.closeSheet(true);window.ROLE_HOMEROOM.openEarlyLeaveSheet('${esc(st.id)}');" class="plp-btn plp-btn-danger w-full">บันทึกผู้ปกครองรับกลับก่อนเวลา</button>
-          ` : ''}
-        ` : isBoarder ? `
-          <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-1.5">
-            <p class="font-bold text-ink">ข้อมูลเช้าจากหอนอน</p>
-            ${pub.confirmedMorning ? `
-              <p>อุณหภูมิเช้า: <b class="tnums">${esc(pub.morningTemps?.[st.id] || '-')} °C</b></p>
-              <p>อารมณ์เช้า: <b>${esc(pub.morningMoods?.[st.id] || 'ปกติ')}</b></p>
-              ${pub.lowSleepMap?.[st.id] ? `<p class="text-purple-800 font-semibold tnums">เวลานอนเมื่อคืน: ${esc(pub.lowSleepMap[st.id])} ชม.</p>` : ''}
-            ` : '<p class="text-muted">รอครูหอนอนยืนยันยอดรอบเช้า</p>'}
-            ${appt?.date ? `<p class="text-[#203A3C] font-semibold tnums">นัดพบแพทย์: ${formatThaiDateBE(appt.date)} ${esc(appt.hospital || '')}</p>` : ''}
-          </div>
-        ` : ''}
-      </div>
-    `, false, false, false);
-  },
-
-  /* ========================================================================
-   * แท็บ 2: ยาและพยาบาล
-   * ======================================================================== */
-  renderMedsClinicTab(root, dayList) {
-    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
-    const recs = this.gateDoc?.records || {};
-    const myStudents = this.getMyStudents();
-    const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
-    const medStudents = dayList.filter(st => (st.noonMeds || []).length > 0 && ['PRESENT','LATE'].includes(recs[st.id]?.status));
-    const activeCases = this.clinicAlerts.filter(c => !CLOSED_CLINIC_STATUSES.includes(normalizeCaseStatus(c.status)));
-    const doneCases = this.clinicAlerts.filter(c => CLOSED_CLINIC_STATUSES.includes(normalizeCaseStatus(c.status)));
-
-    root.innerHTML = `
-      <div class="space-y-4 text-xs plp-fade-enter">
-        <section class="soft-card overflow-hidden">
-          <div class="px-4 py-2.5 bg-[#EBF1F6] flex items-center justify-between">
-            <h2 class="plp-t-card text-ink tnums">ยากลางวัน · ไป-กลับ (${medStudents.length} คน)</h2>
-          </div>
-          <div class="divide-y divide-line/60 bg-white">
-            ${medStudents.map(st => {
-              const cur = recs[st.id]?.noonMedStatus || '';
-              const taken = cur === 'กินแล้ว';
-              return `
-                <div class="p-3.5 space-y-2">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                      <p class="text-[11px] text-muted">${st.noonMeds.map(m => `${m.name} (${m.dose})`).join(', ')}</p>
-                    </div>
-                    <button type="button" ${canAct ? '' : 'disabled'} onclick="window.ROLE_HOMEROOM.markNoonMed('${esc(st.id)}','${taken ? 'ไม่กิน/ไม่ได้เอามา' : 'กินแล้ว'}')" class="shrink-0 w-9 h-9 rounded-full flex items-center justify-center font-bold transition ${taken ? 'bg-[#059669] text-white' : 'bg-[#EBF1F6] text-muted'} ${canAct ? '' : 'opacity-65'}">
-                      <i data-lucide="check" class="w-4 h-4"></i>
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('') || '<div class="p-6 text-center text-muted">ไม่มีนักเรียนไป-กลับที่ต้องกินยากลางวัน</div>'}
-          </div>
-        </section>
-
-        <section class="soft-card overflow-hidden">
-          <div class="px-4 py-2.5 bg-[#EDE6F9] flex items-center justify-between">
-            <h2 class="plp-t-card text-[#4A2D82] tnums">กำลังอยู่เรือนพยาบาล (${activeCases.length})</h2>
-          </div>
-          <div class="divide-y divide-line/60 bg-white">
-            ${activeCases.map(c => {
-              const st = myStudents.find(x => x.id === c.studentId) || c;
-              const syms = parseKnownMultiSelect(c.symptoms, symMaster);
-              const tIn = c.time || c.timeIn || '-';
-              return `
-                <div class="p-3.5 space-y-1">
-                  <div class="flex justify-between gap-2">
-                    <span class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</span>
-                    <span class="plp-badge plp-badge-amber shrink-0">${esc(normalizeCaseStatus(c.status))}</span>
-                  </div>
-                  <p class="text-muted tnums">เข้า ${esc(tIn)} น. · อาการ: ${esc(syms.join(', ') || '-')}</p>
-                  ${c.continuousCare ? `<p class="text-rose-700 font-semibold">เฝ้าระวัง: ${esc(c.continuousCare)}</p>` : ''}
-                </div>
-              `;
-            }).join('') || '<div class="p-6 text-center text-muted">ไม่มีนักเรียนกำลังอยู่เรือนพยาบาล</div>'}
-          </div>
-        </section>
-
-        ${doneCases.length ? `
-          <section class="soft-card overflow-hidden">
-            <div class="px-4 py-2.5 bg-[#EBF1F6]">
-              <h2 class="plp-t-card text-ink tnums">รับกลับห้อง/หอแล้ววันนี้ (${doneCases.length})</h2>
-            </div>
-            <div class="divide-y divide-line/60 bg-white">
-              ${doneCases.map(c => {
-                const st = myStudents.find(x => x.id === c.studentId) || c;
-                const tIn = c.time || c.timeIn || '-';
-                const tOut = c.closedTime || c.timeOut || '-';
-                return `
-                  <div class="p-3.5 space-y-0.5">
-                    <div class="flex justify-between gap-2">
-                      <span class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</span>
-                      <span class="plp-badge plp-badge-green shrink-0">${esc(normalizeCaseStatus(c.status))}</span>
-                    </div>
-                    <p class="text-[11px] text-muted tnums">เข้า ${esc(tIn)} น. · ออก ${esc(tOut)} น.</p>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </section>
-        ` : ''}
-      </div>
-    `;
-  },
-
-  /* ========================================================================
-   * แท็บ 3: ส่งกลับ (รับกลับก่อนเวลา)
-   * ======================================================================== */
-  renderDismissTab(root, dayList) {
-    const canAct = !this.isReadOnly() && !isWeekendISO(this.dateISO);
-    const recs = this.gateDoc?.records || {};
-    const inClass = dayList.filter(st => ['PRESENT', 'LATE'].includes(recs[st.id]?.status) && !recs[st.id]?.earlyLeave && !recs[st.id]?.dismissed);
-    const leftEarly = dayList.filter(st => recs[st.id]?.earlyLeave);
-
-    root.innerHTML = `
-      <div class="space-y-4 text-xs plp-fade-enter">
-        <section class="rounded-[24px] p-5 plp-elevated space-y-1.5 text-[#203A3C]" style="background:#FAD564;">
-          <span class="inline-block px-2.5 py-0.5 rounded-full bg-white/75 text-[11px] font-bold">รับกลับก่อนเวลา (ตัดคิวป้อมยามอัตโนมัติ)</span>
-          <h2 class="font-hero font-bold text-2xl leading-none tnums pt-1">${inClass.length} คน <span class="text-sm font-sans font-semibold text-[#203A3C]/75">อยู่ในห้องเรียน</span></h2>
-          <p class="text-[#203A3C]/80 font-semibold tnums">รับกลับก่อนเวลาแล้ว ${leftEarly.length} คน</p>
-        </section>
-
-        <section class="soft-card overflow-hidden divide-y divide-line/60">
-          ${inClass.map(st => {
-            const r = recs[st.id] || {};
-            return `
-              <div class="p-3.5 bg-white flex items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  ${avatarHTML(st, 'sm')}
-                  <div class="min-w-0">
-                    <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                    <p class="text-[11px] text-muted tnums">เข้า ${esc(r.arrivedAt || '-')} น.${(st.noonMeds || []).length ? ' · มียากลางวัน' : ''}</p>
-                  </div>
-                </div>
-                ${canAct ? `<button type="button" onclick="window.ROLE_HOMEROOM.openEarlyLeaveSheet('${esc(st.id)}')" class="shrink-0 h-10 px-3.5 rounded-2xl bg-[#DC2626] text-white font-bold active:scale-95 transition">รับกลับก่อนเวลา</button>` : ''}
-              </div>
-            `;
-          }).join('') || '<div class="p-8 text-center text-muted bg-white">ไม่มีนักเรียนไป-กลับที่อยู่ในห้อง</div>'}
-        </section>
-
-        ${leftEarly.length ? `
-          <section class="soft-card overflow-hidden">
-            <div class="px-4 py-2.5 bg-[#EBF1F6]">
-              <h3 class="plp-t-card text-ink tnums">รับกลับก่อนเวลาแล้ว (${leftEarly.length} คน)</h3>
-            </div>
-            <div class="divide-y divide-line/60 bg-white">
-              ${leftEarly.map(st => {
-                const r = recs[st.id] || {};
-                return `
-                  <div class="p-3.5 flex items-center justify-between gap-2">
-                    <div class="min-w-0">
-                      <p class="plp-t-card truncate">${formatStudentNameHTML(st, false)}</p>
-                      <p class="text-[11px] text-muted tnums">กลับเวลา ${esc(r.earlyLeaveAt || '-')} น.${r.pickupBy ? ` · ${esc(r.pickupBy)}` : ''}${r.earlyLeaveReason ? ` (${esc(r.earlyLeaveReason)})` : ''}</p>
-                    </div>
-                    ${canAct ? `<button type="button" onclick="window.ROLE_HOMEROOM.undoEarlyLeave('${esc(st.id)}')" class="shrink-0 h-8 px-3 rounded-xl bg-rose-50 text-rose-700 font-bold">ยกเลิก</button>` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </section>
-        ` : ''}
-      </div>
-    `;
-  },
-
-  isEarlyAllNormal() {
-    const d = this.earlyDraft;
-    if (!d) return false;
-    return d.tempOk && d.respOk && d.skinOk && d.hygieneOk && !d.hasWound;
-  },
-
-  syncEarlyAllNormalBtnDom() {
-    const btn = document.getElementById('hrBtnAllNormal');
-    if (btn) btn.classList.toggle('is-done', this.isEarlyAllNormal());
-  },
-
-  openEarlyLeaveSheet(sid) {
-    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
-    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
-    const st = this.getMyStudents().find(x => x.id === sid);
-    if (!st) return;
-    const old = this.gateDoc?.records?.[sid] || {};
-    this.earlyDraft = {
-      sid,
-      timeVal: nowHHMM(),
-      hasNoonMed: Boolean((st.noonMeds || []).length || old.medReceived),
-      medReturned: false,
-      guardian: old.dropoffBy || 'บิดา',
-      guardianOther: '',
-      reason: 'ธุระส่วนตัว',
-      tempOk: false,
-      respOk: false,
-      skinOk: false,
-      hygieneOk: false,
-      hasWound: false,
-      woundNote: '',
-      otherNote: ''
-    };
-    this.renderEarlyLeaveSheet(st);
-  },
-
-  markEarlyAllNormalDom() {
-    if (!this.earlyDraft) return;
-    this.earlyDraft.tempOk = true;
-    this.earlyDraft.respOk = true;
-    this.earlyDraft.skinOk = true;
-    this.earlyDraft.hygieneOk = true;
-    this.earlyDraft.hasWound = false;
-    this.earlyDraft.woundNote = '';
-    ['hrEarlyTemp', 'hrEarlyResp', 'hrEarlySkin', 'hrEarlyHygiene'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.checked = true;
-    });
-    this.setEarlyWoundDom(false);
-    this.syncEarlyAllNormalBtnDom();
-    this.app.sheetDirty = true;
-  },
-
-  setEarlyReasonDom(rs) {
-    if (!this.earlyDraft) return;
-    this.earlyDraft.reason = rs;
-    document.querySelectorAll('[data-hr-reason]').forEach(btn => {
-      const on = btn.getAttribute('data-hr-reason') === rs;
-      btn.className = `h-9 rounded-full font-bold transition ${on ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
-    });
-    this.app.sheetDirty = true;
-  },
-
-  setEarlyGuardianDom(g) {
-    if (!this.earlyDraft) return;
-    this.earlyDraft.guardian = g;
-    document.querySelectorAll('[data-hr-guard]').forEach(btn => {
-      const on = btn.getAttribute('data-hr-guard') === g;
-      btn.className = `px-3 h-8 rounded-full font-bold transition ${on ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
-    });
-    const col = document.getElementById('hrEarlyGuardOtherCollapse');
-    if (col) col.classList.toggle('is-open', g === 'อื่นๆ');
-    this.app.sheetDirty = true;
-  },
-
-  setEarlyWoundDom(hasWound) {
-    if (!this.earlyDraft) return;
-    this.earlyDraft.hasWound = hasWound;
-    const bNo = document.getElementById('hrEarlyNoWound');
-    const bYes = document.getElementById('hrEarlyHasWound');
-    const col = document.getElementById('hrEarlyWoundCollapse');
-    if (bNo) bNo.className = `h-10 rounded-2xl font-bold transition ${!hasWound ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}`;
-    if (bYes) bYes.className = `h-10 rounded-2xl font-bold transition ${hasWound ? 'bg-[#DC2626] text-white' : 'bg-white text-ink'}`;
-    if (col) col.classList.toggle('is-open', hasWound);
-    this.syncEarlyAllNormalBtnDom();
-    this.app.sheetDirty = true;
-  },
-
-  renderEarlyLeaveSheet(st) {
-    const d = this.earlyDraft;
-    const allNormal = this.isEarlyAllNormal();
-
-    this.app.openSheet(`
-      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-2.5 min-w-0">
-          ${avatarHTML(st, 'sm')}
-          <div class="min-w-0">
-            <h3 class="plp-t-section text-ink truncate">รับกลับก่อนเวลา · ${esc(st.nickname)}</h3>
-            <p class="text-xs text-muted truncate">${formatStudentNameHTML(st)}</p>
-          </div>
-        </div>
-        <button type="button" onclick="window.APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
-      </div>
-
       <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
-        <div class="flex items-center gap-2">
-          <button id="hrBtnAllNormal" type="button" onclick="window.ROLE_HOMEROOM.markEarlyAllNormalDom()" class="plp-btn-checkall flex-1 ${allNormal ? 'is-done' : ''}">✓ ปกติทั้งหมด</button>
-          <button type="button" onclick="window.ROLE_HOMEROOM.openEarlyTimePicker()" class="plp-picker-btn shrink-0 tnums" title="เลือกเวลา">
-            <i data-lucide="clock" class="w-3.5 h-3.5 text-[#3F8897]"></i>
-            <span id="hrEarlyTimeValLbl">${esc(d.timeVal)} น.</span>
-          </button>
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-muted">สถานะจากหอนอน/ป้อมยาม</span>
+            <span class="plp-badge ${info.badgeCls}">${esc(info.label)}</span>
+          </div>
+          ${info.temp ? `<p class="tnums">อุณหภูมิ: <b class="${info.isFever ? 'text-rose-600' : 'text-ink'}">${esc(info.temp)}°C</b></p>` : ''}
+          ${info.subDetail ? `<p class="text-muted">รายละเอียด: ${esc(info.subDetail)}</p>` : ''}
+          ${info.careCase ? `<p class="text-rose-700 font-semibold">พยาบาลฝากเฝ้าระวัง: ${esc(info.careCase.continuousCare)}</p>` : ''}
         </div>
 
-        ${d.hasNoonMed ? `
-          <label class="flex items-center justify-between p-3.5 rounded-2xl bg-sky-50 font-bold text-sky-900">
-            <span>คืนยากลางวัน (กรณีมียาเหลือจากเที่ยง)</span>
-            <input type="checkbox" ${d.medReturned?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.medReturned=this.checked;" class="w-5 h-5 accent-sky-600" />
-          </label>
+        ${editable ? `
+          <div class="space-y-1.5">
+            <label class="plp-label">ปรับสถานะเฉพาะหน้าห้องเรียน (ไม่ทับข้อมูลหอนอน/ป้อมยาม)</label>
+            <div class="grid grid-cols-4 gap-1.5">
+              ${[['','ตามระบบ'],['PRESENT','มาเรียน'],['LATE','มาสาย'],['ABSENT','ขาด/ลา']].map(([k, lbl]) => `
+                <button type="button" data-hr-ov="${k}" onclick="window.ROLE_HOMEROOM.setHrOvDom('${k}')" class="h-10 rounded-2xl font-bold text-[11px] transition ${d.override===k?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${lbl}</button>
+              `).join('')}
+            </div>
+          </div>
+          <div class="plp-field">
+            <label class="plp-label">โน้ตครูประจำชั้น (เช่น ลาป่วย, ขอไปทำธุระ, สังเกตอาการในคาบ)</label>
+            <input type="text" value="${esc(d.note)}" oninput="window.ROLE_HOMEROOM._editStudentDraft.note=this.value;" placeholder="พิมพ์บันทึกเพิ่มเติม..." class="plp-input" />
+          </div>
         ` : ''}
 
-        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
-          <p class="font-bold text-ink">เหตุผล</p>
-          <div class="grid grid-cols-3 gap-1.5">
-            ${EARLY_REASONS.map(rs => `
-              <button type="button" data-hr-reason="${rs}" onclick="window.ROLE_HOMEROOM.setEarlyReasonDom('${rs}')" class="h-9 rounded-full font-bold transition ${d.reason===rs?'bg-[#203A3C] text-white':'bg-white text-ink'}">${rs}</button>
-            `).join('')}
-          </div>
-        </div>
-
-        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
-          <p class="font-bold text-ink">ผู้มารับกลับ</p>
-          <div class="flex flex-wrap gap-1.5">
-            ${GUARDIAN_TYPES.map(g => `
-              <button type="button" data-hr-guard="${g}" onclick="window.ROLE_HOMEROOM.setEarlyGuardianDom('${g}')" class="px-3 h-8 rounded-full font-bold transition ${d.guardian===g?'bg-[#203A3C] text-white':'bg-white text-ink'}">${g}</button>
-            `).join('')}
-          </div>
-          <div id="hrEarlyGuardOtherCollapse" class="plp-collapse ${d.guardian === 'อื่นๆ' ? 'is-open' : ''}">
-            <div class="pt-1">
-              <input id="hrEarlyGuardOther" type="text" value="${esc(d.guardianOther)}" oninput="window.ROLE_HOMEROOM.earlyDraft.guardianOther=this.value;" placeholder="ระบุความสัมพันธ์..." class="w-full h-10 bg-white rounded-2xl px-3.5 text-xs outline-none" />
-            </div>
-          </div>
-        </div>
-
-        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
-          <p class="font-bold text-ink">ตรวจร่างกายก่อนกลับบ้าน</p>
-          <label class="flex items-center justify-between font-medium text-ink"><span>1. อุณหภูมิร่างกายปกติ</span><input id="hrEarlyTemp" type="checkbox" ${d.tempOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.tempOk=this.checked;window.ROLE_HOMEROOM.syncEarlyAllNormalBtnDom();" class="w-4 h-4 accent-[#059669]" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>2. ไม่มีอาการทางเดินหายใจ (ไอ น้ำมูก เจ็บคอ)</span><input id="hrEarlyResp" type="checkbox" ${d.respOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.respOk=this.checked;window.ROLE_HOMEROOM.syncEarlyAllNormalBtnDom();" class="w-4 h-4 accent-[#059669]" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>3. ไม่มีผื่นแดง ตุ่มน้ำใส (ผิวหนัง มือ เท้า ปาก)</span><input id="hrEarlySkin" type="checkbox" ${d.skinOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.skinOk=this.checked;window.ROLE_HOMEROOM.syncEarlyAllNormalBtnDom();" class="w-4 h-4 accent-[#059669]" /></label>
-          <label class="flex items-center justify-between font-medium text-ink"><span>4. สุขอนามัยพื้นฐานเรียบร้อย (เล็บ ผม เสื้อผ้า)</span><input id="hrEarlyHygiene" type="checkbox" ${d.hygieneOk?'checked':''} onchange="window.ROLE_HOMEROOM.earlyDraft.hygieneOk=this.checked;window.ROLE_HOMEROOM.syncEarlyAllNormalBtnDom();" class="w-4 h-4 accent-[#059669]" /></label>
-          <div class="pt-1 space-y-2">
-            <p class="font-semibold text-ink">5. ตรวจสอบร่องรอยบาดแผล</p>
-            <div class="grid grid-cols-2 gap-2">
-              <button id="hrEarlyNoWound" type="button" onclick="window.ROLE_HOMEROOM.setEarlyWoundDom(false)" class="h-10 rounded-2xl font-bold transition ${!d.hasWound?'bg-[#203A3C] text-white':'bg-white text-ink'}">ไม่มีบาดแผล</button>
-              <button id="hrEarlyHasWound" type="button" onclick="window.ROLE_HOMEROOM.setEarlyWoundDom(true)" class="h-10 rounded-2xl font-bold transition ${d.hasWound?'bg-[#DC2626] text-white':'bg-white text-ink'}">มีบาดแผล</button>
-            </div>
-            <div id="hrEarlyWoundCollapse" class="plp-collapse ${d.hasWound ? 'is-open' : ''}">
-              <div class="pt-1">
-                <input id="hrEarlyWoundNote" type="text" value="${esc(d.woundNote)}" oninput="window.ROLE_HOMEROOM.earlyDraft.woundNote=this.value;" placeholder="ระบุตำแหน่งและลักษณะบาดแผล..." class="plp-input !bg-white !min-h-[40px]" />
-              </div>
-            </div>
-            <input type="text" value="${esc(d.otherNote)}" oninput="window.ROLE_HOMEROOM.earlyDraft.otherNote=this.value;" placeholder="อื่นๆ / หมายเหตุเพิ่มเติม (ถ้ามี)..." class="w-full h-10 bg-white rounded-2xl px-3.5 text-xs outline-none" />
-          </div>
-        </div>
+        <button type="button" onclick="APP.closeSheet(true);window.ROLE_HOMEROOM.openEmergencyById('${esc(st.id)}');" class="w-full h-10 rounded-2xl bg-rose-50 text-rose-700 font-bold flex items-center justify-center gap-1.5">
+          <i data-lucide="ambulance" class="w-4 h-4"></i> เปิดการ์ดฉุกเฉินนักเรียน
+        </button>
       </div>
-
-      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
-        <button type="button" onclick="window.ROLE_HOMEROOM.confirmEarlyLeave(this)" class="plp-btn plp-btn-danger w-full">บันทึกรับกลับก่อนเวลา</button>
-      </div>
-    `, true, false, true);
+      ${editable ? `
+        <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+          <button type="button" onclick="window.ROLE_HOMEROOM.saveStudentNoteOverride(this)" class="plp-btn plp-btn-primary w-full">บันทึกข้อมูลเฉพาะห้องเรียน</button>
+        </div>
+      ` : ''}
+    `, true, false, editable);
   },
 
-  async confirmEarlyLeave(btnEl) {
-    if (this.isReadOnly()) return;
-    const d = this.earlyDraft;
-    if (d.hasWound && !d.woundNote.trim()) {
-      const inp = document.getElementById('hrEarlyWoundNote');
-      if (window.PLP?.setFieldError && inp) window.PLP.setFieldError(inp, 'กรุณาระบุตำแหน่งและลักษณะบาดแผลก่อนบันทึกค่ะ');
-      else this.app.toast('กรุณาระบุตำแหน่งและลักษณะบาดแผลก่อนบันทึกค่ะ', 'error');
-      return;
-    }
+  setHrOvDom(k) {
+    if (!this._editStudentDraft) return;
+    this._editStudentDraft.override = k;
+    document.querySelectorAll('[data-hr-ov]').forEach(btn => {
+      const on = btn.getAttribute('data-hr-ov') === k;
+      btn.className = `h-10 rounded-2xl font-bold text-[11px] transition ${on ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}`;
+    });
+    this.app.sheetDirty = true;
+  },
 
+  async saveStudentNoteOverride(btnEl) {
+    const d = this._editStudentDraft;
+    if (!d || !this.canEditDate() || !this.roomName) return;
     const run = async () => {
-      const st = this.getMyStudents().find(x => x.id === d.sid);
-      const tVal = d.timeVal || nowHHMM();
-      const pickupBy = d.guardian === 'อื่นๆ' ? (d.guardianOther.trim() || 'อื่นๆ') : d.guardian;
-
-      await FB.saveDocMerge(['dailyGate', this.dateISO], {
+      const hrKey = `${this.dateISO}_${encodeRoomDocKey(this.roomName)}`;
+      await FB.saveDocMerge(['dailyHomeroom', hrKey], {
         date: this.dateISO,
-        records: {
-          [st.id]: {
-            earlyLeave: true,
-            earlyLeaveAt: tVal,
-            earlyLeaveReason: d.reason,
-            dismissed: true,
-            dismissedAt: tVal,
-            pickupBy,
-            medReturned: Boolean(d.medReturned),
-            dismissBodyCheck: {
-              tempOk: d.tempOk, respOk: d.respOk, skinOk: d.skinOk,
-              hygieneOk: d.hygieneOk, hasWound: d.hasWound,
-              woundNote: d.woundNote.trim(), otherNote: d.otherNote.trim()
-            }
-          }
-        }
+        roomName: this.roomName,
+        overrides: { [d.sid]: d.override || '' },
+        notes: { [d.sid]: String(d.note || '').trim() }
       });
       this.app.closeSheet(true);
-      showUndoToast(`รับ ${st?.nickname || ''} กลับก่อนเวลา (${tVal} น.) แล้ว`, async () => {
-        await this.undoEarlyLeave(st.id);
-      });
+      this.app.toast('บันทึกข้อมูลประจำชั้นแล้วค่ะ', 'success');
     };
-
     if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังบันทึก...');
     else await run();
   },
 
-  async undoEarlyLeave(sid) {
-    if (this.isReadOnly()) return;
-    await FB.saveDocMerge(['dailyGate', this.dateISO], {
-      date: this.dateISO,
-      records: { [sid]: { earlyLeave: false, earlyLeaveAt: '', dismissed: false, dismissedAt: '' } }
-    });
-    this.app.toast('ยกเลิกการรับกลับก่อนเวลาแล้วค่ะ', 'info');
+  async openEmergencyById(sid) {
+    const st = this.allStudents.find(x => x.id === sid);
+    if (!st) return;
+    const med = await this.ensureMedicalForStudent(st);
+    openEmergencyCardSheet(this.app, st, med);
   },
 
-  async markDayStatus(sid, status) {
-    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
-    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
-    const prevRec = { ...(this.gateDoc?.records?.[sid] || { status: '', arrivedAt: '' }) };
-    const patch = status === 'LATE' ? { status: 'LATE', arrivedAt: nowHHMM(), checkedBy: this.app.profile?.name || 'ครูประจำชั้น' } : { status };
-    await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [sid]: patch } });
-
-    const allDay = this.allBuckets.day || [];
-    const syncSum = async (recObj) => {
-      const merged = { ...(this.gateDoc?.records || {}), [sid]: recObj };
-      let present = 0, late = 0, absent = 0;
-      allDay.forEach(s => {
-        const k = merged[s.id]?.status;
-        if (k === 'PRESENT') present++; else if (k === 'LATE') late++; else absent++;
-      });
-      await updateDailySummaryDay(this.dateISO, { total: allDay.length, present, late, absent });
-    };
-    await syncSum({ ...prevRec, ...patch });
-
-    const lbl = status === 'LATE' ? 'รับมาสาย' : status === 'LEAVE_SICK' ? 'ลาป่วย' : 'ลากิจ';
-    showUndoToast(`บันทึก "${lbl}" แล้ว`, async () => {
-      await FB.saveDocMerge(['dailyGate', this.dateISO], { date: this.dateISO, records: { [sid]: prevRec } });
-      await syncSum(prevRec);
-      this.app.toast('ย้อนกลับสถานะเดิมแล้วค่ะ', 'info');
-    });
+  /* ========================================================================
+   * ข้อความคัดลอกส่ง LINE แบบ Formal (ไม่มีรอบเช้า/บ่าย, วันที่เดือนเต็ม, ไม่มีจุดกลาง)
+   * ======================================================================== */
+  formatFormalThaiDate(iso) {
+    if (!iso || iso.length < 10) return '-';
+    const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+    const dt = new Date(y, m - 1, d);
+    return `${THAI_WEEKDAYS_SHORT[dt.getDay()]}. ${d} ${THAI_MONTHS_FULL[m - 1]} ${y + 543}`;
   },
 
-  async markNoonMed(sid, status) {
-    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกแล้วค่ะ', 'error');
-    if (isWeekendISO(this.dateISO)) return this.app.toast('ปิดการบันทึกในวันเสาร์–อาทิตย์ค่ะ', 'error');
-    await FB.saveDocMerge(['dailyGate', this.dateISO], {
-      date: this.dateISO,
-      records: { [sid]: { noonMedStatus: status, noonMedAt: nowHHMM() } }
-    });
-    this.app.toast(status === 'กินแล้ว' ? 'บันทึกกินยากลางวันแล้วค่ะ' : 'เปลี่ยนเป็นยังไม่ได้กินยาแล้วค่ะ', 'success');
+  formatFormalStudentLine(st) {
+    const full = String(st.fullName || st.fullNameNoTitle || '-').trim();
+    const nick = String(st.nickname || '').trim();
+    const nickPart = (nick && !full.includes(nick)) ? ` ${nick}` : '';
+    const loc = st.isDayStudent ? 'ไป-กลับ' : `หอ${st.dormShort}`;
+    const regPart = (this.isCurrentRoomMixed() && st.className) ? ` ชั้น ${st.className}` : '';
+    return `${full}${nickPart}${regPart} (${loc})`;
   },
 
-  copyClassCheckSummary() {
-    const myStudents = this.getMyStudents();
-    const dayList = myStudents.filter(s => s.studentType === 'ไป-กลับ');
-    const boarderList = myStudents.filter(s => s.studentType === 'ประจำ');
-    const homeList = myStudents.filter(s => s.studentType === 'เรียนตามบ้าน');
-    const recs = this.gateDoc?.records || {};
-    const dayPresent = dayList.filter(st => ['PRESENT', 'LATE'].includes(recs[st.id]?.status)).length;
-    const boarderPresent = boarderList.filter(st => (this.dormPubMap[st.dormId]?.statuses?.[st.id] || 'IN_SCHOOL') === 'IN_SCHOOL').length;
-    const leaveSick = dayList.filter(st => recs[st.id]?.status === 'LEAVE_SICK');
-    const leavePers = dayList.filter(st => recs[st.id]?.status === 'LEAVE_PERSONAL');
+  copyFormalAttendanceLine() {
+    const roomStudents = this.getRoomStudents();
+    const rows = roomStudents.map(st => ({ st, info: this.getStudentEffectiveStatus(st) }));
+    const present = rows.filter(x => x.info.group === 'present' || x.info.group === 'late');
+    const late = rows.filter(x => x.info.group === 'late');
+    const absent = rows.filter(x => x.info.group === 'absent');
+    const medical = rows.filter(x => x.info.group === 'medical');
     const particle = this.app.profile?.particle || 'ค่ะ';
-    const periodLbl = getAutoReportPeriodLabel();
 
     const lines = [
-      `เรียนผู้บริหาร และคณะครูทุกท่าน`,
-      '',
-      `ครูประจำชั้นห้อง ${this.className} ขออนุญาตแจ้งสรุปการมาเรียน (${periodLbl})`,
-      `วันที่ ${formatThaiDate(this.dateISO, true)}`,
-      `• มาเรียนรวม: ${dayPresent + boarderPresent}/${dayList.length + boarderList.length} คน (ประจำ ${boarderPresent}/${boarderList.length} · ไป-กลับ ${dayPresent}/${dayList.length})`,
-      homeList.length ? `• เรียนตามบ้าน: ${homeList.length} คน` : null,
-      leaveSick.length ? `• ลาป่วย (${leaveSick.length} คน): ${leaveSick.map(s => formatStudentLabel(s, 'line')).join(', ')}` : null,
-      leavePers.length ? `• ลากิจ (${leavePers.length} คน): ${leavePers.map(s => formatStudentLabel(s, 'line')).join(', ')}` : null,
-      '',
-      `ขอบคุณ${particle} 🙏🏻`
-    ].filter(x => x !== null);
+      `รายงานการมาเรียนนักเรียน ห้องเรียน ${this.roomName}`,
+      `วันที่ ${this.formatFormalThaiDate(this.dateISO)} จำนวนทั้งหมด ${rows.length} คน`,
+      `มาเรียน ${present.length} คน${late.length ? ` (มาสาย ${late.length} คน)` : ''} ไม่มาเรียนหรือกลับบ้าน ${absent.length} คน เรือนพยาบาลหรือโรงพยาบาล ${medical.length} คน`
+    ];
+
+    if (late.length) {
+      lines.push('', `รายชื่อนักเรียนมาสาย จำนวน ${late.length} คน`);
+      late.forEach((x, i) => lines.push(`${i + 1}. ${this.formatFormalStudentLine(x.st)} ${x.info.label}`));
+    }
+    if (absent.length) {
+      lines.push('', `รายชื่อนักเรียนไม่มาเรียนหรือกลับบ้าน จำนวน ${absent.length} คน`);
+      absent.forEach((x, i) => {
+        const extra = x.info.hrNote || x.info.subDetail || x.info.label;
+        lines.push(`${i + 1}. ${this.formatFormalStudentLine(x.st)} ${extra}`);
+      });
+    }
+    if (medical.length) {
+      lines.push('', `รายชื่อนักเรียนที่อยู่เรือนพยาบาลหรือโรงพยาบาล จำนวน ${medical.length} คน`);
+      medical.forEach((x, i) => lines.push(`${i + 1}. ${this.formatFormalStudentLine(x.st)} ${x.info.label}`));
+    }
+    lines.push('', `ขอบคุณ${particle} 🙏🏻`);
     this.app.copyText(lines.join('\n'));
+  },
+
+  /* ========================================================================
+   * แท็บ 2: รายชื่อนักเรียนในห้อง (แบ่งกลุ่ม ประจำ / ไป-กลับ พร้อมเปิดการ์ดฉุกเฉิน)
+   * ======================================================================== */
+  renderRosterTab(root) {
+    const list = this.getRoomStudents();
+    const boarding = list.filter(s => !s.isDayStudent);
+    const dayList = list.filter(s => s.isDayStudent);
+    const isMixed = this.isCurrentRoomMixed();
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        ${this.renderRoomSelectorIfAllowed()}
+        <section class="soft-card p-4 space-y-1">
+          <div class="flex items-center gap-2">
+            <h2 class="plp-t-section text-ink">ทะเบียนนักเรียนห้อง ${esc(this.roomName || '-')}</h2>
+            ${isMixed ? '<span class="plp-badge !bg-[#E6F4F3] !text-[#2D6E6B] text-[10.5px]">ห้องเรียนคละ</span>' : ''}
+          </div>
+          <p class="text-muted tnums">ทั้งหมด ${list.length} คน · ประจำ ${boarding.length} คน · ไป-กลับ ${dayList.length} คน</p>
+        </section>
+
+        ${[
+          { title: `นักเรียนประจำ (${boarding.length} คน)`, items: boarding },
+          { title: `นักเรียนไป-กลับ (${dayList.length} คน)`, items: dayList }
+        ].filter(g => g.items.length > 0).map(g => `
+          <section class="soft-card overflow-hidden">
+            <div class="px-4 py-2.5 bg-[#EBF1F6] font-bold text-ink tnums">${g.title}</div>
+            <div class="divide-y divide-line/60 bg-white">
+              ${g.items.map((st, idx) => `
+                <div class="p-3.5 flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="w-5 text-center font-bold text-muted tnums">${idx + 1}</span>
+                    ${avatarHTML(st, 'sm')}
+                    <div class="min-w-0">
+                      <p class="plp-t-card truncate">${formatStudentNameHTML(st)}</p>
+                      <p class="text-[11px] text-muted">${st.isDayStudent ? 'ไป-กลับ' : `หอ${esc(st.dormFull)}`}${isMixed && st.className ? ` · ทะเบียน ${esc(st.className)}` : ''}</p>
+                    </div>
+                  </div>
+                  <button type="button" onclick="window.ROLE_HOMEROOM.openEmergencyById('${esc(st.id)}')" class="shrink-0 h-8 px-2.5 rounded-xl bg-rose-50 text-rose-700 font-bold text-[11px]">ฉุกเฉิน</button>
+                </div>
+              `).join('')}
+            </div>
+          </section>
+        `).join('') || '<div class="soft-card p-8 text-center text-muted">ยังไม่มีรายชื่อนักเรียนในห้องนี้</div>'}
+      </div>
+    `;
   }
 };
