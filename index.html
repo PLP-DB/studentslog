@@ -2717,19 +2717,13 @@
         if (!Array.isArray(items) || !items.length) return { sheetOk: true, updated: 0, created: 0 };
         const { url, sec } = this.getBridgeInputs();
         if (!url) return { sheetOk: false, skipped: true };
-        FB.setBridgeConfig(url, sec);
         try {
-          let res;
-          if (typeof FB.callBridgePost === 'function') {
-            res = await FB.callBridgePost('pushStaffBatch', { items });
-          } else {
-            const resp = await fetch(url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-              body: JSON.stringify({ action: 'pushStaffBatch', secret: sec, items })
-            });
-            res = await resp.json();
-          }
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+            body: JSON.stringify({ action: 'pushStaffBatch', secret: sec, items })
+          });
+          const res = await resp.json();
           if (res?.status && res.status !== 'success') {
             throw new Error(res.message || res.error || 'ชีตตอบกลับผิดพลาด');
           }
