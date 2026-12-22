@@ -195,6 +195,25 @@ function formatDiseaseCombinationLabel(diseasesArr = []) {
   return unique.join(' + ');
 }
 
+function getShortDiseaseColLabel(name) {
+  const s = String(name || '').trim();
+  if (s === 'ไข้หวัดใหญ่สายพันธุ์ A') return 'Flu A';
+  if (s === 'ไข้หวัดใหญ่สายพันธุ์ B') return 'Flu B';
+  if (s === 'Covid-19' || s === 'COVID-19') return 'Covid';
+  if (s === 'โรคพบร่วม') return 'พบร่วม';
+  if (s === 'อุจจาระร่วง/อาหารเป็นพิษ') return 'ท้องเสีย';
+  return s.length > 9 ? s.slice(0, 8) + '…' : s;
+}
+
+function normalizeStudentNameForMatch(raw) {
+  return String(raw || '')
+    .replace(/^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นาย|นางสาว|น\.ส\.|นาง)\s*/gi, '')
+    .replace(/\s*\([^)]*\)\s*/g, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
 function getEpiDiseaseColor(seriesName, fallbackIdx = 0) {
   if (EPI_DISEASE_COLORS[seriesName]) return EPI_DISEASE_COLORS[seriesName];
   return EPI_FALLBACK_COLORS[fallbackIdx % EPI_FALLBACK_COLORS.length];
@@ -693,8 +712,12 @@ export const NurseRole = {
   pathogenStatsClass: 'all',
   pathogenFiltersOpen: false,
   pathogenExpandedDisease: {},
-  pathogenEpiMode: 'bar',          // 'bar' | 'line'
+  pathogenEpiMode: 'bar',          // 'bar' | 'calendar' | 'cluster'
   pathogenEpiFilter: 'all',
+  pathogenCalMonthKey: '',
+  pathogenCalSelectedDay: null,
+  pathogenClusterHotspotOnly: false,
+  pathogenClusterSelected: null,
   pathogenSelectedDormDetail: '',
   pathogenShowAllClasses: false,
   pathogenTrendDetailOpen: false,
@@ -2431,26 +2454,58 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     }
   },
 
-  async openCaseSheetByAnyDate(caseId) {
-    if (!caseId) return;
-    const local = this.cases.find(x => x.id === caseId);
-    if (local) {
-      if (isDateLocked(local.date || this.dateISO, this.app, 'nurse')) {
-        return this.app.toast('เคสวันที่นี้ถูกล็อกการแก้ไขแล้วค่ะ (ให้ผู้ดูแลระบบปลดล็อกก่อน)', 'error');
+  async openCaseSheetByAnyDate(caseId, evId = '') {
+    const ev = evId
+      ? this.getNormalizedPathogenEvents().find(x => x.id === evId || (x.rawIds || []).includes(evId))
+      : (caseId ? this.getNormalizedPathogenEvents().find(x => x.caseId === caseId) : null);
+    const evDiseases = ev?.diseases || [];
+    const evRawIds = ev?.rawIds || [];
+
+    const openMatched = async (foundCase) => {
+      if (isDateLocked(foundCase.date || this.dateISO, this.app, 'nurse')) {
+        return this.app.toast(`เคสวันที่ ${formatThaiDate(foundCase.date)} ถูกล็อกการแก้ไขแล้วค่ะ (ให้ผู้ดูแลระบบปลดล็อกก่อน)`, 'error');
       }
-      return this.openCaseSheet(caseId, local);
+      await this.openCaseSheet(foundCase.id, foundCase, evDiseases, evRawIds);
+    };
+
+    // 1) ค้นหาในเคสของวันที่เปิดอยู่ก่อน
+    if (caseId) {
+      const local = this.cases.find(x => x.id === caseId);
+      if (local) return await openMatched(local);
     }
-    this.app.showSavingPill?.('กำลังเปิดข้อมูลเคส...');
+
+    this.app.showSavingPill?.('กำลังค้นหาเคสต้นทาง...');
     try {
-      const remote = await FB.getDocOnce(['infirmaryCases', caseId]);
-      if (!remote) {
-        return this.app.toast('ไม่พบเคสต้นทางในระบบ (อาจเป็นเคสเก่าจากชีตที่ยังไม่ได้ดึงเข้าแอป)', 'info');
+      // 2) ค้นหาตรงด้วย caseId ใน infirmaryCases
+      if (caseId) {
+        const remote = await FB.getDocOnce(['infirmaryCases', caseId]).catch(() => null);
+        if (remote) {
+          return await openMatched({ id: caseId, ...remote });
+        }
       }
-      const ex = { id: caseId, ...remote };
-      if (isDateLocked(ex.date || this.dateISO, this.app, 'nurse')) {
-        return this.app.toast(`เคสวันที่ ${formatThaiDate(ex.date)} ถูกล็อกการแก้ไขแล้วค่ะ`, 'error');
+
+      // 3) ค้นหาสำรองด้วย วันที่ + รหัสนักเรียน (หรือชื่อ) กรณีเคสเก่าจากชีตเดิมที่รหัสยังไม่ได้เชื่อมกัน
+      if (ev && ev.date && !ev.preEntry) {
+        const sameDayCases = await FB.getDocsQuery('infirmaryCases', [where('date', '==', ev.date)]).catch(() => []);
+        const targetSid = String(ev.studentId || '').trim();
+        const targetNorm = normalizeStudentNameForMatch(ev.st?.fullNameNoTitle || ev.studentName || '');
+        const hit = (sameDayCases || []).find(c => {
+          if (targetSid && String(c.studentId || '').trim() === targetSid) return true;
+          const cNorm = normalizeStudentNameForMatch(c.studentNameNoTitle || c.studentName || '');
+          return Boolean(targetNorm && cNorm && (cNorm === targetNorm || cNorm.includes(targetNorm) || targetNorm.includes(cNorm)));
+        });
+        if (hit) {
+          return await openMatched(hit);
+        }
       }
-      await this.openCaseSheet(caseId, ex);
+
+      // 4) หากเป็นรายการ Pre-entry หรือยังไม่มีเคสเรือนพยาบาลจริง -> เปิดแก้ไขรายการเฝ้าระวังเป็นตัวสำรอง
+      if (ev && ev.id) {
+        this.app.toast('รายการนี้ไม่มีเคสเรือนพยาบาลต้นทาง เปิดหน้าแก้ไขรายการเฝ้าระวังแทนค่ะ', 'info');
+        await this.openPathogenFormSheet(ev.id);
+      } else {
+        this.app.toast('ไม่พบเคสต้นทางในระบบค่ะ', 'info');
+      }
     } catch (err) {
       this.app.toast(`เปิดเคสไม่สำเร็จ: ${err.message}`, 'error');
     } finally {
@@ -2485,7 +2540,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   /* ========================================================================
    * หน้าต่างเปิดเคสใหม่ / แก้ไขเคส (แทรกเวลาอาการระหว่างพัก + ถามเวลารับเคสย้อนหลัง)
    * ======================================================================== */
-  async openCaseSheet(caseId = null, preloadedCase = null) {
+  async openCaseSheet(caseId = null, preloadedCase = null, prefillDiseases = [], oldPathogenDocIds = []) {
     const targetDate = preloadedCase?.date || this.dateISO;
     if (isDateLocked(targetDate, this.app, 'nurse')) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกการแก้ไขแล้วค่ะ', 'error');
     await this.ensureAllStudentsLoaded();
@@ -2495,6 +2550,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const surv = getSurveillanceConfig(this.app.getCfg());
     const allKnownDiseases = [...surv.atk, ...surv.symptom];
 
+    // จับคู่ชื่อโรคให้ตรงกับชิปมาตรฐาน (เช่น ไข้หวัดใหญ่สายพันธุ์ A -> Flu A)
+    const mapToKnownDisease = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      if (allKnownDiseases.includes(s)) return s;
+      const canon = canonicalizeDiseaseName(s);
+      const hit = allKnownDiseases.find(k => canonicalizeDiseaseName(k) === canon);
+      return hit || s;
+    };
+
     if (caseId) {
       const ex = preloadedCase || this.cases.find(x => x.id === caseId);
       if (!ex) return;
@@ -2503,12 +2568,15 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const refParts = String(refRaw).split(':');
       const refType = REFERRER_TYPES.includes(refParts[0]) ? refParts[0] : (refRaw ? 'ครู' : 'นักเรียน');
       const refName = refParts.length > 1 ? refParts.slice(1).join(':').trim() : (refType === 'ครู' ? refRaw : '');
-      const existingPathogens = this.getCaseDiseasesList(ex);
+      const rawExisting = this.getCaseDiseasesList(ex);
+      const mergedRaw = rawExisting.length ? rawExisting : (Array.isArray(prefillDiseases) ? prefillDiseases : []);
+      const existingPathogens = [...new Set(mergedRaw.map(mapToKnownDisease).filter(Boolean))];
 
       this.caseDraft = {
         id: ex.id,
         isLegacySheet: Boolean(ex.isLegacySheet || String(ex.id || '').startsWith('LEG_R')),
         origDate: ex.date || this.dateISO,
+        replacePathogenDocIds: Array.isArray(oldPathogenDocIds) ? [...oldPathogenDocIds] : [],
         sheetRowKey: ex.sheetRowKey || '',
         date: ex.date || this.dateISO,
         time: ex.time || nowHHMM(),
@@ -3196,16 +3264,35 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             source: 'เรือนพยาบาล',
             updatedBy: actor
           };
-          await FB.saveDocMerge(['pathogenLogs', `case_${docId}`], logPayload).catch(() => {});
+          const canonicalDocId = `case_${docId}`;
+          await FB.saveDocMerge(['pathogenLogs', canonicalDocId], logPayload).catch(() => {});
+          for (const oldPid of (d.replacePathogenDocIds || [])) {
+            if (oldPid && oldPid !== canonicalDocId) {
+              await FB.deleteDocPath(['pathogenLogs', oldPid]).catch(() => {});
+              const oldCid = oldPid.startsWith('case_') ? oldPid.slice(5) : oldPid;
+              if (oldCid && oldCid !== docId) {
+                this.callBridgePostNurse('deletePathogenLogRow', { caseId: oldCid }).catch(() => {});
+              }
+            }
+          }
           this.callBridgePostNurse('upsertPathogenLogRow', {
             caseId: docId,
             data: { ...record, diseases: allDiseases, source: 'เรือนพยาบาล', updatedBy: actor }
           }).catch(() => {});
-          this.checkAndShowOutbreakAlertModal(allDiseases, { id: `case_${docId}`, ...logPayload });
+          this.checkAndShowOutbreakAlertModal(allDiseases, { id: canonicalDocId, ...logPayload });
         } else {
           // หากเอาติ๊กโรคติดต่อออก ให้ลบออกจากทั้ง Firestore และแท็บ PathogenLogs ในชีตทันที
           await FB.deleteDocPath(['pathogenLogs', `case_${docId}`]).catch(() => {});
           this.callBridgePostNurse('deletePathogenLogRow', { caseId: docId }).catch(() => {});
+          for (const oldPid of (d.replacePathogenDocIds || [])) {
+            if (oldPid && oldPid !== `case_${docId}`) {
+              await FB.deleteDocPath(['pathogenLogs', oldPid]).catch(() => {});
+              const oldCid = oldPid.startsWith('case_') ? oldPid.slice(5) : oldPid;
+              if (oldCid && oldCid !== docId) {
+                this.callBridgePostNurse('deletePathogenLogRow', { caseId: oldCid }).catch(() => {});
+              }
+            }
+          }
         }
 
         if (res?.sheetOk) {
@@ -4180,7 +4267,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
                       <p class="text-[11px] text-muted tnums">${formatThaiDate(ev.date)} · ${ev.dormId === 'day' ? 'ไป-กลับ' : `หอ${esc(ev.dormShort)}`} · ${esc(ev.className)}</p>
                       ${co.length ? `<span class="inline-block mt-0.5 plp-badge plp-badge-amber !py-0.5 !px-2 text-[10px]">พบร่วม: ${esc(co.join(', '))}</span>` : ''}
                     </div>
-                    ${ev.caseId ? `<button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId)}')" class="shrink-0 h-8 px-2.5 rounded-xl bg-[#EBF1F6] text-ink font-semibold text-[11px]">ดู/แก้เคส</button>` : ''}
+                    <button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId || '')}','${esc(ev.id)}')" class="shrink-0 h-8 px-2.5 rounded-xl bg-[#EBF1F6] text-ink font-semibold text-[11px]">ดู/แก้เคส</button>
                   </div>
                 `;
               }).join('')}
@@ -4201,7 +4288,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             <p class="text-[11px] text-muted tnums">${formatThaiDate(ev.date)} · ${ev.dormId === 'day' ? 'ไป-กลับ' : `หอ${esc(ev.dormShort)}`} · ห้อง ${esc(ev.className)}</p>
           </div>
           <div class="flex items-center gap-1 shrink-0">
-            ${ev.caseId ? `<button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId)}')" class="h-8 px-2.5 rounded-xl bg-white text-ink font-semibold text-[11px]">ดู/แก้เคส</button>` : ''}
+            <button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId || '')}','${esc(ev.id)}')" class="h-8 px-2.5 rounded-xl bg-white text-ink font-semibold text-[11px]">ดู/แก้เคส</button>
             ${!locked ? `<button type="button" onclick="window.ROLE_NURSE.confirmDeletePathogenLog('${esc(ev.id)}')" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center" title="ลบรายการ"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
           </div>
         </div>
@@ -4413,27 +4500,98 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       };
     });
 
-    // คำนวณข้อมูลกราฟคลื่นการระบาดรายวัน (Epi-Curve) และป้ายแนวโน้มจาก 3 วันล่าสุดเทียบ 3 วันก่อนหน้า
+    // คำนวณข้อมูล "สถานะการระบาด" ทั้ง 3 โหมด: แท่งซ้อน (รายวัน/สัปดาห์/เดือนอัตโนมัติ) + ปฏิทิน + ตารางคลัสเตอร์ (หอนอน × โรค)
     const dateSpan = Math.max(0, daysBetweenISO(start, end));
-    const epiDates = [];
-    if (dateSpan <= 90) {
-      for (let i = 0; i <= dateSpan; i++) epiDates.push(addDaysISO(start, i));
-    } else {
-      const uniqD = [...new Set(filtered.map(ev => ev.date))].sort();
-      uniqD.forEach(d => epiDates.push(d));
-    }
+    const bucketGranularity = dateSpan <= 31 ? 'day' : dateSpan <= 90 ? 'week' : 'month';
 
     const epiSeriesCounts = {};
     const epiByDateSeries = {};
     const epiDailyTotals = {};
+    const monthTotals = {};
+    const clusterCells = {}; // key: dormId -> seriesName -> { count, events, comboCounts }
+    fixedDormMeta.forEach(dm => { clusterCells[dm.id] = {}; });
+
     filtered.forEach(ev => {
       const canonList = [...new Set(ev.diseases.map(canonicalizeDiseaseName).filter(Boolean))];
       const sName = canonList.length > 1 ? 'โรคพบร่วม' : (canonList[0] || 'อื่นๆ');
+      const comboLabel = formatDiseaseCombinationLabel(canonList);
+      const dormIdKey = byDormId[ev.dormId] ? ev.dormId : 'day';
+
       epiSeriesCounts[sName] = (epiSeriesCounts[sName] || 0) + 1;
       if (!epiByDateSeries[ev.date]) epiByDateSeries[ev.date] = {};
       epiByDateSeries[ev.date][sName] = (epiByDateSeries[ev.date][sName] || 0) + 1;
       epiDailyTotals[ev.date] = (epiDailyTotals[ev.date] || 0) + 1;
+
+      const ym = ev.date.slice(0, 7);
+      monthTotals[ym] = (monthTotals[ym] || 0) + 1;
+
+      if (!clusterCells[dormIdKey][sName]) {
+        clusterCells[dormIdKey][sName] = { count: 0, events: [], comboCounts: {} };
+      }
+      const cc = clusterCells[dormIdKey][sName];
+      cc.count += 1;
+      cc.events.push({ ...ev, comboLabel, dormIdKey });
+      cc.comboCounts[comboLabel] = (cc.comboCounts[comboLabel] || 0) + 1;
     });
+
+    // สร้างแกน X ของกราฟแท่งซ้อนตามความยาวช่วงเวลา เพื่อไม่ให้แท่งเบียดหรือเลขชนกัน
+    const barBuckets = [];
+    if (bucketGranularity === 'day') {
+      for (let i = 0; i <= dateSpan; i++) {
+        const d = addDaysISO(start, i);
+        const [, mm, dd] = d.split('-').map(Number);
+        barBuckets.push({
+          key: d,
+          label: `${dd}/${mm}`,
+          title: formatThaiDate(d),
+          bySeries: epiByDateSeries[d] || {}
+        });
+      }
+    } else if (bucketGranularity === 'week') {
+      let cur = start;
+      while (cur <= end) {
+        const wEnd = addDaysISO(cur, 6) <= end ? addDaysISO(cur, 6) : end;
+        const [, sm, sd] = cur.split('-').map(Number);
+        const bySeries = {};
+        let d = cur;
+        while (d <= wEnd) {
+          const dayMap = epiByDateSeries[d];
+          if (dayMap) {
+            Object.entries(dayMap).forEach(([sn, cnt]) => { bySeries[sn] = (bySeries[sn] || 0) + cnt; });
+          }
+          d = addDaysISO(d, 1);
+        }
+        barBuckets.push({
+          key: cur,
+          label: `${sd}/${sm}`,
+          title: `สัปดาห์ ${formatCompactThaiRange(cur, wEnd)}`,
+          bySeries
+        });
+        cur = addDaysISO(cur, 7);
+      }
+    } else {
+      const [sy, sm] = start.slice(0, 7).split('-').map(Number);
+      const [ey, em] = end.slice(0, 7).split('-').map(Number);
+      let cy = sy, cm = sm;
+      let guard = 0;
+      while ((cy < ey || (cy === ey && cm <= em)) && guard < 36) {
+        const ym = `${cy}-${String(cm).padStart(2, '0')}`;
+        const bySeries = {};
+        Object.entries(epiByDateSeries).forEach(([dIso, dayMap]) => {
+          if (dIso.slice(0, 7) !== ym) return;
+          Object.entries(dayMap).forEach(([sn, cnt]) => { bySeries[sn] = (bySeries[sn] || 0) + cnt; });
+        });
+        barBuckets.push({
+          key: ym,
+          label: `${THAI_MONTHS_SHORT[cm - 1]} ${String(cy + 543).slice(-2)}`,
+          title: `เดือน${THAI_MONTHS_FULL[cm - 1]} ${cy + 543}`,
+          bySeries
+        });
+        cm++;
+        if (cm > 12) { cm = 1; cy++; }
+        guard++;
+      }
+    }
 
     const epiSeriesOrder = Object.entries(epiSeriesCounts)
       .sort((a, b) => {
@@ -4443,13 +4601,53 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       })
       .map(([name, total], idx) => ({
         name,
+        shortLabel: getShortDiseaseColLabel(name),
         total,
         color: getEpiDiseaseColor(name, idx),
-        data: epiDates.map(d => epiByDateSeries[d]?.[name] || 0)
+        data: barBuckets.map(bk => bk.bySeries[name] || 0)
       }));
 
-    // คำนวณแนวโน้มจริง: เทียบ 3 วันล่าสุดกับ 3 วันก่อนหน้า
+    // หาช่วงเดือนทั้งหมดใน period สำหรับตัวเลื่อนเดือนในโหมดปฏิทิน
+    const periodMonths = [];
+    {
+      const [sy, sm] = start.slice(0, 7).split('-').map(Number);
+      const [ey, em] = end.slice(0, 7).split('-').map(Number);
+      let cy = sy, cm = sm, guard = 0;
+      while ((cy < ey || (cy === ey && cm <= em)) && guard < 36) {
+        periodMonths.push(`${cy}-${String(cm).padStart(2, '0')}`);
+        cm++;
+        if (cm > 12) { cm = 1; cy++; }
+        guard++;
+      }
+    }
+    let peakMonthKey = periodMonths[periodMonths.length - 1] || end.slice(0, 7);
+    let bestMonthCnt = -1;
+    periodMonths.forEach(ym => {
+      const cnt = monthTotals[ym] || 0;
+      if (cnt > bestMonthCnt) { bestMonthCnt = cnt; peakMonthKey = ym; }
+    });
+
+    // ข้อมูลตารางคลัสเตอร์ (7 แถวหอนอน × โรคทั้งหมด)
+    let clusterMaxCell = 0;
+    const clusterRows = fixedDormMeta.map(dm => {
+      const cells = {};
+      let rowTotal = 0;
+      epiSeriesOrder.forEach(s => {
+        const cObj = clusterCells[dm.id]?.[s.name] || { count: 0, events: [], comboCounts: {} };
+        cells[s.name] = {
+          count: cObj.count,
+          events: cObj.events.sort((a, b) => b.date.localeCompare(a.date)),
+          comboSummary: Object.entries(cObj.comboCounts).sort((a, b) => b[1] - a[1])
+        };
+        rowTotal += cObj.count;
+        if (cObj.count > clusterMaxCell) clusterMaxCell = cObj.count;
+      });
+      return { ...dm, cells, total: rowTotal };
+    });
+
+    // คำนวณแนวโน้ม 3 วันล่าสุด (แสดงเฉพาะช่วงระยะสั้น เช่น 7 วัน / 14 วัน / เดือนปัจจุบัน)
     const today = todayISO();
+    const isShortCurrentWindow = dateSpan <= 31 && end >= addDaysISO(today, -3) && start <= today;
     const refEnd = (end > today && start <= today) ? today : end;
     let last3 = 0;
     let prev3 = 0;
@@ -4460,24 +4658,25 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     let trend;
     if (totalEventsCount === 0) {
-      trend = { label: 'ยังไม่พบเชื้อ', tone: 'neutral', last3: 0, prev3: 0, detail: 'ไม่พบผู้ป่วยในช่วงเวลาที่เลือก' };
+      trend = { label: 'ยังไม่พบเชื้อ', tone: 'neutral', last3: 0, prev3: 0, detail: 'ไม่พบผู้ป่วยในช่วงเวลาที่เลือก', show: isShortCurrentWindow };
     } else if (prev3 === 0 && last3 > 0) {
-      trend = { label: 'เริ่มพบเชื้อใหม่', tone: 'warn', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า 0 ราย` };
+      trend = { label: 'เริ่มพบเชื้อใหม่', tone: 'warn', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า 0 ราย`, show: isShortCurrentWindow };
     } else if (last3 === 0 && prev3 > 0) {
-      trend = { label: 'กำลังชะลอตัว', tone: 'good', last3, prev3, detail: `3 วันล่าสุด 0 ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย` };
+      trend = { label: 'กำลังชะลอตัว', tone: 'good', last3, prev3, detail: `3 วันล่าสุด 0 ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย`, show: isShortCurrentWindow };
     } else if (last3 === 0 && prev3 === 0) {
-      trend = { label: 'ไม่พบรายใหม่ล่าสุด', tone: 'good', last3, prev3, detail: '3 วันล่าสุด 0 ราย (6 วันล่าสุดไม่พบรายใหม่)' };
+      trend = { label: 'ไม่พบรายใหม่ล่าสุด', tone: 'good', last3, prev3, detail: '3 วันล่าสุด 0 ราย (6 วันล่าสุดไม่พบรายใหม่)', show: isShortCurrentWindow };
     } else if (last3 > prev3 * 1.2) {
-      trend = { label: 'แนวโน้มเพิ่มขึ้น', tone: 'alert', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย` };
+      trend = { label: 'แนวโน้มเพิ่มขึ้น', tone: 'alert', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย`, show: isShortCurrentWindow };
     } else if (last3 < prev3 * 0.8) {
-      trend = { label: 'กำลังชะลอตัว', tone: 'good', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย` };
+      trend = { label: 'กำลังชะลอตัว', tone: 'good', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย`, show: isShortCurrentWindow };
     } else {
-      trend = { label: 'ทรงตัว', tone: 'neutral', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย` };
+      trend = { label: 'ทรงตัว', tone: 'neutral', last3, prev3, detail: `3 วันล่าสุด ${last3} ราย เทียบ 3 วันก่อนหน้า ${prev3} ราย`, show: isShortCurrentWindow };
     }
 
     return {
       start,
       end,
+      dateSpan,
       filtered,
       uniqueStudentsCount: uniqueStudents.size,
       totalEventsCount,
@@ -4494,14 +4693,23 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       byDorm: Object.entries(byDorm).sort((a, b) => b[1] - a[1]),
       byClass: Object.entries(byClass).sort((a, b) => b[1] - a[1]),
       epiCurve: {
-        dates: epiDates,
-        labels: epiDates.map(d => {
-          const [, mm, dd] = d.split('-').map(Number);
-          return `${dd}/${mm}`;
-        }),
+        granularity: bucketGranularity,
+        granularityLabel: bucketGranularity === 'day' ? 'รายวัน' : bucketGranularity === 'week' ? 'รายสัปดาห์' : 'รายเดือน',
+        buckets: barBuckets,
+        labels: barBuckets.map(bk => bk.label),
+        titles: barBuckets.map(bk => bk.title),
         series: epiSeriesOrder,
-        totals: epiDates.map(d => epiDailyTotals[d] || 0),
+        totals: barBuckets.map(bk => Object.values(bk.bySeries).reduce((a, v) => a + v, 0)),
+        dailyBySeries: epiByDateSeries,
+        periodMonths,
+        peakMonthKey,
         trend
+      },
+      cluster: {
+        columns: epiSeriesOrder,
+        rows: clusterRows,
+        maxCell: clusterMaxCell,
+        hotspotThreshold: clusterMaxCell >= 5 ? 5 : Math.max(2, Math.ceil(clusterMaxCell * 0.6))
       }
     };
   },
@@ -4513,31 +4721,405 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   },
 
   setPathogenEpiMode(mode) {
-    this.pathogenEpiMode = mode === 'line' ? 'line' : 'bar';
-    const an = this.computeFilteredPathogenAnalytics();
-    document.querySelectorAll('[data-epi-mode-btn]').forEach(btn => {
-      const on = btn.getAttribute('data-epi-mode-btn') === this.pathogenEpiMode;
-      btn.className = `px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${on ? 'bg-white text-ink shadow-2xs' : 'text-muted'}`;
-    });
-    this.renderPathogenEpiChart(an);
+    if (!['bar', 'calendar', 'cluster'].includes(mode)) return;
+    this.pathogenEpiMode = mode;
+    if (mode !== 'calendar') this.pathogenCalSelectedDay = null;
+    if (mode !== 'cluster') this.pathogenClusterSelected = null;
+    this.refreshOutbreakStatusSection();
   },
 
   togglePathogenEpiFilter(seriesName) {
     this.pathogenEpiFilter = this.pathogenEpiFilter === seriesName ? 'all' : seriesName;
+    this.refreshOutbreakStatusSection();
+  },
+
+  stepPathogenCalMonth(delta) {
     const an = this.computeFilteredPathogenAnalytics();
-    document.querySelectorAll('[data-epi-legend-btn]').forEach(btn => {
-      const name = btn.getAttribute('data-epi-legend-btn');
-      const active = this.pathogenEpiFilter === 'all' || this.pathogenEpiFilter === name;
-      const selected = this.pathogenEpiFilter === name;
-      btn.style.opacity = active ? '1' : '0.38';
-      btn.style.background = selected ? '#E6F1F4' : 'transparent';
-    });
-    this.renderPathogenEpiChart(an);
+    const months = an.epiCurve.periodMonths || [];
+    if (!months.length) return;
+    const curYm = months.includes(this.pathogenCalMonthKey) ? this.pathogenCalMonthKey : an.epiCurve.peakMonthKey;
+    const idx = months.indexOf(curYm);
+    const nextIdx = Math.max(0, Math.min(months.length - 1, idx + delta));
+    this.pathogenCalMonthKey = months[nextIdx];
+    this.pathogenCalSelectedDay = null;
+    this.refreshOutbreakStatusSection();
+  },
+
+  selectPathogenCalDay(dayNum) {
+    this.pathogenCalSelectedDay = this.pathogenCalSelectedDay === dayNum ? null : dayNum;
+    this.refreshOutbreakStatusSection();
+  },
+
+  togglePathogenClusterHotspot() {
+    this.pathogenClusterHotspotOnly = !this.pathogenClusterHotspotOnly;
+    this.refreshOutbreakStatusSection();
+  },
+
+  selectPathogenClusterCell(dormId, seriesName) {
+    if (!dormId || !seriesName) {
+      this.pathogenClusterSelected = null;
+    } else if (this.pathogenClusterSelected?.dormId === dormId && this.pathogenClusterSelected?.seriesName === seriesName) {
+      this.pathogenClusterSelected = null;
+    } else {
+      this.pathogenClusterSelected = { dormId, seriesName };
+    }
+    this.refreshOutbreakStatusSection();
+  },
+
+  refreshOutbreakStatusSection() {
+    const sec = document.getElementById('nurseOutbreakStatusSection');
+    if (!sec) {
+      this.app.render();
+      return;
+    }
+    const an = this.computeFilteredPathogenAnalytics();
+    sec.innerHTML = this.renderOutbreakStatusSectionHTML(an);
+    if (window.lucide) lucide.createIcons();
+    if (this.pathogenEpiMode === 'bar' && an.totalEventsCount > 0) {
+      setTimeout(() => this.renderPathogenEpiChart(an), 20);
+    } else if (this.epiChart) {
+      try { this.epiChart.destroy(); } catch (_) {}
+      this.epiChart = null;
+    }
   },
 
   selectPathogenDormDetail(dormId) {
     this.pathogenSelectedDormDetail = this.pathogenSelectedDormDetail === dormId ? '' : dormId;
     this.app.render();
+  },
+
+  renderOutbreakLegendPillsHTML(seriesList) {
+    const filterKey = this.pathogenEpiFilter || 'all';
+    return `
+      <div class="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+        ${seriesList.map(s => {
+          const isSelected = filterKey === s.name;
+          const isDimmed = filterKey !== 'all' && !isSelected;
+          return `
+            <button type="button" data-epi-legend-btn="${esc(s.name)}" onclick="window.ROLE_NURSE.togglePathogenEpiFilter(this.dataset.epiLegendBtn)"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition tnums ${isSelected ? 'ring-1 ring-[#203A3C]' : ''}"
+              style="background:${isSelected ? hexToRgba(s.color, 0.14) : '#F4F8FB'};color:#203A3C;opacity:${isDimmed ? '0.38' : '1'};">
+              <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${s.color};"></span>
+              <span>${esc(s.name)}</span>
+              <span class="text-muted">${s.total}</span>
+            </button>
+          `;
+        }).join('')}
+        ${filterKey !== 'all' ? `
+          <button type="button" onclick="window.ROLE_NURSE.togglePathogenEpiFilter('all')" class="px-2 py-1 rounded-full text-[10.5px] font-bold text-[#3F8897]">ดูทั้งหมด</button>
+        ` : ''}
+      </div>
+    `;
+  },
+
+  renderOutbreakCalendarHTML(an) {
+    const epi = an.epiCurve;
+    const months = epi.periodMonths || [];
+    const activeYm = months.includes(this.pathogenCalMonthKey) ? this.pathogenCalMonthKey : (epi.peakMonthKey || an.end.slice(0, 7));
+    this.pathogenCalMonthKey = activeYm;
+    const mIdxInPeriod = months.indexOf(activeYm);
+
+    const [yy, mm] = activeYm.split('-').map(Number);
+    const daysInMonth = new Date(yy, mm, 0).getDate();
+    const firstWeekday = new Date(yy, mm - 1, 1).getDay();
+
+    const filterKey = this.pathogenEpiFilter || 'all';
+    const filterSeries = epi.series.find(s => s.name === filterKey);
+    const isSingleDisease = filterKey !== 'all' && Boolean(filterSeries);
+    const customHex = isSingleDisease ? filterSeries.color : '';
+
+    const dayInfoList = [];
+    let maxVal = 0;
+    let monthTotal = 0;
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${activeYm}-${String(d).padStart(2, '0')}`;
+      const dayMap = epi.dailyBySeries[iso] || {};
+      const breakdown = epi.series
+        .map(s => ({ name: s.name, shortLabel: s.shortLabel, color: s.color, count: dayMap[s.name] || 0 }))
+        .filter(x => x.count > 0)
+        .sort((a, b) => b.count - a.count);
+      const val = isSingleDisease
+        ? (dayMap[filterKey] || 0)
+        : breakdown.reduce((acc, x) => acc + x.count, 0);
+      if (val > maxVal) maxVal = val;
+      monthTotal += val;
+      dayInfoList.push({ day: d, iso, total: val, breakdown });
+    }
+
+    const selDayObj = this.pathogenCalSelectedDay ? dayInfoList[this.pathogenCalSelectedDay - 1] : null;
+    const cellHeightCls = isSingleDisease ? 'h-[54px]' : 'h-[62px]';
+    const emptyCells = Array.from({ length: firstWeekday }, () => `<div class="${cellHeightCls} rounded-xl bg-transparent"></div>`).join('');
+
+    const dayCells = dayInfoList.map(info => {
+      const st = getWaterlilyHeatStyle(info.total, maxVal, customHex);
+      const isSel = this.pathogenCalSelectedDay === info.day;
+      let segments = [];
+      if (info.total > 0 && !isSingleDisease) {
+        if (info.breakdown.length > 4) {
+          const top3 = info.breakdown.slice(0, 3);
+          const restCnt = info.breakdown.slice(3).reduce((acc, x) => acc + x.count, 0);
+          segments = [...top3.map(x => ({ color: x.color, count: x.count })), { color: '#94A3B8', count: restCnt }];
+        } else {
+          segments = info.breakdown.map(x => ({ color: x.color, count: x.count }));
+        }
+      }
+      return `
+        <button type="button" ${info.total > 0 ? `onclick="window.ROLE_NURSE.selectPathogenCalDay(${info.day})"` : 'disabled'}
+          class="${cellHeightCls} rounded-xl px-1.5 py-1 flex flex-col justify-between transition text-left relative ${info.total > 0 ? 'cursor-pointer active:scale-95' : 'cursor-default'} ${isSel ? 'ring-2 ring-[#203A3C] ring-offset-1' : ''}"
+          style="background:${st.bg};">
+          <span class="text-[9.5px] font-medium leading-none tnums" style="color:${st.fg};opacity:${info.total > 0 ? '0.72' : '0.55'};">${info.day}</span>
+          <div class="flex-1 flex items-center justify-center leading-none">
+            ${info.total > 0 ? `<span class="text-[15px] font-extrabold leading-none tnums" style="color:${st.totFg};">${info.total}</span>` : ''}
+          </div>
+          ${!isSingleDisease ? (
+            segments.length ? `
+              <div class="w-full h-1.5 rounded-full overflow-hidden flex bg-white/95" style="border:1px solid rgba(255,255,255,0.92);">
+                ${segments.map((sg, sIdx) => {
+                  const w = Math.max(8, (sg.count / info.total) * 100);
+                  return `<div style="width:${w.toFixed(1)}%;background:${sg.color};${sIdx > 0 ? 'border-left:1px solid rgba(255,255,255,0.9);' : ''}"></div>`;
+                }).join('')}
+              </div>
+            ` : '<div class="h-1.5"></div>'
+          ) : ''}
+        </button>
+      `;
+    }).join('');
+
+    const legendSwatches = isSingleDisease
+      ? [0.16, 0.38, 0.68, 0.94].map(op => `<span class="w-3 h-3 rounded-sm" style="background:${hexToRgba(customHex, op)};"></span>`).join('')
+      : WATERLILY_HEAT_LEVELS.map(lv => `<span class="w-3 h-3 rounded-sm" style="background:${lv.bg};"></span>`).join('');
+
+    return `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2 bg-[#F2F7FD] rounded-xl px-2.5 py-1.5">
+          <button type="button" ${mIdxInPeriod <= 0 ? 'disabled' : ''} onclick="window.ROLE_NURSE.stepPathogenCalMonth(-1)" class="w-7 h-7 rounded-lg bg-white text-ink font-bold flex items-center justify-center disabled:opacity-35">‹</button>
+          <div class="text-center">
+            <span class="font-bold text-xs text-ink">${THAI_MONTHS_FULL[mm - 1]} ${yy + 543}</span>
+            <span class="text-[10.5px] text-muted ml-1.5 tnums">(${monthTotal} ราย)</span>
+          </div>
+          <button type="button" ${mIdxInPeriod >= months.length - 1 ? 'disabled' : ''} onclick="window.ROLE_NURSE.stepPathogenCalMonth(1)" class="w-7 h-7 rounded-lg bg-white text-ink font-bold flex items-center justify-center disabled:opacity-35">›</button>
+        </div>
+
+        <div class="grid grid-cols-7 gap-1 text-center text-[10px] font-bold text-muted">
+          ${THAI_WEEKDAYS_SHORT.map(wd => `<div>${wd}</div>`).join('')}
+        </div>
+        <div class="grid grid-cols-7 gap-1">${emptyCells}${dayCells}</div>
+
+        <div class="flex items-center justify-between gap-2 text-[10px] text-muted pt-0.5">
+          <span>เลขมุมซ้าย = วันที่ · เลขกลาง = จำนวนราย</span>
+          <div class="flex items-center gap-1 shrink-0">
+            <span>น้อย</span>${legendSwatches}<span>มาก</span>
+          </div>
+        </div>
+
+        ${selDayObj && selDayObj.total > 0 ? `
+          <div class="pt-2.5 border-t border-line/60 space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <p class="font-bold text-xs text-ink tnums">วันที่ ${selDayObj.day} ${THAI_MONTHS_SHORT[mm - 1]} ${yy + 543} · รวม ${selDayObj.total} ราย</p>
+              <button type="button" onclick="window.ROLE_NURSE.selectPathogenCalDay(null)" class="text-[11px] text-muted">ปิด</button>
+            </div>
+            <div class="flex flex-wrap gap-x-3 gap-y-1 text-[11.5px] tnums">
+              ${selDayObj.breakdown.map(b => `
+                <span class="inline-flex items-center gap-1.5">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${b.color};"></span>
+                  <span class="font-semibold text-ink">${esc(b.name)}</span>
+                  <span class="text-muted">${b.count} ราย</span>
+                </span>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+
+        ${this.renderOutbreakLegendPillsHTML(epi.series)}
+      </div>
+    `;
+  },
+
+  renderOutbreakClusterHTML(an) {
+    const cl = an.cluster;
+    const cols = cl.columns || [];
+    const rows = cl.rows || [];
+    const maxCell = cl.maxCell || 0;
+    const hotTh = cl.hotspotThreshold || 2;
+    const sel = this.pathogenClusterSelected;
+
+    let selDetail = null;
+    if (sel) {
+      const rObj = rows.find(r => r.id === sel.dormId);
+      const cObj = cols.find(c => c.name === sel.seriesName);
+      const cell = rObj?.cells?.[sel.seriesName];
+      if (rObj && cObj && cell && cell.count > 0) {
+        selDetail = { row: rObj, col: cObj, cell };
+      }
+    }
+
+    return `
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10.5px] text-muted">แตะช่องตัวเลขเพื่อดูรายชื่อในหอนอน</span>
+          <label class="inline-flex items-center gap-1.5 cursor-pointer select-none shrink-0">
+            <span class="text-[11px] font-semibold text-muted tnums">เน้นจุดกระจุก (≥${hotTh})</span>
+            <button type="button" role="switch" aria-checked="${this.pathogenClusterHotspotOnly ? 'true' : 'false'}" onclick="window.ROLE_NURSE.togglePathogenClusterHotspot()"
+              class="w-9 h-5 rounded-full p-0.5 transition flex items-center ${this.pathogenClusterHotspotOnly ? 'bg-[#203A3C] justify-end' : 'bg-[#CBD5E1] justify-start'}">
+              <span class="w-4 h-4 rounded-full bg-white shadow-2xs block"></span>
+            </button>
+          </label>
+        </div>
+
+        <div class="overflow-x-auto pb-1" style="scrollbar-width:thin;" onwheel="if(Math.abs(event.deltaY)>Math.abs(event.deltaX)){this.scrollLeft+=event.deltaY;event.preventDefault();}">
+          <table class="border-separate border-spacing-1 text-[11px] tnums min-w-full">
+            <thead>
+              <tr>
+                <th class="sticky left-0 z-10 bg-white pr-2 py-1 text-left font-bold text-muted whitespace-nowrap">หอนอน</th>
+                ${cols.map(c => `
+                  <th class="px-1 py-1 text-center font-bold text-ink min-w-[44px] whitespace-nowrap" title="${esc(c.name)}">
+                    <span class="inline-flex items-center justify-center gap-1">
+                      <span class="w-2 h-2 rounded-full shrink-0" style="background:${c.color};"></span>
+                      <span>${esc(c.shortLabel)}</span>
+                    </span>
+                  </th>
+                `).join('')}
+                <th class="pl-2 py-1 text-right font-bold text-ink whitespace-nowrap">รวม</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${rows.map(r => `
+                <tr>
+                  <td class="sticky left-0 z-10 bg-white pr-2 py-1 font-semibold text-ink whitespace-nowrap">
+                    <span class="inline-flex items-center gap-1.5">
+                      <span class="w-2 h-2 rounded-full shrink-0" style="background:${r.main};"></span>
+                      <span>${esc(r.short)}</span>
+                    </span>
+                  </td>
+                  ${cols.map(c => {
+                    const cell = r.cells[c.name] || { count: 0 };
+                    const val = cell.count || 0;
+                    if (!val) {
+                      return `<td class="h-8 rounded-lg text-center bg-[#F4F8FB] text-muted/35">·</td>`;
+                    }
+                    const st = getWaterlilyHeatStyle(val, maxCell);
+                    const isSel = sel && sel.dormId === r.id && sel.seriesName === c.name;
+                    const isHot = val >= hotTh;
+                    const dimCls = (this.pathogenClusterHotspotOnly && !isHot) ? 'opacity-25' : '';
+                    const ringStyle = isSel
+                      ? 'box-shadow:inset 0 0 0 2px #203A3C;'
+                      : (this.pathogenClusterHotspotOnly && isHot)
+                        ? 'box-shadow:inset 0 0 0 1.5px #E11D48;'
+                        : '';
+                    return `
+                      <td class="p-0">
+                        <button type="button" data-cl-dorm="${esc(r.id)}" data-cl-dis="${esc(c.name)}"
+                          onclick="window.ROLE_NURSE.selectPathogenClusterCell(this.dataset.clDorm, this.dataset.clDis)"
+                          class="w-full h-8 rounded-lg font-extrabold text-[12px] flex items-center justify-center transition active:scale-95 ${dimCls}"
+                          style="background:${st.bg};color:${st.fg};${ringStyle}">
+                          ${val}
+                        </button>
+                      </td>
+                    `;
+                  }).join('')}
+                  <td class="pl-2 py-1 text-right font-extrabold text-ink">${r.total}</td>
+                </tr>
+              `).join('')}
+              <tr>
+                <td class="sticky left-0 z-10 bg-white pr-2 pt-1.5 font-bold text-ink border-t border-line/60 whitespace-nowrap">รวมโรค</td>
+                ${cols.map(c => `<td class="pt-1.5 text-center font-bold text-ink border-t border-line/60">${c.total}</td>`).join('')}
+                <td class="pl-2 pt-1.5 text-right font-extrabold text-[#203A3C] border-t border-line/60">${an.totalEventsCount}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 text-[10px] text-muted pt-0.5">
+          <span>เลื่อนซ้าย–ขวาดูครบทุกโรค</span>
+          <div class="flex items-center gap-1 shrink-0">
+            <span>น้อย</span>
+            ${WATERLILY_HEAT_LEVELS.map(lv => `<span class="w-3 h-3 rounded-sm" style="background:${lv.bg};"></span>`).join('')}
+            <span>มาก</span>
+          </div>
+        </div>
+
+        ${selDetail ? `
+          <div class="p-3 rounded-2xl bg-[#F2F7FD] border border-line/70 space-y-2">
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="font-bold text-xs text-ink flex items-center gap-1.5 flex-wrap">
+                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${selDetail.row.main};"></span>
+                  <span>${selDetail.row.id === 'day' ? 'นักเรียนไป-กลับ' : `หอ${esc(selDetail.row.full)}`} × ${esc(selDetail.col.name)}</span>
+                </p>
+                <p class="text-[11px] text-muted mt-0.5 tnums">
+                  พบ <b class="text-ink">${selDetail.cell.count} ราย</b> (คิดเป็น ${Math.round((selDetail.cell.count / Math.max(1, selDetail.col.total)) * 100)}% ของยอด ${esc(selDetail.col.shortLabel)} ทั้งหมด)
+                </p>
+              </div>
+              <button type="button" onclick="window.ROLE_NURSE.selectPathogenClusterCell('','')" class="text-[11px] text-muted shrink-0">ปิด</button>
+            </div>
+
+            ${selDetail.col.name === 'โรคพบร่วม' && selDetail.cell.comboSummary.length ? `
+              <div class="flex flex-wrap gap-1 pt-0.5">
+                ${selDetail.cell.comboSummary.map(([lbl, cnt]) => `<span class="px-2 py-0.5 rounded-lg bg-white text-[10.5px] font-semibold text-[#5B21B6] tnums">${esc(lbl)} (${cnt})</span>`).join('')}
+              </div>
+            ` : ''}
+
+            <div class="space-y-1 pt-1 border-t border-line/60 max-h-36 overflow-y-auto text-[11px]">
+              ${selDetail.cell.events.slice(0, 12).map(ev => `
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-ink font-medium truncate">${esc(ev.studentName)}</span>
+                  <span class="text-muted shrink-0 tnums">${formatThaiDate(ev.date)}</span>
+                </div>
+              `).join('')}
+              ${selDetail.cell.events.length > 12 ? `<p class="text-[10.5px] text-muted text-center">และอีก ${selDetail.cell.events.length - 12} ราย</p>` : ''}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  },
+
+  renderOutbreakStatusSectionHTML(an) {
+    const mode = ['bar', 'calendar', 'cluster'].includes(this.pathogenEpiMode) ? this.pathogenEpiMode : 'bar';
+    const trend = an.epiCurve.trend;
+    const trendStyle = trend.tone === 'alert'
+      ? 'background:#FCEEEF;color:#9A313F;'
+      : trend.tone === 'warn'
+        ? 'background:#FCF2E8;color:#9A4C0C;'
+        : trend.tone === 'good'
+          ? 'background:#EAF6F0;color:#1E6144;'
+          : 'background:#EBF1F6;color:#475569;';
+
+    return `
+      <div class="flex items-center justify-between gap-2 flex-wrap">
+        <div class="min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3 class="plp-t-card text-ink">สถานะการระบาด</h3>
+            ${trend.show ? `<button type="button" onclick="window.ROLE_NURSE.pathogenTrendDetailOpen=!window.ROLE_NURSE.pathogenTrendDetailOpen;window.ROLE_NURSE.refreshOutbreakStatusSection();" title="${esc(trend.detail)}" class="px-2 py-0.5 rounded-full text-[10.5px] font-bold tnums transition" style="${trendStyle}">${esc(trend.label)}</button>` : ''}
+          </div>
+          ${trend.show && this.pathogenTrendDetailOpen ? `<p class="text-[11px] text-muted mt-1 tnums">${esc(trend.detail)}</p>` : ''}
+        </div>
+        <div class="bg-[#EBF1F6] p-0.5 rounded-xl flex items-center shrink-0">
+          ${[['bar','แท่งซ้อน'],['calendar','ปฏิทิน'],['cluster','คลัสเตอร์']].map(([mk, ml]) => `
+            <button type="button" data-epi-mode-btn="${mk}" onclick="window.ROLE_NURSE.setPathogenEpiMode('${mk}')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${mode===mk ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${ml}</button>
+          `).join('')}
+        </div>
+      </div>
+
+      ${an.totalEventsCount <= 0
+        ? '<p class="text-center text-muted py-6">ยังไม่มีข้อมูลผู้ป่วยโรคเฝ้าระวังในช่วงเวลาที่เลือก</p>'
+        : mode === 'calendar'
+          ? this.renderOutbreakCalendarHTML(an)
+          : mode === 'cluster'
+            ? this.renderOutbreakClusterHTML(an)
+            : `
+              <div class="flex items-center justify-between gap-2 text-[10.5px] text-muted">
+                <div class="flex items-center gap-3">
+                  <span class="inline-flex items-center gap-1"><span class="text-[#DC2626] font-bold">▲</span> สูงสุด</span>
+                  <span class="inline-flex items-center gap-1"><span class="inline-block w-3 border-t border-dashed border-[#5E7275]"></span> เฉลี่ย</span>
+                </div>
+                <span class="font-semibold text-ink/75">มุมมอง${esc(an.epiCurve.granularityLabel)}</span>
+              </div>
+              <div class="relative w-full max-w-full h-52 overflow-hidden"><canvas id="nursePathogenEpiChart"></canvas></div>
+              ${this.renderOutbreakLegendPillsHTML(an.epiCurve.series)}
+            `
+      }
+    `;
   },
 
   renderPathogenEpiChart(an) {
@@ -4550,62 +5132,92 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     if (!ctx) return;
 
     const epi = an?.epiCurve;
-    if (!epi || !epi.dates.length) return;
+    if (!epi || !epi.labels.length) return;
 
     const filterKey = this.pathogenEpiFilter || 'all';
     const activeSeries = filterKey === 'all'
       ? epi.series
       : epi.series.filter(s => s.name === filterKey);
     const seriesToPlot = activeSeries.length ? activeSeries : epi.series;
-    const isLine = this.pathogenEpiMode === 'line';
 
-    const datasets = isLine
-      ? seriesToPlot.map(s => ({
-          label: s.name,
-          data: s.data,
-          borderColor: s.color,
-          backgroundColor: hexToRgba(s.color, 0.12),
-          borderWidth: 2.2,
-          tension: 0.32,
-          fill: seriesToPlot.length === 1,
-          pointRadius: (pCtx) => (pCtx.raw > 0 ? 3.5 : 0),
-          pointHoverRadius: 5,
-          pointBackgroundColor: '#FFFFFF',
-          pointBorderColor: s.color,
-          pointBorderWidth: 2
-        }))
-      : seriesToPlot.map(s => ({
-          label: s.name,
-          data: s.data,
-          backgroundColor: s.color,
-          borderColor: '#FFFFFF',
-          borderWidth: 0.8,
-          borderRadius: 4,
-          maxBarThickness: 22
-        }));
+    const totals = epi.labels.map((_, idx) =>
+      seriesToPlot.reduce((acc, s) => acc + (Number(s.data[idx]) || 0), 0)
+    );
+    const positiveTotals = totals.filter(v => v > 0);
+    const meanVal = positiveTotals.length ? (positiveTotals.reduce((a, v) => a + v, 0) / positiveTotals.length) : 0;
+    const maxVal = positiveTotals.length ? Math.max(...positiveTotals) : 0;
 
-    const epiTotalsPlugin = {
-      id: 'plpEpiTotals',
+    const datasets = seriesToPlot.map(s => ({
+      label: s.name,
+      data: s.data,
+      backgroundColor: s.color,
+      borderColor: '#FFFFFF',
+      borderWidth: 0.8,
+      borderRadius: 4,
+      maxBarThickness: epi.granularity === 'month' ? 32 : 22
+    }));
+
+    const epiOverlayPlugin = {
+      id: 'plpEpiTotalsAndMean',
       afterDatasetsDraw(chart) {
-        if (isLine) return;
-        const { ctx: c, scales } = chart;
-        if (!scales.x || !scales.y) return;
-        const n = epi.dates.length;
+        const { ctx: c, chartArea, scales } = chart;
+        if (!chartArea || !scales.x || !scales.y) return;
+
+        // เส้นประค่าเฉลี่ย
+        if (meanVal > 0 && positiveTotals.length > 1) {
+          const yMean = scales.y.getPixelForValue(meanVal);
+          if (yMean >= chartArea.top && yMean <= chartArea.bottom) {
+            c.save();
+            c.beginPath();
+            c.setLineDash([4, 4]);
+            c.strokeStyle = 'rgba(32, 58, 60, 0.42)';
+            c.lineWidth = 1.2;
+            c.moveTo(chartArea.left, yMean);
+            c.lineTo(chartArea.right, yMean);
+            c.stroke();
+            c.setLineDash([]);
+            const tag = `เฉลี่ย ${meanVal.toFixed(1)}`;
+            c.font = '600 9.5px Sarabun, sans-serif';
+            const tw = c.measureText(tag).width + 8;
+            const tx = chartArea.right - tw - 2;
+            const ty = Math.max(chartArea.top + 2, yMean - 15);
+            c.fillStyle = 'rgba(255, 255, 255, 0.92)';
+            c.fillRect(tx, ty, tw, 13);
+            c.fillStyle = '#5E7275';
+            c.textAlign = 'left';
+            c.textBaseline = 'middle';
+            c.fillText(tag, tx + 4, ty + 6.5);
+            c.restore();
+          }
+        }
+
+        // วาดตัวเลขบนยอดแท่งแบบกันชนกัน (เช็กพิกัด X ไม่ให้ซ้อนทับ)
+        const n = epi.labels.length;
+        const barStepPx = chartArea.width / Math.max(1, n);
+        const dense = barStepPx < 22;
         c.save();
-        c.font = '700 10px Sarabun, sans-serif';
-        c.fillStyle = '#203A3C';
         c.textAlign = 'center';
         c.textBaseline = 'bottom';
+
+        let lastDrawnX = -999;
         for (let i = 0; i < n; i++) {
-          let sum = 0;
-          chart.data.datasets.forEach((ds, dIdx) => {
-            if (!chart.isDatasetVisible(dIdx)) return;
-            sum += (Number(ds.data[i]) || 0);
-          });
-          if (sum > 0) {
-            const x = scales.x.getPixelForValue(i);
-            const y = scales.y.getPixelForValue(sum);
+          const sum = totals[i] || 0;
+          if (sum <= 0) continue;
+          const x = scales.x.getPixelForValue(i);
+          const y = scales.y.getPixelForValue(sum);
+          const isMax = maxVal > 0 && sum === maxVal;
+
+          if (isMax) {
+            c.font = '700 10.5px Sarabun, sans-serif';
+            c.fillStyle = '#DC2626';
+            c.fillText(`▲${sum}`, x, y - 4);
+            lastDrawnX = x;
+          } else if (!dense || (sum >= meanVal && (x - lastDrawnX) >= 20)) {
+            if ((x - lastDrawnX) < 15) continue;
+            c.font = '700 9.5px Sarabun, sans-serif';
+            c.fillStyle = '#203A3C';
             c.fillText(String(sum), x, y - 4);
+            lastDrawnX = x;
           }
         }
         c.restore();
@@ -4613,16 +5225,13 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     };
 
     this.epiChart = new Chart(ctx, {
-      type: isLine ? 'line' : 'bar',
-      data: {
-        labels: epi.labels,
-        datasets
-      },
+      type: 'bar',
+      data: { labels: epi.labels, datasets },
       options: {
         responsive: true,
         maintainAspectRatio: false,
         interaction: { mode: 'index', intersect: false },
-        layout: { padding: { top: 18, right: 6, left: 0, bottom: 0 } },
+        layout: { padding: { top: 22, right: 6, left: 0, bottom: 0 } },
         plugins: {
           legend: { display: false },
           tooltip: {
@@ -4639,9 +5248,9 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
               title: (items) => {
                 if (!items || !items.length) return '';
                 const idx = items[0].dataIndex;
-                const iso = epi.dates[idx];
-                const tot = items.reduce((acc, it) => acc + (Number(it.raw) || 0), 0);
-                return `${formatThaiDate(iso)} · รวม ${tot} ราย`;
+                const tot = totals[idx] || 0;
+                const tag = (maxVal > 0 && tot === maxVal) ? ' · ▲ สูงสุด' : '';
+                return `${epi.titles[idx] || epi.labels[idx]} · รวม ${tot} ราย${tag}`;
               },
               label: (item) => ` ${item.dataset.label}: ${item.raw} ราย`
             }
@@ -4649,7 +5258,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         },
         scales: {
           x: {
-            stacked: !isLine,
+            stacked: true,
             grid: { display: false },
             border: { color: '#E2ECF2' },
             ticks: {
@@ -4657,13 +5266,13 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
               font: { size: 10, family: 'Sarabun, sans-serif' },
               maxRotation: 0,
               autoSkip: true,
-              maxTicksLimit: 10
+              maxTicksLimit: epi.granularity === 'month' ? 12 : 10
             }
           },
           y: {
-            stacked: !isLine,
+            stacked: true,
             beginAtZero: true,
-            grace: '16%',
+            grace: '18%',
             border: { display: false },
             grid: { color: '#E8F0F5', borderDash: [4, 4] },
             ticks: {
@@ -4675,7 +5284,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           }
         }
       },
-      plugins: [epiTotalsPlugin]
+      plugins: [epiOverlayPlugin]
     });
   },
 
@@ -4946,40 +5555,9 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           </div>
         </div>
 
-        <!-- กราฟคลื่นการระบาดรายวัน (Epi-Curve) -->
-        <section class="soft-card p-4 space-y-3">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="flex items-center gap-2 flex-wrap">
-                <h3 class="plp-t-card text-ink">คลื่นการระบาดรายวัน</h3>
-                <button type="button" onclick="window.ROLE_NURSE.pathogenTrendDetailOpen=!window.ROLE_NURSE.pathogenTrendDetailOpen;window.APP.render();" title="${esc(trend.detail)}" class="px-2 py-0.5 rounded-full text-[10.5px] font-bold tnums transition" style="${trendStyle}">${esc(trend.label)}</button>
-              </div>
-              ${this.pathogenTrendDetailOpen ? `<p class="text-[11px] text-muted mt-1 tnums">${esc(trend.detail)}</p>` : ''}
-            </div>
-            <div class="bg-[#EBF1F6] p-0.5 rounded-xl flex items-center shrink-0">
-              <button type="button" data-epi-mode-btn="bar" onclick="window.ROLE_NURSE.setPathogenEpiMode('bar')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${this.pathogenEpiMode==='bar'?'bg-white text-ink shadow-2xs':'text-muted'}">แท่งซ้อน</button>
-              <button type="button" data-epi-mode-btn="line" onclick="window.ROLE_NURSE.setPathogenEpiMode('line')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${this.pathogenEpiMode==='line'?'bg-white text-ink shadow-2xs':'text-muted'}">เส้นแนวโน้ม</button>
-            </div>
-          </div>
-
-          ${an.totalEventsCount > 0 ? `
-            <div class="relative w-full max-w-full h-48 overflow-hidden"><canvas id="nursePathogenEpiChart"></canvas></div>
-            <div class="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pt-0.5">
-              ${an.epiCurve.series.map(s => {
-                const active = this.pathogenEpiFilter === 'all' || this.pathogenEpiFilter === s.name;
-                const selected = this.pathogenEpiFilter === s.name;
-                return `
-                  <button type="button" data-epi-legend-btn="${esc(s.name)}" onclick="window.ROLE_NURSE.togglePathogenEpiFilter(this.dataset.epiLegendBtn)"
-                    class="inline-flex items-center gap-1.5 px-2 py-1 rounded-full text-[11px] font-semibold text-ink transition tnums"
-                    style="opacity:${active ? '1' : '0.38'};background:${selected ? '#E6F1F4' : 'transparent'};">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${s.color};"></span>
-                    <span>${esc(s.name)}</span>
-                    <span class="text-muted">(${s.total})</span>
-                  </button>
-                `;
-              }).join('')}
-            </div>
-          ` : '<p class="text-center text-muted py-6">ยังไม่มีข้อมูลผู้ป่วยโรคเฝ้าระวังในช่วงเวลาที่เลือก</p>'}
+        <!-- สถานะการระบาด (3 โหมด: แท่งซ้อน / ปฏิทิน / ตารางคลัสเตอร์ หอนอน×โรค) -->
+        <section id="nurseOutbreakStatusSection" class="soft-card p-4 space-y-3">
+          ${this.renderOutbreakStatusSectionHTML(an)}
         </section>
 
         <!-- แยกตามหอนอน / ไป-กลับ (แบบ B: การ์ดสถานะ 7 ช่องตำแหน่งคงที่) -->
@@ -5080,7 +5658,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       </div>
     `;
 
-    if (an.totalEventsCount > 0) {
+    if (an.totalEventsCount > 0 && (this.pathogenEpiMode === 'bar' || !['calendar', 'cluster'].includes(this.pathogenEpiMode))) {
       setTimeout(() => this.renderPathogenEpiChart(an), 40);
     }
   },
@@ -5681,6 +6259,17 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       };
       const docId = f.id || ('P' + Date.now());
       await FB.saveDocMerge(['pathogenLogs', docId], payload);
+      const sheetCid = docId.startsWith('case_') ? docId.slice(5) : docId;
+      const dormName = DORMS.some(dm => dm.id === payload.dormId) ? getDorm(payload.dormId).short : 'ไป-กลับ';
+      this.callBridgePostNurse('upsertPathogenLogRow', {
+        caseId: sheetCid,
+        data: {
+          ...payload,
+          studentNameNoTitle: st?.fullNameNoTitle || payload.studentName,
+          dormitory: dormName,
+          updatedBy: this.app.profile?.name || this.app.profile?.email || 'พยาบาล'
+        }
+      }).catch(() => {});
       this.app.closeSheet(true);
       this.app.toast('บันทึกรายการเฝ้าระวังเรียบร้อยแล้วค่ะ', 'success');
       this.checkAndShowOutbreakAlertModal(diseases, { id: docId, ...payload });

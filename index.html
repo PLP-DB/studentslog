@@ -3664,7 +3664,7 @@
           .replace(/พบเชื้อ\s*[:：]?\s*/gi, '')
           .replace(/ผลตรวจ\s*[:：]?\s*/gi, '')
           .replace(/ไม่พบเชื้อ/gi, '')
-          .split(/[,+|/]+/)
+          .split(/[,+|]+/)
           .map(x => String(x || '').trim())
           .filter(x => x && x !== '-' && x !== 'ไม่มี' && x !== 'ไม่พบเชื้อ' && x.toLowerCase() !== 'none');
       },
@@ -3721,18 +3721,50 @@
           ]);
 
           if (sheetRes?.status === 'error') {
-            throw new Error(`ดึงแท็บ PathogenLogs จากชีตไม่สำเร็จ (${sheetRes.message}) — กรุณาอัปเดต Code.gs เป็น v4.5.4 และกด Deploy New version ก่อนค่ะ`);
+            throw new Error(`ดึงแท็บ PathogenLogs จากชีตไม่สำเร็จ (${sheetRes.message}) — กรุณาอัปเดต Code.gs เป็น v4.5.5 และกด Deploy New version ก่อนค่ะ`);
           }
 
           const sheetLogs = Array.isArray(sheetRes?.logs) ? sheetRes.logs : [];
+          const normStuName = (s) => String(s || '')
+            .replace(/^(เด็กชาย|เด็กหญิง|ด\.ช\.|ด\.ญ\.|นาย|นางสาว|น\.ส\.|นาง)\s*/gi, '')
+            .replace(/\s*\([^)]*\)\s*/g, '')
+            .replace(/\s+/g, '')
+            .trim()
+            .toLowerCase();
+
           const casesById = new Map();
           const casesWithDisease = new Map();
+          const casesByDateSid = new Map();
+          const casesByDateName = new Map();
+
           (allCases || []).forEach(c => {
             if (!c?.id) return;
             casesById.set(c.id, c);
+            const dStr = String(c.date || '').slice(0, 10);
+            if (dStr && c.studentId) {
+              const k = `${dStr}__${String(c.studentId).trim()}`;
+              if (!casesByDateSid.has(k)) casesByDateSid.set(k, c);
+            }
+            if (dStr) {
+              const n1 = normStuName(c.studentNameNoTitle || c.studentName || '');
+              if (n1 && !casesByDateName.has(`${dStr}__${n1}`)) casesByDateName.set(`${dStr}__${n1}`, c);
+            }
             const dis = this.extractDiseasesFromCaseAdmin(c);
             if (dis.length) casesWithDisease.set(c.id, { c, diseases: dis });
           });
+
+          const findMatchedCase = (rec) => {
+            if (rec.caseId && casesById.has(rec.caseId)) return casesById.get(rec.caseId);
+            const dStr = String(rec.date || '').slice(0, 10);
+            if (!dStr) return null;
+            if (rec.studentId) {
+              const hit = casesByDateSid.get(`${dStr}__${String(rec.studentId).trim()}`);
+              if (hit) return hit;
+            }
+            const nm = normStuName(rec.studentNameNoTitle || rec.studentName || '');
+            if (nm && casesByDateName.has(`${dStr}__${nm}`)) return casesByDateName.get(`${dStr}__${nm}`);
+            return null;
+          };
 
           const fsById = new Map();
           (fsLogs || []).forEach(l => { if (l?.id) fsById.set(l.id, l); });
@@ -3743,6 +3775,7 @@
           });
 
           const toDeleteFsIds = [];
+          const toBackfillCases = new Map(); // caseId -> { caseId, diseases }
           const finalMap = new Map(); // key = docId in Firestore pathogenLogs
 
           // 1) เคสจาก infirmaryCases ที่มีโรคติดต่อเป็นแหล่งข้อมูลหลัก
@@ -3768,7 +3801,7 @@
             });
           });
 
-          // 2) ตรวจเอกสารเดิมใน Firestore pathogenLogs เพื่อหา Ghost Records (ลบเคสแล้ว / เอาติ๊กโรคออกแล้ว)
+          // 2) ตรวจเอกสารเดิมใน Firestore pathogenLogs เพื่อหา Ghost Records และเชื่อมกับเคสเก่าในวันเดียวกัน
           (fsLogs || []).forEach(l => {
             const docId = l.id;
             const dis = this.extractDiseasesFromCaseAdmin(l);
@@ -3780,18 +3813,78 @@
               return;
             }
             if (linkedCid && casesById.has(linkedCid)) {
-              // เคสนี้ยังมีใน infirmaryCases แต่ไม่มีโรคแล้ว (ผู้ใช้เอาติ๊กออก) -> ลบทิ้ง
+              const exCase = casesById.get(linkedCid);
+              const isLeg = Boolean(exCase.isLegacySheet || String(linkedCid).startsWith('LEG_R'));
               if (!casesWithDisease.has(linkedCid)) {
-                toDeleteFsIds.push(docId);
+                if (isLeg) {
+                  // เคสเก่าจากชีตเดิมที่ยังไม่มีฟิลด์โรค -> เชื่อมและเติมชื่อโรคกลับเข้าเคส
+                  toBackfillCases.set(linkedCid, { caseId: linkedCid, diseases: dis });
+                  const targetDocId = `case_${linkedCid}`;
+                  if (docId !== targetDocId) toDeleteFsIds.push(docId);
+                  if (!finalMap.has(targetDocId)) {
+                    const dormId = exCase.dormId || l.dormId || 'day';
+                    const dormLabel = exCase.dormitory || l.dormitory || (DORMS.some(dm => dm.id === dormId) ? getDorm(dormId).short : 'ไป-กลับ');
+                    finalMap.set(targetDocId, {
+                      docId: targetDocId,
+                      caseId: linkedCid,
+                      date: String(exCase.date || l.date || '').slice(0, 10),
+                      studentId: exCase.studentId || l.studentId || '',
+                      studentName: exCase.studentName || exCase.studentNameNoTitle || l.studentName || '-',
+                      studentNameNoTitle: exCase.studentNameNoTitle || l.studentName || '-',
+                      dormId,
+                      dormitory: dormLabel,
+                      className: exCase.className || l.className || '-',
+                      diseases: dis,
+                      pathogen: dis.join(', '),
+                      preEntry: false,
+                      source: l.source || 'เรือนพยาบาล',
+                      updatedBy: l.updatedBy || 'เชื่อมเคสเก่าอัตโนมัติ'
+                    });
+                  }
+                } else {
+                  // เคสจากแอปที่ผู้ใช้จงใจเอาติ๊กโรคออก -> ลบทิ้ง
+                  toDeleteFsIds.push(docId);
+                }
               }
               return;
             }
             if (docId.startsWith('case_C') && !casesById.has(linkedCid) && !inSheet) {
-              // เคสที่สร้างจากแอปแล้วถูกลบออกไปแล้ว -> ลบทิ้ง
               toDeleteFsIds.push(docId);
               return;
             }
-            // รายการ preEntry, รายการจากป้อมยาม, หรือรายการย้อนหลังที่ยังไม่ชนกับ case_ -> คงไว้
+
+            // ลองจับคู่กับเคสในวันเดียวกันด้วย วันที่+รหัสนักเรียน/ชื่อ (กรณีไม่ใช่ Pre-entry)
+            const matchedCase = !l.preEntry ? findMatchedCase({ caseId: linkedCid, date: l.date, studentId: l.studentId, studentName: l.studentName }) : null;
+            if (matchedCase) {
+              const targetDocId = `case_${matchedCase.id}`;
+              if (docId !== targetDocId) toDeleteFsIds.push(docId);
+              if (!casesWithDisease.has(matchedCase.id)) {
+                toBackfillCases.set(matchedCase.id, { caseId: matchedCase.id, diseases: dis });
+              }
+              if (!finalMap.has(targetDocId)) {
+                const dormId = matchedCase.dormId || l.dormId || 'day';
+                const dormLabel = matchedCase.dormitory || l.dormitory || (DORMS.some(dm => dm.id === dormId) ? getDorm(dormId).short : 'ไป-กลับ');
+                finalMap.set(targetDocId, {
+                  docId: targetDocId,
+                  caseId: matchedCase.id,
+                  date: String(matchedCase.date || l.date || '').slice(0, 10),
+                  studentId: matchedCase.studentId || l.studentId || '',
+                  studentName: matchedCase.studentName || matchedCase.studentNameNoTitle || l.studentName || '-',
+                  studentNameNoTitle: matchedCase.studentNameNoTitle || l.studentName || '-',
+                  dormId,
+                  dormitory: dormLabel,
+                  className: matchedCase.className || l.className || '-',
+                  diseases: dis,
+                  pathogen: dis.join(', '),
+                  preEntry: false,
+                  source: l.source || 'เรือนพยาบาล',
+                  updatedBy: l.updatedBy || 'เชื่อมเคสเก่าอัตโนมัติ'
+                });
+              }
+              return;
+            }
+
+            // รายการ preEntry, รายการจากป้อมยาม, หรือรายการย้อนหลังที่ไม่มีเคสเรือนพยาบาล -> คงไว้
             if (!finalMap.has(docId)) {
               const dormId = l.dormId || 'day';
               const dormLabel = l.dormitory || (DORMS.some(dm => dm.id === dormId) ? getDorm(dormId).short : 'ไป-กลับ');
@@ -3814,33 +3907,50 @@
             }
           });
 
-          // 3) นำเข้าแถวที่มีในแท็บ PathogenLogs ของชีต (เช่น ที่คัดด้วย Gemini จากชีตเก่า) แต่ยังไม่มีในแอป
+          // 3) นำเข้าแถวที่มีในแท็บ PathogenLogs ของชีต (เช่น ที่คัดด้วย Gemini จากชีตเก่า) พร้อมจับคู่เชื่อมเคสเดิมในวันเดียวกัน
           let fromSheetNewCount = 0;
           const existingCompositeKeys = new Set();
           finalMap.forEach(v => {
-            existingCompositeKeys.add(`${v.date}__${v.studentId || v.studentName}__${v.preEntry ? 'PRE' : 'IN'}`);
+            existingCompositeKeys.add(`${v.date}__${v.studentId || normStuName(v.studentName)}__${v.preEntry ? 'PRE' : 'IN'}`);
           });
 
           sheetLogs.forEach(sl => {
-            const safeCid = String(sl.caseId || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+            const matchedCase = !sl.preEntry ? findMatchedCase(sl) : null;
+            const resolvedCid = matchedCase ? matchedCase.id : sl.caseId;
+            const isMatchedLegacy = matchedCase && Boolean(matchedCase.isLegacySheet || String(matchedCase.id).startsWith('LEG_R'));
+
+            // หากเป็นเคสสร้างใหม่จากแอป (C...) ที่ผู้ใช้จงใจเอาติ๊กโรคออกแล้ว ไม่นำเข้าซ้ำ
+            if (matchedCase && !isMatchedLegacy && !casesWithDisease.has(matchedCase.id) && String(sl.caseId || '') === String(matchedCase.id)) {
+              return;
+            }
+
+            const safeCid = String(resolvedCid || '').replace(/[^a-zA-Z0-9_-]/g, '_');
             const docId = safeCid.startsWith('case_') ? safeCid : `case_${safeCid}`;
-            const compKey = `${sl.date}__${sl.studentId || sl.studentName}__${sl.preEntry ? 'PRE' : 'IN'}`;
-            if (finalMap.has(docId) || existingCompositeKeys.has(compKey)) return;
-            // หาก caseId นี้มีอยู่ใน infirmaryCases แล้วแต่ไม่มีโรค (ผู้ใช้จงใจเอาออก) ไม่นำเข้าซ้ำ
-            if (sl.caseId && casesById.has(sl.caseId) && !casesWithDisease.has(sl.caseId)) return;
+            const compKey = `${sl.date}__${(matchedCase?.studentId || sl.studentId) || normStuName(sl.studentName)}__${sl.preEntry ? 'PRE' : 'IN'}`;
+
+            if (finalMap.has(docId) || existingCompositeKeys.has(compKey)) {
+              if (matchedCase && !casesWithDisease.has(matchedCase.id)) {
+                toBackfillCases.set(matchedCase.id, { caseId: matchedCase.id, diseases: sl.diseases });
+              }
+              return;
+            }
+
+            if (matchedCase && !casesWithDisease.has(matchedCase.id)) {
+              toBackfillCases.set(matchedCase.id, { caseId: matchedCase.id, diseases: sl.diseases });
+            }
 
             fromSheetNewCount++;
             existingCompositeKeys.add(compKey);
             finalMap.set(docId, {
               docId,
-              caseId: sl.caseId,
+              caseId: resolvedCid,
               date: sl.date,
-              studentId: sl.studentId || '',
-              studentName: sl.studentName || '-',
-              studentNameNoTitle: sl.studentName || '-',
-              dormId: sl.dormId || 'day',
-              dormitory: sl.dormitory || 'ไป-กลับ',
-              className: sl.className || '-',
+              studentId: matchedCase?.studentId || sl.studentId || '',
+              studentName: matchedCase?.studentName || matchedCase?.studentNameNoTitle || sl.studentName || '-',
+              studentNameNoTitle: matchedCase?.studentNameNoTitle || sl.studentName || '-',
+              dormId: matchedCase?.dormId || sl.dormId || 'day',
+              dormitory: matchedCase?.dormitory || sl.dormitory || 'ไป-กลับ',
+              className: matchedCase?.className || sl.className || '-',
               diseases: sl.diseases,
               pathogen: sl.diseases.join(', '),
               preEntry: Boolean(sl.preEntry),
@@ -3849,13 +3959,13 @@
             });
           });
 
-          // 4) คำนวณรายการที่ต้องเขียนขึ้น Firestore (ใหม่หรือโรคไม่ตรง)
+          // 4) คำนวณรายการที่ต้องเขียนขึ้น Firestore (ใหม่, โรคไม่ตรง หรือ caseId เพิ่งเชื่อมใหม่)
           const toUpsertFs = [];
           finalMap.forEach(rec => {
             const cur = fsById.get(rec.docId);
             const curDis = cur ? this.extractDiseasesFromCaseAdmin(cur).slice().sort().join('|') : '';
             const nextDis = rec.diseases.slice().sort().join('|');
-            if (!cur || curDis !== nextDis || String(cur.date || '').slice(0, 10) !== rec.date) {
+            if (!cur || curDis !== nextDis || String(cur.date || '').slice(0, 10) !== rec.date || String(cur.caseId || '') !== String(rec.caseId || '')) {
               toUpsertFs.push(rec);
             }
           });
@@ -3866,8 +3976,9 @@
             casesWithDiseaseCount: casesWithDisease.size,
             fsCurrentCount: (fsLogs || []).length,
             sheetCurrentCount: sheetLogs.length,
-            toDeleteFsIds,
+            toDeleteFsIds: [...new Set(toDeleteFsIds)],
             toUpsertFs,
+            toBackfillCases: Array.from(toBackfillCases.values()),
             fromSheetNewCount,
             finalList,
             replaceSheet: true
@@ -3914,6 +4025,7 @@
               <p class="font-bold text-sm text-[#203A3C]">สรุปสิ่งที่จะดำเนินการซ่อมแซม</p>
               <p>• ลบรายการค้าง/เคสที่เอาติ๊กโรคออกในแอป: <b class="text-rose-700">${p.toDeleteFsIds.length} รายการ</b></p>
               <p>• อัปเดต/เพิ่มรายการเข้าแอป (รวมนำเข้าจากชีต ${p.fromSheetNewCount} รายการ): <b class="text-emerald-700">${p.toUpsertFs.length} รายการ</b></p>
+              <p>• เชื่อมและเติมชื่อโรคเข้าเคสเก่าที่ตรงวันและชื่อนักเรียน: <b class="text-[#2B79AE]">${(p.toBackfillCases || []).length} เคส</b></p>
               <p>• ยอดสุทธิหลังซ่อมแซม (จะตรงกันทั้งแอปและชีต): <b class="text-[#203A3C]">${p.finalList.length} รายการ</b></p>
             </div>
 
@@ -3954,6 +4066,19 @@
               source: rec.source,
               updatedBy: rec.updatedBy
             });
+          }
+          // 2.5) เชื่อมและเติมชื่อโรคกลับเข้าไปในเคสเก่า (infirmaryCases) เพื่อให้กด "ดู/แก้เคส" เปิดได้ตรงจุด
+          const atkKnown = ['COVID-19', 'Flu A', 'Flu B', 'RSV'];
+          for (const bf of (p.toBackfillCases || [])) {
+            const disList = bf.diseases || [];
+            const atkDis = disList.filter(d => atkKnown.includes(d));
+            const contDis = disList.filter(d => !atkKnown.includes(d));
+            await FB.saveDocMerge(['infirmaryCases', bf.caseId], {
+              pathogen: disList.join(', '),
+              atkResult: atkDis.length ? 'POSITIVE' : '',
+              atkDiseases: atkDis,
+              contagiousDiseases: contDis
+            }).catch(() => {});
           }
           // 3) ซิงก์ลงแท็บ PathogenLogs บน Google Sheets
           const sheetRes = await this.callBridgePostGeneric('syncPathogenLogsBatch', {
