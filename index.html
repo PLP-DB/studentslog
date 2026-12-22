@@ -5037,11 +5037,16 @@
         const conflictRowKeys = new Set((p.anomalies.conflict || []).map(x => x.rowKey));
         const useRawStatusOnConflict = o.conflictRule === 'status';
 
-        this.showLoadingOverlay('กำลังนำเข้าประวัติเช็คชื่อเข้าสู่ระบบ', 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้านี้...');
+        this.showLoadingOverlay('กำลังนำเข้าประวัติเช็คชื่อเข้าสู่ระบบ', 'กำลังยืนยันสิทธิ์และเขียนข้อมูล อย่าเพิ่งปิดหน้านี้...');
         this.syncBusy = true;
         let writtenDormDays = 0, skippedDormDays = 0, writtenDutyDays = 0, writtenGateDays = 0;
+        let currentWriteTarget = 'เริ่มต้นการนำเข้า';
 
         try {
+          // รีเฟรช Auth Token ก่อนเริ่มนำเข้าจำนวนมาก เพื่อกัน Error จาก Token ค้างเมื่อเปิดซ้อนหลายหน้าต่าง
+          if (typeof FB.refreshAuthToken === 'function') {
+            await FB.refreshAuthToken(true);
+          }
           const feverTh = Number(this.getCfg().feverThreshold) || 37.5;
           const isSafe = o.mergeMode === 'safe';
 
@@ -5162,8 +5167,10 @@
                 ...(confE ? { eveningSnapshot: { statuses: mergedStatuses, counts, total, at: confEAt, by: eBy } } : {})
               };
 
+              currentWriteTarget = `dailyDormPublic/${dateKey}`;
               await FB.saveDocMerge(['dailyDormPublic', dateKey], pubPatch);
               if (Object.keys(mergedETemps).length) {
+                currentWriteTarget = `dailyDormPrivate/${dateKey}`;
                 await FB.saveDocMerge(['dailyDormPrivate', dateKey], {
                   date: item.date,
                   dormId: item.dormId,
@@ -5222,7 +5229,9 @@
                 const dutyPatch = { date: dItem.date };
                 if (Object.keys(patchM).length) dutyPatch.morning = patchM;
                 if (Object.keys(patchE).length) dutyPatch.evening = patchE;
+                currentWriteTarget = `dailyDuty/${dItem.date}`;
                 await FB.saveDocMerge(['dailyDuty', dItem.date], dutyPatch);
+                currentWriteTarget = `dailySummary/${dItem.date}`;
                 await FB.saveDocMerge(['dailySummary', dItem.date], {
                   date: dItem.date,
                   dutyHandover: dutyPatch
@@ -5253,6 +5262,7 @@
                 };
               });
               if (Object.keys(recPatch).length) {
+                currentWriteTarget = `dailyGate/${gItem.date}`;
                 await FB.saveDocMerge(['dailyGate', gItem.date], {
                   date: gItem.date,
                   records: recPatch
@@ -5263,12 +5273,18 @@
           }
 
           const skippedAnomTotal = excludedGateKeys.size + excludedTempKeys.size + excludedDailyRowKeys.size;
-          await FB.logAudit(`นำเข้าไฟล์เช็คชื่อ Excel (${p.fileName}): หอนอน ${writtenDormDays} หอ×วัน (ข้ามซ้ำ ${skippedDormDays}), เวร ${writtenDutyDays} วัน, ป้อมยาม ${writtenGateDays} วัน (ไม่นำเข้าข้อมูลผิดปกติ ${skippedAnomTotal} รายการ)`);
+          currentWriteTarget = 'auditLogs';
+          await FB.logAudit(`นำเข้าไฟล์เช็คชื่อ Excel (${p.fileName}): หอนอน ${writtenDormDays} หอ×วัน (ข้ามซ้ำ ${skippedDormDays}), เวร ${writtenDutyDays} วัน, ป้อมยาม ${writtenGateDays} วัน (ไม่นำเข้าข้อมูลผิดปกติ ${skippedAnomTotal} รายการ)`).catch(() => {});
           this.closeSheet(true);
           this._attImportPlan = null;
           this.toast(`นำเข้าเรียบร้อย! หอนอน ${writtenDormDays} หอ×วัน · เวร ${writtenDutyDays} วัน · ป้อมยาม ${writtenGateDays} วัน`, 'success');
         } catch (err) {
-          this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error');
+          console.error('Attendance Excel import error at', currentWriteTarget, err);
+          const isPerm = String(err?.code || '').includes('permission-denied') || String(err?.message || '').toLowerCase().includes('permission');
+          const detailMsg = isPerm
+            ? `ไม่มีสิทธิ์เขียนที่ ${currentWriteTarget} (ตรวจสอบ Firestore Rules ของคอลเลกชันนี้ค่ะ)`
+            : `${err.message} (ที่ ${currentWriteTarget})`;
+          this.toast(`นำเข้าไม่สำเร็จ: ${detailMsg}`, 'error');
         } finally {
           this.syncBusy = false;
           this.hideLoadingOverlay();
