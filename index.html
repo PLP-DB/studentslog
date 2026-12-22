@@ -4242,9 +4242,11 @@
       /* ======================================================================
        * ระบบนำเข้าประวัติเช็คชื่อจากไฟล์ Excel (.xlsx) ครบ 4 แท็บ
        * (เช็คชื่อรายวัน / ยืนยันแต่ละขั้น / ป้อมยาม / ผู้มารับ)
+       * รองรับการเลือกนำเข้า/ไม่นำเข้าข้อมูลผิดปกติได้ทั้งรายหมวดและรายแถว
        * ====================================================================== */
       _attImportPlan: null,
-      _attImportOpen: { stu: false, email: true, gate: false, temp: false, status: false },
+      _attImportOpen: { stu: false, email: true, gate: false, temp: false, conflict: false, pair: false },
+      _attImportShowAll: { gate: false, temp: false, conflict: false, pair: false },
 
       parseExcelDormId(raw) {
         const s = String(raw || '').replace(/\s+/g, '').toLowerCase();
@@ -4318,6 +4320,51 @@
         const hit = (this.staffList || []).find(u => String(u.id || '').toLowerCase() === low);
         if (hit && hit.name) return hit.name;
         return clean;
+      },
+
+      toggleAttAnomItem(groupKey, idx, checked) {
+        const p = this._attImportPlan;
+        if (!p || !p.anomalies?.[groupKey]?.[idx]) return;
+        p.anomalies[groupKey][idx].include = Boolean(checked);
+        const card = document.getElementById(`attAnomCard_${groupKey}_${idx}`);
+        const skipTag = document.getElementById(`attAnomSkip_${groupKey}_${idx}`);
+        if (card) card.style.opacity = checked ? '1' : '0.52';
+        if (skipTag) skipTag.classList.toggle('hidden', Boolean(checked));
+        this.refreshAttAnomBadgesDom();
+      },
+
+      setAllAttAnomGroup(groupKey, includeAll) {
+        const p = this._attImportPlan;
+        if (!p || !Array.isArray(p.anomalies?.[groupKey])) return;
+        p.anomalies[groupKey].forEach((item, idx) => {
+          item.include = Boolean(includeAll);
+          const cb = document.getElementById(`attAnomCb_${groupKey}_${idx}`);
+          const card = document.getElementById(`attAnomCard_${groupKey}_${idx}`);
+          const skipTag = document.getElementById(`attAnomSkip_${groupKey}_${idx}`);
+          if (cb) cb.checked = Boolean(includeAll);
+          if (card) card.style.opacity = includeAll ? '1' : '0.52';
+          if (skipTag) skipTag.classList.toggle('hidden', Boolean(includeAll));
+        });
+        this.refreshAttAnomBadgesDom();
+      },
+
+      refreshAttAnomBadgesDom() {
+        const p = this._attImportPlan;
+        if (!p) return;
+        let totalExcluded = 0;
+        ['gate', 'temp', 'conflict', 'pair'].forEach(k => {
+          const list = p.anomalies[k] || [];
+          const inc = list.filter(x => x.include !== false).length;
+          totalExcluded += (list.length - inc);
+          const badge = document.getElementById(`attAnomBadge_${k}`);
+          if (badge) badge.textContent = `นำเข้า ${inc}/${list.length}`;
+        });
+        const sumEl = document.getElementById('attAnomExcludedSummary');
+        if (sumEl) {
+          sumEl.textContent = totalExcluded > 0
+            ? `เลือกไม่นำเข้า ${totalExcluded} รายการ`
+            : 'นำเข้าทุกรายการ (ติ๊กออกเพื่อข้ามได้)';
+        }
       },
 
       async handleAttendanceExcelFile(file) {
@@ -4396,7 +4443,8 @@
 
           const anomGate = [];
           const anomTemp = [];
-          const anomStatus = [];
+          const anomConflict = [];
+          const anomPair = [];
 
           // โครงสร้างรวมข้อมูลที่พร้อมเขียนลงฐานข้อมูล
           const dormDaysMap = new Map(); // key = `${date}_${dormId}`
@@ -4411,6 +4459,7 @@
               dormDaysMap.set(k, {
                 date, dormId,
                 statuses: {},
+                rawStatuses: {},
                 morningTemps: {},
                 eveningTemps: {},
                 morningMoods: {},
@@ -4456,33 +4505,52 @@
             const rawStatus = String(r['สถานะ'] || '').trim();
             const recTime = this.parseExcelTimeHHMM(r['เวลาบันทึก']) || '';
 
-            // ตรวจความขัดแย้งระหว่างสถานะกับเหตุการณ์กลับบ้าน/เพิ่งมา + คำนวณสถานะท้ายวันจริง
-            let resolvedStatus = rawStatus === 'กลับบ้าน' ? 'AT_HOME' : 'IN_SCHOOL';
+            const rawStatusCode = rawStatus === 'กลับบ้าน' ? 'AT_HOME' : 'IN_SCHOOL';
+            let eventStatusCode = rawStatusCode;
+            let conflictReason = '';
             if (eInOut === 'กลับบ้าน') {
-              if (rawStatus !== 'กลับบ้าน') {
-                anomStatus.push({ date, dormId, sid, name, reason: 'เย็นระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน" (ระบบจะปรับเป็นกลับบ้าน)' });
-              }
-              resolvedStatus = 'AT_HOME';
+              eventStatusCode = 'AT_HOME';
+              if (rawStatus !== 'กลับบ้าน') conflictReason = 'เย็นระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน"';
             } else if (eInOut === 'เพิ่งมา') {
-              if (rawStatus === 'กลับบ้าน') {
-                anomStatus.push({ date, dormId, sid, name, reason: 'เย็นระบุ "เพิ่งมา" แต่ช่องสถานะเป็น "กลับบ้าน" (ระบบจะปรับเป็นอยู่หอ)' });
-              }
-              resolvedStatus = 'IN_SCHOOL';
+              eventStatusCode = 'IN_SCHOOL';
+              if (rawStatus === 'กลับบ้าน') conflictReason = 'เย็นระบุ "เพิ่งมา" แต่ช่องสถานะเป็น "กลับบ้าน"';
             } else if (mInOut === 'กลับบ้าน') {
-              if (rawStatus !== 'กลับบ้าน') {
-                anomStatus.push({ date, dormId, sid, name, reason: 'เช้าระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน" (ระบบจะปรับเป็นกลับบ้าน)' });
-              }
-              resolvedStatus = 'AT_HOME';
+              eventStatusCode = 'AT_HOME';
+              if (rawStatus !== 'กลับบ้าน') conflictReason = 'เช้าระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน"';
             }
 
+            const rowKey = `${date}__${dormId}__${sid}`;
+            if (conflictReason) {
+              anomConflict.push({
+                id: `cf_${rowKey}`,
+                rowKey,
+                date, dormId, sid, name,
+                reason: conflictReason,
+                rawStatusCode,
+                eventStatusCode,
+                include: true
+              });
+            }
+
+            const pairReasons = [];
             if (sMorningOut !== sMorningIn && !mInOut) {
-              anomStatus.push({ date, dormId, sid, name, reason: `รอบเช้าติ๊กไม่ครบคู่ (ส่งเช้า:${sMorningOut ? '✓' : '—'}, รับเช้า:${sMorningIn ? '✓' : '—'})` });
+              pairReasons.push(`เช้าไม่ครบคู่ (ส่ง:${sMorningOut ? '✓' : '—'} รับ:${sMorningIn ? '✓' : '—'})`);
             }
             if (sEveningOut !== sEveningIn && !eInOut) {
-              anomStatus.push({ date, dormId, sid, name, reason: `รอบเย็นติ๊กไม่ครบคู่ (ส่งเย็น:${sEveningOut ? '✓' : '—'}, รับเย็น:${sEveningIn ? '✓' : '—'})` });
+              pairReasons.push(`เย็นไม่ครบคู่ (ส่ง:${sEveningOut ? '✓' : '—'} รับ:${sEveningIn ? '✓' : '—'})`);
+            }
+            if (pairReasons.length) {
+              anomPair.push({
+                id: `pr_${rowKey}`,
+                rowKey,
+                date, dormId, sid, name,
+                reason: pairReasons.join(' · '),
+                include: true
+              });
             }
 
-            bucket.statuses[sid] = resolvedStatus;
+            bucket.statuses[sid] = eventStatusCode;
+            bucket.rawStatuses[sid] = rawStatusCode;
             bucket.stepChecks[sid] = {
               sendMorning: sMorningOut,
               recvMorning: sMorningIn,
@@ -4492,22 +4560,29 @@
               recordedAt: recTime
             };
 
-            const parseTemp = (val, label) => {
+            const parseTemp = (val, label, periodKey) => {
               if (val === '' || val === null || val === undefined) return '';
               const n = parseFloat(String(val).trim());
               if (isNaN(n)) return '';
               const tStr = n.toFixed(1);
-              if (n < 35.0) {
-                anomTemp.push({ date, dormId, sid, name, reason: `อุณหภูมิ${label}ต่ำกว่า 35.0°C (${tStr}°C)` });
-              } else if (n >= 39.5) {
-                anomTemp.push({ date, dormId, sid, name, reason: `อุณหภูมิ${label}สูงมาก (${tStr}°C)` });
-              } else if (n >= feverTh) {
-                anomTemp.push({ date, dormId, sid, name, reason: `มีไข้${label} (${tStr}°C)` });
+              let tReason = '';
+              if (n < 35.0) tReason = `อุณหภูมิ${label}ต่ำกว่า 35.0°C (${tStr}°C)`;
+              else if (n >= 39.5) tReason = `อุณหภูมิ${label}สูงมาก (${tStr}°C)`;
+              else if (n >= feverTh) tReason = `มีไข้${label} (${tStr}°C)`;
+              if (tReason) {
+                anomTemp.push({
+                  id: `tp_${rowKey}_${periodKey}`,
+                  tempKey: `${rowKey}__${periodKey}`,
+                  periodKey,
+                  date, dormId, sid, name,
+                  reason: tReason,
+                  include: true
+                });
               }
               return tStr;
             };
-            const mTemp = parseTemp(r['อุณหภูมิเช้า'], 'เช้า');
-            const eTemp = parseTemp(r['อุณหภูมิเย็น'], 'เย็น');
+            const mTemp = parseTemp(r['อุณหภูมิเช้า'], 'เช้า', 'morning');
+            const eTemp = parseTemp(r['อุณหภูมิเย็น'], 'เย็น', 'evening');
             if (mTemp) bucket.morningTemps[sid] = mTemp;
             if (eTemp) bucket.eveningTemps[sid] = eTemp;
 
@@ -4637,15 +4712,21 @@
             trackStudent(sid, name, dormRaw, 'ป้อมยาม');
             trackEmail(byRaw, 'ป้อมยาม');
 
-            // ตรวจข้อมูลผิดปกติป้อมยาม (แสดงให้ตรวจ ไม่ตัดแถวทิ้ง)
+            const gateKey = `${date}__${sid}`;
             const gateIssues = [];
             if (arrT && depT && arrT === depT) gateIssues.push(`เวลาเข้าเท่ากับเวลาออก (${arrT} น.)`);
             if (arrT && depT && depT < arrT) gateIssues.push(`เวลาออก (${depT}) ก่อนเวลาเข้า (${arrT})`);
-            if (arrT && arrT > '11:00') gateIssues.push(`เวลาเข้าผิดปกติหลัง 11:00 น. (${arrT} น.)`);
+            if (arrT && arrT > '11:00') gateIssues.push(`เวลาเข้าหลัง 11:00 น. (${arrT} น.)`);
             if (!arrT && depT) gateIssues.push(`มีเฉพาะเวลาออก (${depT} น.) ไม่มีเวลาเข้า`);
-            if (dailyDateSidSet.has(`${date}__${sid}`)) gateIssues.push('รหัสซ้อนกับแท็บเช็คชื่อหอนอนในวันเดียวกัน');
+            if (dailyDateSidSet.has(gateKey)) gateIssues.push('รหัสซ้อนกับแท็บเช็คชื่อหอนอนในวันเดียวกัน');
             if (gateIssues.length) {
-              anomGate.push({ date, dormRaw, sid, name, reason: gateIssues.join(' · ') });
+              anomGate.push({
+                id: `gt_${gateKey}`,
+                gateKey,
+                date, dormRaw, sid, name,
+                reason: gateIssues.join(' · '),
+                include: true
+              });
             }
 
             if (!gateDaysMap.has(date)) gateDaysMap.set(date, { date, records: {} });
@@ -4688,7 +4769,8 @@
             anomalies: {
               gate: anomGate,
               temp: anomTemp,
-              status: anomStatus
+              conflict: anomConflict,
+              pair: anomPair
             },
             opts: {
               importDaily: dailyRows.length > 0,
@@ -4696,11 +4778,13 @@
               importGate: gateRows.length > 0,
               importPickup: pickupRows.length > 0,
               mergeMode: 'safe', // 'safe' | 'overwrite'
+              conflictRule: 'status', // 'status' (คงตามช่องสถานะเดิม) | 'event' (ปรับตามช่องกลับบ้าน/เพิ่งมา)
               updateRollup: true,
               updateCurrentStatus: false
             }
           };
-          this._attImportOpen = { stu: false, email: unmatchedEmailMap.size > 0, gate: false, temp: false, status: false };
+          this._attImportOpen = { stu: false, email: unmatchedEmailMap.size > 0, gate: false, temp: false, conflict: false, pair: false };
+          this._attImportShowAll = { gate: false, temp: false, conflict: false, pair: false };
           this.renderAttendanceExcelImportSheet();
         } catch (err) {
           this.toast(`อ่านไฟล์ Excel ไม่สำเร็จ: ${err.message}`, 'error');
@@ -4714,40 +4798,80 @@
       renderAttendanceExcelImportSheet() {
         const p = this._attImportPlan;
         if (!p) return;
+        const prevScroll = document.getElementById('attImportScrollBody')?.scrollTop || 0;
         const o = p.opts;
         const op = this._attImportOpen;
-        const totalAnom = p.anomalies.gate.length + p.anomalies.temp.length + p.anomalies.status.length;
+        const sa = this._attImportShowAll;
+        const allGroups = ['gate', 'temp', 'conflict', 'pair'];
+        const totalAnom = allGroups.reduce((acc, k) => acc + (p.anomalies[k]?.length || 0), 0);
+        const totalExcluded = allGroups.reduce((acc, k) => acc + (p.anomalies[k] || []).filter(x => x.include === false).length, 0);
         const staffOpts = (this.staffList || []).filter(u => u.name).map(u => u.name).sort((a, b) => a.localeCompare(b, 'th'));
 
-        const renderAnomGroup = (key, title, list, badgeCls) => {
+        const renderAnomGroup = (key, title, helperNote, list, badgeCls, extraHeaderHtml = '') => {
           if (!list.length) return '';
           const isOpen = Boolean(op[key]);
+          const incCnt = list.filter(x => x.include !== false).length;
+          const limit = sa[key] ? list.length : 50;
           return `
             <div class="rounded-2xl bg-white border border-line/70 overflow-hidden">
               <button type="button" onclick="APP._attImportOpen['${key}']=!APP._attImportOpen['${key}'];APP.renderAttendanceExcelImportSheet();" class="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left">
-                <span class="font-bold text-ink">${title}</span>
+                <div class="min-w-0">
+                  <span class="font-bold text-ink block truncate">${title}</span>
+                  ${helperNote ? `<span class="text-[10px] text-muted block truncate">${helperNote}</span>` : ''}
+                </div>
                 <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="px-2 py-0.5 rounded-full font-bold text-[10.5px] tnums ${badgeCls}">${list.length} รายการ</span>
+                  <span id="attAnomBadge_${key}" class="px-2 py-0.5 rounded-full font-bold text-[10.5px] tnums ${badgeCls}">นำเข้า ${incCnt}/${list.length}</span>
                   <span class="text-muted text-[11px]">${isOpen ? '▲' : '▼'}</span>
                 </div>
               </button>
               ${isOpen ? `
-                <div class="px-3 pb-2.5 pt-1 border-t border-line/50 max-h-44 overflow-y-auto space-y-1.5 text-[11px]">
-                  ${list.slice(0, 50).map(item => `
-                    <div class="p-2 rounded-xl bg-[#F2F7FD] space-y-0.5">
-                      <div class="flex items-center justify-between gap-2">
-                        <b class="text-ink truncate">${esc(item.sid)} · ${esc(item.name || '-')}</b>
-                        <span class="text-muted shrink-0 tnums">${formatThaiDate(item.date)}</span>
-                      </div>
-                      <p class="text-amber-900 leading-snug">${esc(item.reason)}</p>
+                <div class="px-3 pb-2.5 pt-2 border-t border-line/50 space-y-2 text-[11px]">
+                  <div class="flex items-center justify-between gap-1.5">
+                    <span class="text-[10.5px] text-muted">ติ๊ก ✓ = นำเข้า · เอาออก = ข้าม</span>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                      <button type="button" onclick="APP.setAllAttAnomGroup('${key}', true)" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[10.5px]">นำเข้าทั้งหมด</button>
+                      <button type="button" onclick="APP.setAllAttAnomGroup('${key}', false)" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10.5px]">ไม่นำเข้าทั้งหมด</button>
                     </div>
-                  `).join('')}
-                  ${list.length > 50 ? `<p class="text-center text-muted">...แสดง 50 จาก ${list.length} รายการ</p>` : ''}
+                  </div>
+                  ${extraHeaderHtml}
+                  <div class="max-h-52 overflow-y-auto space-y-1.5 pr-0.5">
+                    ${list.slice(0, limit).map((item, idx) => {
+                      const on = item.include !== false;
+                      return `
+                        <label id="attAnomCard_${key}_${idx}" style="opacity:${on ? '1' : '0.52'};" class="p-2 rounded-xl bg-[#F2F7FD] flex items-start gap-2 cursor-pointer transition">
+                          <input id="attAnomCb_${key}_${idx}" type="checkbox" ${on ? 'checked' : ''} onchange="APP.toggleAttAnomItem('${key}', ${idx}, this.checked)" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+                          <div class="min-w-0 flex-1 space-y-0.5">
+                            <div class="flex items-center justify-between gap-2">
+                              <b class="text-ink truncate">${esc(item.sid)} · ${esc(item.name || '-')}</b>
+                              <div class="flex items-center gap-1 shrink-0">
+                                <span id="attAnomSkip_${key}_${idx}" class="${on ? 'hidden' : ''} px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold text-[9.5px]">ข้าม</span>
+                                <span class="text-muted tnums">${formatThaiDate(item.date)}</span>
+                              </div>
+                            </div>
+                            <p class="text-amber-900 leading-snug">${esc(item.reason)}</p>
+                          </div>
+                        </label>
+                      `;
+                    }).join('')}
+                    ${list.length > limit ? `
+                      <button type="button" onclick="APP._attImportShowAll['${key}']=true;APP.renderAttendanceExcelImportSheet();" class="w-full py-1.5 rounded-xl bg-[#EBF1F6] text-[#203A3C] font-bold text-[11px]">แสดงทั้งหมดอีก ${list.length - limit} รายการ</button>
+                    ` : ''}
+                  </div>
                 </div>
               ` : ''}
             </div>
           `;
         };
+
+        const conflictRuleBox = `
+          <div class="p-2 rounded-xl bg-sky-50/80 border border-sky-200/70 space-y-1.5">
+            <p class="text-[10.5px] font-bold text-sky-950">สำหรับแถวที่ติ๊กนำเข้า ให้ยึดสถานะตามช่องไหน?</p>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" onclick="APP._attImportPlan.opts.conflictRule='status';APP.renderAttendanceExcelImportSheet();" class="py-1.5 px-2 rounded-lg text-[10.5px] font-bold border transition ${o.conflictRule==='status'?'bg-[#203A3C] text-white border-transparent':'bg-white text-ink border-line'}">ตามช่อง "สถานะ" เดิม (แนะนำ)</button>
+              <button type="button" onclick="APP._attImportPlan.opts.conflictRule='event';APP.renderAttendanceExcelImportSheet();" class="py-1.5 px-2 rounded-lg text-[10.5px] font-bold border transition ${o.conflictRule==='event'?'bg-[#203A3C] text-white border-transparent':'bg-white text-ink border-line'}">ปรับตามช่อง กลับบ้าน/เพิ่งมา</button>
+            </div>
+          </div>
+        `;
 
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
@@ -4758,7 +4882,7 @@
             <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
           </div>
 
-          <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+          <div id="attImportScrollBody" class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
             <!-- สรุป 4 แท็บ -->
             <div class="grid grid-cols-4 gap-1.5 text-center tnums">
               <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#203A3C]">${p.counts.dailyRows}</b><p class="text-[10px] text-muted">เช็คชื่อรายวัน</p></div>
@@ -4811,16 +4935,17 @@
               </div>
             ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">อีเมลครูผู้บันทึก/ผู้ยืนยันจับคู่ได้ครบทุกอีเมล ✓</p>'}
 
-            <!-- เช็คข้อมูลผิดปกติ (แสดงให้ตรวจครบทุกหมวด ไม่ตัดแถวทิ้ง) -->
+            <!-- เช็คข้อมูลผิดปกติ (เลือกนำเข้า / ไม่นำเข้าได้ทั้งรายหมวดและรายแถว) -->
             <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
                 <p class="font-bold text-ink">เช็คข้อมูลผิดปกติ (${totalAnom} รายการ)</p>
-                <span class="text-[10.5px] text-muted">แสดงให้ตรวจสอบทั้งหมด (ไม่ตัดแถวทิ้ง)</span>
+                <span id="attAnomExcludedSummary" class="text-[10.5px] font-semibold ${totalExcluded > 0 ? 'text-rose-700' : 'text-muted'}">${totalExcluded > 0 ? `เลือกไม่นำเข้า ${totalExcluded} รายการ` : 'นำเข้าทุกรายการ (ติ๊กออกเพื่อข้ามได้)'}</span>
               </div>
               ${totalAnom > 0 ? `
-                ${renderAnomGroup('gate', 'เวลาป้อมยามผิดปกติ / รหัสซ้อน', p.anomalies.gate, 'bg-amber-100 text-amber-900')}
-                ${renderAnomGroup('temp', 'อุณหภูมิต่ำผิดปกติ / มีไข้', p.anomalies.temp, 'bg-rose-100 text-rose-800')}
-                ${renderAnomGroup('status', 'สถานะรับ–ส่งขัดแย้ง / ไม่ครบคู่', p.anomalies.status, 'bg-sky-100 text-sky-900')}
+                ${renderAnomGroup('gate', '1. เวลาป้อมยามผิดปกติ / รหัสซ้อน', 'เอาติ๊กออก = ข้ามไม่นำเข้าแถวป้อมยามนั้น', p.anomalies.gate, 'bg-amber-100 text-amber-900')}
+                ${renderAnomGroup('temp', '2. อุณหภูมิต่ำผิดปกติ (<35°C) / มีไข้', 'เอาติ๊กออก = ข้ามเฉพาะค่าอุณหภูมิ (ยังนำเข้าสถานะปกติ)', p.anomalies.temp, 'bg-rose-100 text-rose-800')}
+                ${renderAnomGroup('conflict', '3. สถานะขัดแย้งกับช่อง กลับบ้าน/เพิ่งมา', 'เลือกกติกาสถานะ หรือเอาติ๊กออกเพื่อข้ามแถวนั้น', p.anomalies.conflict, 'bg-sky-100 text-sky-900', conflictRuleBox)}
+                ${renderAnomGroup('pair', '4. ติ๊กส่ง–รับไม่ครบคู่ (ไม่มีผลต่อระบบ)', 'แค่ฝั่งรับไม่ได้ติ๊ก · ปล่อยนำเข้าได้ตามปกติ', p.anomalies.pair, 'bg-[#EBF1F6] text-ink')}
               ` : '<p class="text-emerald-700 font-semibold">ไม่พบข้อมูลผิดปกติในไฟล์นี้ ✓</p>'}
             </div>
 
@@ -4858,6 +4983,9 @@
             <button type="button" onclick="APP.commitAttendanceExcelImport(this)" class="plp-btn plp-btn-primary flex-[1.6]">ยืนยันนำเข้าข้อมูล</button>
           </div>
         `, false, true, false);
+
+        const bodyEl = document.getElementById('attImportScrollBody');
+        if (bodyEl && prevScroll > 0) bodyEl.scrollTop = prevScroll;
       },
 
       async commitAttendanceExcelImport(btnEl) {
@@ -4867,6 +4995,16 @@
         if (!o.importDaily && !o.importConfirm && !o.importGate && !o.importPickup) {
           return this.toast('กรุณาติ๊กเลือกอย่างน้อย 1 แท็บก่อนนำเข้าค่ะ', 'error');
         }
+
+        // รวบรวมรายการที่ผู้ใช้เลือก "ไม่นำเข้า" จากแผงเช็คข้อมูลผิดปกติ
+        const excludedGateKeys = new Set((p.anomalies.gate || []).filter(x => x.include === false).map(x => x.gateKey));
+        const excludedTempKeys = new Set((p.anomalies.temp || []).filter(x => x.include === false).map(x => x.tempKey));
+        const excludedDailyRowKeys = new Set([
+          ...(p.anomalies.conflict || []).filter(x => x.include === false).map(x => x.rowKey),
+          ...(p.anomalies.pair || []).filter(x => x.include === false).map(x => x.rowKey)
+        ]);
+        const conflictRowKeys = new Set((p.anomalies.conflict || []).map(x => x.rowKey));
+        const useRawStatusOnConflict = o.conflictRule === 'status';
 
         this.showLoadingOverlay('กำลังนำเข้าประวัติเช็คชื่อเข้าสู่ระบบ', 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้านี้...');
         this.syncBusy = true;
@@ -4888,16 +5026,61 @@
               }
 
               const dormStudents = p.studentsByDorm[item.dormId] || [];
-              const mergedStatuses = { ...(existingPub?.statuses || {}), ...(o.importDaily ? item.statuses : {}) };
-              const mergedMTemps = { ...(existingPub?.morningTemps || {}), ...(o.importDaily ? item.morningTemps : {}) };
-              const mergedETemps = { ...(existingPub?.eveningTemps || {}), ...(o.importDaily ? item.eveningTemps : {}) };
-              const mergedMoods = { ...(existingPub?.morningMoods || {}), ...(o.importDaily ? item.morningMoods : {}) };
+              const filteredStatuses = {};
+              const filteredMTemps = {};
+              const filteredETemps = {};
+              const filteredMoods = {};
+              const stepChecksResolved = {};
 
-              // รวม inOutLogs แบบไม่ซ้ำด้วย id คงที่
+              if (o.importDaily) {
+                Object.entries(item.statuses || {}).forEach(([sid, eventSt]) => {
+                  const rk = `${item.date}__${item.dormId}__${sid}`;
+                  if (excludedDailyRowKeys.has(rk)) return;
+                  filteredStatuses[sid] = (useRawStatusOnConflict && conflictRowKeys.has(rk))
+                    ? (item.rawStatuses?.[sid] || eventSt)
+                    : eventSt;
+                });
+                Object.entries(item.morningTemps || {}).forEach(([sid, val]) => {
+                  const rk = `${item.date}__${item.dormId}__${sid}`;
+                  if (excludedDailyRowKeys.has(rk) || excludedTempKeys.has(`${rk}__morning`)) return;
+                  filteredMTemps[sid] = val;
+                });
+                Object.entries(item.eveningTemps || {}).forEach(([sid, val]) => {
+                  const rk = `${item.date}__${item.dormId}__${sid}`;
+                  if (excludedDailyRowKeys.has(rk) || excludedTempKeys.has(`${rk}__evening`)) return;
+                  filteredETemps[sid] = val;
+                });
+                Object.entries(item.morningMoods || {}).forEach(([sid, val]) => {
+                  const rk = `${item.date}__${item.dormId}__${sid}`;
+                  if (excludedDailyRowKeys.has(rk)) return;
+                  filteredMoods[sid] = val;
+                });
+                Object.entries(item.stepChecks || {}).forEach(([sid, sc]) => {
+                  const rk = `${item.date}__${item.dormId}__${sid}`;
+                  if (excludedDailyRowKeys.has(rk)) return;
+                  stepChecksResolved[sid] = {
+                    sendMorning: sc.sendMorning,
+                    recvMorning: sc.recvMorning,
+                    sendEvening: sc.sendEvening,
+                    recvEvening: sc.recvEvening,
+                    recordedBy: this.resolveImportStaffDisplay(sc.recordedByRaw, p),
+                    recordedAt: sc.recordedAt
+                  };
+                });
+              }
+
+              const mergedStatuses = { ...(existingPub?.statuses || {}), ...filteredStatuses };
+              const mergedMTemps = { ...(existingPub?.morningTemps || {}), ...filteredMTemps };
+              const mergedETemps = { ...(existingPub?.eveningTemps || {}), ...filteredETemps };
+              const mergedMoods = { ...(existingPub?.morningMoods || {}), ...filteredMoods };
+
+              // รวม inOutLogs แบบไม่ซ้ำด้วย id คงที่ (ข้ามแถวที่ผู้ใช้ติ๊กไม่นำเข้า)
               const logMap = new Map();
               (existingPub?.inOutLogs || []).forEach(lg => { if (lg?.id) logMap.set(lg.id, lg); });
               if (o.importDaily || o.importPickup) {
                 item.inOutByKey.forEach((lg, lid) => {
+                  const rk = `${item.date}__${item.dormId}__${lg.studentId}`;
+                  if (excludedDailyRowKeys.has(rk)) return;
                   const recBy = this.resolveImportStaffDisplay(lg.recordedByRaw, p);
                   const cleanLg = { ...lg, recordedBy: recBy };
                   delete cleanLg.recordedByRaw;
@@ -4927,18 +5110,6 @@
               const confMAt = o.importConfirm && item.confirmedAt ? item.confirmedAt : (existingPub?.confirmedAt || '');
               const confE = o.importConfirm ? (item.confirmedEvening || Boolean(existingPub?.confirmedEvening)) : Boolean(existingPub?.confirmedEvening);
               const confEAt = o.importConfirm && item.confirmedEveningAt ? item.confirmedEveningAt : (existingPub?.confirmedEveningAt || '');
-
-              const stepChecksResolved = {};
-              Object.entries(item.stepChecks || {}).forEach(([sid, sc]) => {
-                stepChecksResolved[sid] = {
-                  sendMorning: sc.sendMorning,
-                  recvMorning: sc.recvMorning,
-                  sendEvening: sc.sendEvening,
-                  recvEvening: sc.recvEvening,
-                  recordedBy: this.resolveImportStaffDisplay(sc.recordedByRaw, p),
-                  recordedAt: sc.recordedAt
-                };
-              });
 
               const pubPatch = {
                 date: item.date,
@@ -5030,12 +5201,13 @@
             }
           }
 
-          // 3) เขียนข้อมูลป้อมยาม (dailyGate)
+          // 3) เขียนข้อมูลป้อมยาม (dailyGate — ข้ามแถวที่ผู้ใช้ติ๊กไม่นำเข้า)
           if (o.importGate) {
             for (const gItem of p.gateDays) {
               const exGate = isSafe ? await FB.getDocOnce(['dailyGate', gItem.date]).catch(() => null) : null;
               const recPatch = {};
               Object.entries(gItem.records || {}).forEach(([sid, r]) => {
+                if (excludedGateKeys.has(`${gItem.date}__${sid}`)) return;
                 if (isSafe && exGate?.records?.[sid]?.status) return;
                 const disp = this.resolveImportStaffDisplay(r.actorRaw, p);
                 recPatch[sid] = {
@@ -5059,7 +5231,8 @@
             }
           }
 
-          await FB.logAudit(`นำเข้าไฟล์เช็คชื่อ Excel (${p.fileName}): หอนอน ${writtenDormDays} หอ×วัน (ข้าม ${skippedDormDays}), เวร ${writtenDutyDays} วัน, ป้อมยาม ${writtenGateDays} วัน`);
+          const skippedAnomTotal = excludedGateKeys.size + excludedTempKeys.size + excludedDailyRowKeys.size;
+          await FB.logAudit(`นำเข้าไฟล์เช็คชื่อ Excel (${p.fileName}): หอนอน ${writtenDormDays} หอ×วัน (ข้ามซ้ำ ${skippedDormDays}), เวร ${writtenDutyDays} วัน, ป้อมยาม ${writtenGateDays} วัน (ไม่นำเข้าข้อมูลผิดปกติ ${skippedAnomTotal} รายการ)`);
           this.closeSheet(true);
           this._attImportPlan = null;
           this.toast(`นำเข้าเรียบร้อย! หอนอน ${writtenDormDays} หอ×วัน · เวร ${writtenDutyDays} วัน · ป้อมยาม ${writtenGateDays} วัน`, 'success');
