@@ -91,6 +91,53 @@ const EPI_DISEASE_COLORS = {
 };
 const EPI_FALLBACK_COLORS = ['#C24656', '#2B79AE', '#B54B80', '#64798A', '#0F766E'];
 
+// ชุดสีความเข้ม 4 ระดับมาตรฐาน Thai Waterlily ใช้ร่วมกันทั้งปฏิทิน Heat Map และช่วงเวลาเคสหนาแน่น
+const WATERLILY_HEAT_LEVELS = [
+  { bg: '#EAF5D3', fg: '#203A3C', dark: false }, // ระดับ 1: 1–25%
+  { bg: '#CDE59F', fg: '#203A3C', dark: false }, // ระดับ 2: 26–50%
+  { bg: '#3F8897', fg: '#FFFFFF', dark: true },  // ระดับ 3: 51–75%
+  { bg: '#203A3C', fg: '#FFFFFF', dark: true }   // ระดับ 4: 76–100%
+];
+
+function getWaterlilyHeatStyle(val, maxVal, customHex = '') {
+  if (!val || maxVal <= 0) {
+    return { bg: '#F4F8FB', fg: '#7A8E92', totFg: '#94A3B8', dark: false };
+  }
+  const ratio = val / maxVal;
+  const lvlIdx = ratio <= 0.25 ? 0 : ratio <= 0.50 ? 1 : ratio <= 0.75 ? 2 : 3;
+  if (customHex) {
+    const alphas = [0.16, 0.38, 0.68, 0.94];
+    const isDark = lvlIdx >= 2;
+    return {
+      bg: hexToRgba(customHex, alphas[lvlIdx]),
+      fg: isDark ? '#FFFFFF' : '#203A3C',
+      totFg: isDark ? '#FFFFFF' : '#203A3C',
+      dark: isDark
+    };
+  }
+  const st = WATERLILY_HEAT_LEVELS[lvlIdx];
+  return { bg: st.bg, fg: st.fg, totFg: st.fg, dark: st.dark };
+}
+
+function formatCompactThaiRange(startISO, endISO) {
+  if (!startISO || !endISO || startISO.length < 10 || endISO.length < 10) {
+    return `${formatThaiDate(startISO)} – ${formatThaiDate(endISO)}`;
+  }
+  const [sy, sm, sd] = startISO.slice(0, 10).split('-').map(Number);
+  const [ey, em, ed] = endISO.slice(0, 10).split('-').map(Number);
+  const sMon = THAI_MONTHS_SHORT[sm - 1] || '';
+  const eMon = THAI_MONTHS_SHORT[em - 1] || '';
+  const sYr = String(sy + 543).slice(-2);
+  const eYr = String(ey + 543).slice(-2);
+  if (sy === ey && sm === em) {
+    return sd === ed ? `${sd} ${sMon} ${sYr}` : `${sd}–${ed} ${sMon} ${sYr}`;
+  }
+  if (sy === ey) {
+    return `${sd} ${sMon} – ${ed} ${eMon} ${eYr}`;
+  }
+  return `${sd} ${sMon} ${sYr} – ${ed} ${eMon} ${eYr}`;
+}
+
 function hexToRgba(hex, alpha = 1) {
   const h = String(hex || '#203A3C').replace('#', '').trim();
   const full = h.length === 3 ? h.split('').map(c => c + c).join('') : h.padEnd(6, '0').slice(0, 6);
@@ -2363,6 +2410,54 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     }
   },
 
+  async callBridgePostNurse(action, extraPayload = {}) {
+    const cfg = this.app?.getCfg?.() || {};
+    const url = String(cfg.gasBridgeUrl || '').trim();
+    if (!url) return { sheetOk: false, skipped: true };
+    const sec = String(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569').trim();
+    try {
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, secret: sec, ...extraPayload })
+      });
+      const res = await resp.json();
+      if (res?.status && res.status !== 'success') {
+        return { sheetOk: false, error: res.message || res.error || 'ชีตตอบกลับผิดพลาด' };
+      }
+      return { sheetOk: true, ...(res || {}) };
+    } catch (err) {
+      return { sheetOk: false, error: err.message };
+    }
+  },
+
+  async openCaseSheetByAnyDate(caseId) {
+    if (!caseId) return;
+    const local = this.cases.find(x => x.id === caseId);
+    if (local) {
+      if (isDateLocked(local.date || this.dateISO, this.app, 'nurse')) {
+        return this.app.toast('เคสวันที่นี้ถูกล็อกการแก้ไขแล้วค่ะ (ให้ผู้ดูแลระบบปลดล็อกก่อน)', 'error');
+      }
+      return this.openCaseSheet(caseId, local);
+    }
+    this.app.showSavingPill?.('กำลังเปิดข้อมูลเคส...');
+    try {
+      const remote = await FB.getDocOnce(['infirmaryCases', caseId]);
+      if (!remote) {
+        return this.app.toast('ไม่พบเคสต้นทางในระบบ (อาจเป็นเคสเก่าจากชีตที่ยังไม่ได้ดึงเข้าแอป)', 'info');
+      }
+      const ex = { id: caseId, ...remote };
+      if (isDateLocked(ex.date || this.dateISO, this.app, 'nurse')) {
+        return this.app.toast(`เคสวันที่ ${formatThaiDate(ex.date)} ถูกล็อกการแก้ไขแล้วค่ะ`, 'error');
+      }
+      await this.openCaseSheet(caseId, ex);
+    } catch (err) {
+      this.app.toast(`เปิดเคสไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.app.hideSavingPill?.();
+    }
+  },
+
   async deleteCase(caseId) {
     if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกการลบแล้วค่ะ', 'error');
     const c = this.cases.find(x => x.id === caseId);
@@ -2370,6 +2465,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     this.app.showSavingPill?.('กำลังลบเคส...');
     try {
       const res = await FB.deleteInfirmaryCase(c);
+      await FB.deleteDocPath(['pathogenLogs', `case_${caseId}`]).catch(() => {});
+      this.callBridgePostNurse('deletePathogenLogRow', { caseId }).catch(() => {});
       const qItems = Array.isArray(this.nurseCallDoc?.items) ? this.nurseCallDoc.items : [];
       if (qItems.some(it => it.caseId === caseId)) {
         const nextItems = qItems.filter(it => it.caseId !== caseId);
@@ -2388,8 +2485,9 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   /* ========================================================================
    * หน้าต่างเปิดเคสใหม่ / แก้ไขเคส (แทรกเวลาอาการระหว่างพัก + ถามเวลารับเคสย้อนหลัง)
    * ======================================================================== */
-  async openCaseSheet(caseId = null) {
-    if (this.isReadOnly()) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกการแก้ไขแล้วค่ะ', 'error');
+  async openCaseSheet(caseId = null, preloadedCase = null) {
+    const targetDate = preloadedCase?.date || this.dateISO;
+    if (isDateLocked(targetDate, this.app, 'nurse')) return this.app.toast('ข้อมูลย้อนหลังถูกล็อกการแก้ไขแล้วค่ะ', 'error');
     await this.ensureAllStudentsLoaded();
     this.symptomFilter = '';
     this.showAllSymptoms = false;
@@ -2398,7 +2496,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const allKnownDiseases = [...surv.atk, ...surv.symptom];
 
     if (caseId) {
-      const ex = this.cases.find(x => x.id === caseId);
+      const ex = preloadedCase || this.cases.find(x => x.id === caseId);
       if (!ex) return;
       const st = this.findStudentById(ex.studentId);
       const refRaw = ex.referrer || ex.sender || '';
@@ -2986,9 +3084,9 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   },
 
   async saveCaseForm(btnEl, bypassRetroCheck = false) {
-    if (this.savingCase || this.isReadOnly()) return;
     const d = this.caseDraft;
-    if (!d) return;
+    if (this.savingCase || !d) return;
+    if (isDateLocked(d.date || this.dateISO, this.app, 'nurse')) return;
     if (!d.studentId) {
       const inp = document.getElementById('caseStuSearchInp');
       if (window.PLP?.setFieldError && inp) window.PLP.setFieldError(inp, 'กรุณาแตะเลือกรายชื่อนักเรียนจากรายการที่ค้นหาค่ะ');
@@ -3095,10 +3193,19 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             pathogen: pathogenStr,
             preEntry: false,
             caseId: docId,
-            source: 'เรือนพยาบาล'
+            source: 'เรือนพยาบาล',
+            updatedBy: actor
           };
           await FB.saveDocMerge(['pathogenLogs', `case_${docId}`], logPayload).catch(() => {});
+          this.callBridgePostNurse('upsertPathogenLogRow', {
+            caseId: docId,
+            data: { ...record, diseases: allDiseases, source: 'เรือนพยาบาล', updatedBy: actor }
+          }).catch(() => {});
           this.checkAndShowOutbreakAlertModal(allDiseases, { id: `case_${docId}`, ...logPayload });
+        } else {
+          // หากเอาติ๊กโรคติดต่อออก ให้ลบออกจากทั้ง Firestore และแท็บ PathogenLogs ในชีตทันที
+          await FB.deleteDocPath(['pathogenLogs', `case_${docId}`]).catch(() => {});
+          this.callBridgePostNurse('deletePathogenLogRow', { caseId: docId }).catch(() => {});
         }
 
         if (res?.sheetOk) {
@@ -3681,6 +3788,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           id: target.caseId, date: this.dateISO, dormId: target.dormId, studentId: target.studentId, studentNameNoTitle: target.studentNameNoTitle
         };
         await FB.deleteInfirmaryCase(targetCase).catch(() => {});
+        await FB.deleteDocPath(['pathogenLogs', `case_${target.caseId}`]).catch(() => {});
+        this.callBridgePostNurse('deletePathogenLogRow', { caseId: target.caseId }).catch(() => {});
         this.refreshDormSummaryForDate(this.dateISO, target.dormId).catch(() => {});
         this.invalidateAndRecomputeMonthStats(this.dateISO).catch(() => {});
       }
@@ -3965,14 +4074,10 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     root.innerHTML = `
       <div class="space-y-4">
-        <div class="flex gap-2">
-          ${!locked ? `
-            <button type="button" onclick="window.ROLE_NURSE.openPathogenFormSheet(null)" class="flex-1 h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-              <i data-lucide="plus" class="w-4 h-4"></i> บันทึกพบเชื้อ / โรคติดต่อ
-            </button>
-          ` : ''}
-          <button type="button" onclick="window.ROLE_NURSE.openSurveillanceSettingsSheet()" class="h-11 px-3.5 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 shrink-0">
-            <i data-lucide="settings-2" class="w-4 h-4 text-[#3F8897]"></i> ตั้งค่าโรค & เกณฑ์เตือน
+        <div class="px-3.5 py-2.5 rounded-2xl bg-white/85 border border-line/70 flex items-center justify-between gap-2 text-[11.5px] text-muted">
+          <span class="min-w-0 leading-snug">บันทึกหรือแก้ไขโรคติดต่อได้จากหน้า <b>เปิดเคส / แก้ไขเคสเรือนพยาบาล</b> เพื่อข้อมูลตรงกันทุกจุด</span>
+          <button type="button" onclick="window.ROLE_NURSE.openSurveillanceSettingsSheet()" class="shrink-0 h-8 px-2.5 rounded-xl bg-[#F2F7FD] text-ink font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
+            <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5 text-[#3F8897]"></i> เกณฑ์เตือน
           </button>
         </div>
 
@@ -4075,7 +4180,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
                       <p class="text-[11px] text-muted tnums">${formatThaiDate(ev.date)} · ${ev.dormId === 'day' ? 'ไป-กลับ' : `หอ${esc(ev.dormShort)}`} · ${esc(ev.className)}</p>
                       ${co.length ? `<span class="inline-block mt-0.5 plp-badge plp-badge-amber !py-0.5 !px-2 text-[10px]">พบร่วม: ${esc(co.join(', '))}</span>` : ''}
                     </div>
-                    ${!locked ? `<button type="button" onclick="window.ROLE_NURSE.openPathogenFormSheet('${esc(ev.id)}')" class="shrink-0 h-8 px-2.5 rounded-xl bg-[#EBF1F6] text-ink font-semibold text-[11px]">แก้</button>` : ''}
+                    ${ev.caseId ? `<button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId)}')" class="shrink-0 h-8 px-2.5 rounded-xl bg-[#EBF1F6] text-ink font-semibold text-[11px]">ดู/แก้เคส</button>` : ''}
                   </div>
                 `;
               }).join('')}
@@ -4095,12 +4200,10 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             <p class="font-bold text-ink">${esc(ev.studentName)}</p>
             <p class="text-[11px] text-muted tnums">${formatThaiDate(ev.date)} · ${ev.dormId === 'day' ? 'ไป-กลับ' : `หอ${esc(ev.dormShort)}`} · ห้อง ${esc(ev.className)}</p>
           </div>
-          ${!locked ? `
-            <div class="flex items-center gap-1 shrink-0">
-              <button type="button" onclick="window.ROLE_NURSE.openPathogenFormSheet('${esc(ev.id)}')" class="h-8 px-2.5 rounded-xl bg-white text-ink font-semibold text-[11px]">แก้ไข</button>
-              <button type="button" onclick="window.ROLE_NURSE.confirmDeletePathogenLog('${esc(ev.id)}')" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
-            </div>
-          ` : ''}
+          <div class="flex items-center gap-1 shrink-0">
+            ${ev.caseId ? `<button type="button" onclick="window.ROLE_NURSE.openCaseSheetByAnyDate('${esc(ev.caseId)}')" class="h-8 px-2.5 rounded-xl bg-white text-ink font-semibold text-[11px]">ดู/แก้เคส</button>` : ''}
+            ${!locked ? `<button type="button" onclick="window.ROLE_NURSE.confirmDeletePathogenLog('${esc(ev.id)}')" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center" title="ลบรายการ"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+          </div>
         </div>
         <div class="flex flex-wrap gap-1">
           ${ev.diseases.map(d => `<span class="plp-badge ${isPre ? 'plp-badge-amber' : 'plp-badge-red'} text-[10.5px]">${esc(d)}</span>`).join('')}
@@ -4713,100 +4816,96 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     root.innerHTML = `
       <div class="space-y-4">
-        <!-- แผงควบคุมช่วงข้อมูลและตัวกรอง -->
-        <section class="soft-card p-3.5 space-y-2.5">
-          <div class="flex items-center justify-between gap-2">
+        <!-- แผงควบคุมช่วงข้อมูล ตัวกรอง และส่งออก (สไตล์เดียวกันทั้งกล่อง ไม่ล้นจอ) -->
+        <section class="soft-card p-3.5 space-y-2.5 min-w-0 max-w-full">
+          <!-- แถว 1: หัวข้อ + ช่วงวันที่บรรทัดเดียว + ปุ่มตัวกรอง -->
+          <div class="flex items-center justify-between gap-2 min-w-0">
             <div class="min-w-0">
-              <p class="font-bold text-sm text-ink truncate">ช่วงข้อมูลสถิติ</p>
-              <p class="text-[11px] text-muted tnums">${formatThaiDate(an.start)} – ${formatThaiDate(an.end)}</p>
+              <p class="font-bold text-sm text-ink leading-tight truncate">ช่วงข้อมูลสถิติ</p>
+              <p class="text-[11px] text-muted tnums truncate mt-0.5">${esc(formatCompactThaiRange(an.start, an.end))}</p>
             </div>
-            <div class="flex items-center gap-1 shrink-0">
-              <button type="button" onclick="window.ROLE_NURSE.copyPathogenAnalyticsLine()" class="h-8 px-2 rounded-xl bg-[#EBF1F6] text-ink font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
-                <i data-lucide="copy" class="w-3.5 h-3.5 text-[#2B825C]"></i> LINE
-              </button>
-              <button type="button" onclick="window.ROLE_NURSE.openPathogenWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="h-8 px-2 rounded-xl bg-[#2B79AE] text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
-                <i data-lucide="file-text" class="w-3.5 h-3.5"></i> Word
-              </button>
-              <button type="button" onclick="window.ROLE_NURSE.exportPathogenAnalyticsExcel()" class="h-8 px-2 rounded-xl bg-[#203A3C] text-white font-bold text-[11px] flex items-center gap-1 active:scale-95 transition">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> Excel
-              </button>
-            </div>
-          </div>
-
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-            ${[['7d','7 วัน'],['14d','14 วัน'],['month','รายเดือน'],['term','ภาคเรียน'],['year','ปีการศึกษา'],['custom','กำหนดเอง']].map(([k, lbl]) => `
-              <button type="button" onclick="window.ROLE_NURSE.setPathogenStatsPreset('${k}')" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] transition ${this.pathogenStatsPreset===k?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${lbl}</button>
-            `).join('')}
-          </div>
-
-          ${this.pathogenStatsPreset === 'month' ? `
-            <div class="flex items-center gap-1.5 pt-0.5">
-              <select onchange="window.ROLE_NURSE.pathogenStatsMonthIdx=Number(this.value);window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
-                ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.pathogenStatsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
-              </select>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'term' ? `
-            <div class="flex items-center gap-1.5 pt-0.5">
-              <select onchange="window.ROLE_NURSE.pathogenStatsTerm=this.value;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
-                <option value="1" ${String(this.pathogenStatsTerm)==='1'?'selected':''}>ภาคเรียนที่ 1 (พ.ค. – ต.ค.)</option>
-                <option value="2" ${String(this.pathogenStatsTerm)!=='1'?'selected':''}>ภาคเรียนที่ 2 (พ.ย. – เม.ย.)</option>
-              </select>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'year' ? `
-            <div class="flex items-center gap-2 pt-0.5">
-              <span class="text-xs font-semibold text-muted shrink-0">ปีการศึกษา (พ.ศ.)</span>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'custom' ? `
-            <div class="grid grid-cols-2 gap-2 pt-0.5">
-              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('start')" class="plp-picker-btn !min-h-[36px] !py-1 tnums text-xs">
-                <span class="text-muted font-normal">เริ่ม</span>
-                <span>${formatThaiDateBE(an.start)}</span>
-              </button>
-              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('end')" class="plp-picker-btn !min-h-[36px] !py-1 tnums text-xs">
-                <span class="text-muted font-normal">ถึง</span>
-                <span>${formatThaiDateBE(an.end)}</span>
-              </button>
-            </div>
-          ` : ''}
-
-          <div class="flex items-center gap-2">
-            <div class="bg-[#EBF1F6] p-1 rounded-xl grid grid-cols-3 gap-0.5 flex-1">
-              ${[['in_school','ใน รร.'],['pre_entry','ก่อนเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
-                <button type="button" onclick="window.ROLE_NURSE.pathogenStatsScope='${sk}';window.APP.render();" class="py-1.5 rounded-lg font-bold text-[11px] transition ${this.pathogenStatsScope===sk?'bg-white text-ink shadow-2xs':'text-muted'}">${sl}</button>
-              `).join('')}
-            </div>
-            <button type="button" onclick="window.ROLE_NURSE.pathogenFiltersOpen=!window.ROLE_NURSE.pathogenFiltersOpen;window.APP.render();" class="shrink-0 h-9 px-3 rounded-xl font-bold text-[11px] flex items-center gap-1.5 transition ${this.pathogenFiltersOpen || activeExtraFilters.length ? 'bg-[#3F8897] text-white' : 'bg-[#EBF1F6] text-ink'}">
-              <i data-lucide="filter" class="w-3.5 h-3.5"></i>
+            <button type="button" onclick="window.ROLE_NURSE.pathogenFiltersOpen=!window.ROLE_NURSE.pathogenFiltersOpen;window.APP.render();"
+              class="shrink-0 h-8 px-2.5 rounded-xl font-bold text-[11px] flex items-center gap-1.5 transition active:scale-95 ${this.pathogenFiltersOpen || activeExtraFilters.length ? 'bg-[#3F8897] text-white' : 'bg-[#F2F7FD] text-ink'}">
+              <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
               <span>ตัวกรอง${activeExtraFilters.length ? ` (${activeExtraFilters.length})` : ''}</span>
             </button>
           </div>
 
+          <!-- แถว 2: ช่วงเวลา 6 ตัวเลือกแบบกริด 3x2 เห็นครบไม่ต้องเลื่อน -->
+          <div class="grid grid-cols-3 gap-1.5">
+            ${[['7d','7 วัน'],['14d','14 วัน'],['month','รายเดือน'],['term','ภาคเรียน'],['year','ปีการศึกษา'],['custom','กำหนดเอง']].map(([k, lbl]) => `
+              <button type="button" onclick="window.ROLE_NURSE.setPathogenStatsPreset('${k}')"
+                class="h-8 rounded-xl font-bold text-[11.5px] transition active:scale-[0.98] ${this.pathogenStatsPreset===k ? 'bg-[#203A3C] text-white' : 'bg-[#F2F7FD] text-ink'}">${lbl}</button>
+            `).join('')}
+          </div>
+
+          <!-- แถว 2b: ตัวเลือกย่อยตามช่วงเวลาที่เลือก -->
+          ${this.pathogenStatsPreset === 'month' ? `
+            <div class="flex items-center gap-1.5 min-w-0">
+              <select onchange="window.ROLE_NURSE.pathogenStatsMonthIdx=Number(this.value);window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+                ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.pathogenStatsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
+              </select>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'term' ? `
+            <div class="flex items-center gap-1.5 min-w-0">
+              <select onchange="window.ROLE_NURSE.pathogenStatsTerm=this.value;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+                <option value="1" ${String(this.pathogenStatsTerm)==='1'?'selected':''}>ภาคเรียนที่ 1 (พ.ค. – ต.ค.)</option>
+                <option value="2" ${String(this.pathogenStatsTerm)!=='1'?'selected':''}>ภาคเรียนที่ 2 (พ.ย. – เม.ย.)</option>
+              </select>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'year' ? `
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="text-xs font-semibold text-muted shrink-0">ปีการศึกษา (พ.ศ.)</span>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'custom' ? `
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('start')" class="h-9 px-2.5 rounded-xl bg-[#F2F7FD] flex items-center justify-between gap-1 text-xs font-semibold text-ink tnums">
+                <span class="text-muted font-normal">เริ่ม</span>
+                <span class="truncate">${formatThaiDate(an.start)}</span>
+              </button>
+              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('end')" class="h-9 px-2.5 rounded-xl bg-[#F2F7FD] flex items-center justify-between gap-1 text-xs font-semibold text-ink tnums">
+                <span class="text-muted font-normal">ถึง</span>
+                <span class="truncate">${formatThaiDate(an.end)}</span>
+              </button>
+            </div>
+          ` : ''}
+
+          <!-- แถว 3: ขอบเขตพื้นที่แบบ Segmented เต็มความกว้าง -->
+          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
+            ${[['in_school','ใน รร.'],['pre_entry','ก่อนเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
+              <button type="button" onclick="window.ROLE_NURSE.pathogenStatsScope='${sk}';window.APP.render();"
+                class="h-7 rounded-lg font-bold text-[11px] transition ${this.pathogenStatsScope===sk ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${sl}</button>
+            `).join('')}
+          </div>
+
+          <!-- แถบตัวกรองที่เลือกอยู่ (เมื่อพับซ่อนลิ้นชักตัวกรอง) -->
           ${!this.pathogenFiltersOpen && activeExtraFilters.length ? `
             <div class="flex flex-wrap gap-1.5">
               ${activeExtraFilters.map(f => `
-                <button type="button" onclick="window.ROLE_NURSE.clearPathogenAnalyticsFilter('${f.key}')" class="px-2.5 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-semibold text-[11px] flex items-center gap-1">
+                <button type="button" onclick="window.ROLE_NURSE.clearPathogenAnalyticsFilter('${f.key}')" class="h-7 px-2.5 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-semibold text-[11px] inline-flex items-center gap-1">
                   <span>${esc(f.label)}</span><span class="opacity-70">×</span>
                 </button>
               `).join('')}
             </div>
           ` : ''}
 
+          <!-- แถว 4: ลิ้นชักตัวกรองละเอียด (3 Dropdown ทรงเดียวกัน ไม่มีขอบดำ) -->
           ${this.pathogenFiltersOpen ? `
-            <div class="pt-1 border-t border-line/60 space-y-2">
+            <div class="pt-2 border-t border-line/60 space-y-2">
               <div class="grid grid-cols-3 gap-1.5">
-                <select onchange="window.ROLE_NURSE.pathogenStatsDisease=this.value;window.APP.render();" class="plp-select !min-h-[36px] !py-1 text-xs">
+                <select onchange="window.ROLE_NURSE.pathogenStatsDisease=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
                   <option value="ทั้งหมด">ทุกโรค</option>
                   ${allDisOpts.map(d => `<option value="${esc(d)}" ${this.pathogenStatsDisease===d?'selected':''}>${esc(d)}</option>`).join('')}
                 </select>
-                <select onchange="window.ROLE_NURSE.pathogenStatsDorm=this.value;window.APP.render();" class="plp-select !min-h-[36px] !py-1 text-xs">
+                <select onchange="window.ROLE_NURSE.pathogenStatsDorm=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
                   <option value="all">ทุกหอ</option>
                   ${DORMS.map(dm => `<option value="${dm.id}" ${this.pathogenStatsDorm===dm.id?'selected':''}>หอ${dm.short}</option>`).join('')}
                   <option value="day" ${this.pathogenStatsDorm==='day'?'selected':''}>ไป-กลับ</option>
                 </select>
-                <select onchange="window.ROLE_NURSE.pathogenStatsClass=this.value;window.APP.render();" class="plp-select !min-h-[36px] !py-1 text-xs">
+                <select onchange="window.ROLE_NURSE.pathogenStatsClass=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
                   <option value="all">ทุกห้อง</option>
                   ${allClassOpts.map(cl => `<option value="${esc(cl)}" ${this.pathogenStatsClass===cl?'selected':''}>${esc(cl)}</option>`).join('')}
                 </select>
@@ -4816,6 +4915,19 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
               ` : ''}
             </div>
           ` : ''}
+
+          <!-- แถว 5: แถบส่งออก 3 ช่องเท่ากัน ทรงเดียวกัน -->
+          <div class="pt-2 border-t border-line/60 grid grid-cols-3 gap-1.5">
+            <button type="button" onclick="window.ROLE_NURSE.copyPathogenAnalyticsLine()" class="h-9 rounded-xl bg-[#F2F7FD] text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+              <i data-lucide="copy" class="w-3.5 h-3.5 text-[#2B825C]"></i> <span>LINE</span>
+            </button>
+            <button type="button" onclick="window.ROLE_NURSE.openPathogenWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="h-9 rounded-xl bg-[#2B79AE] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+              <i data-lucide="file-text" class="w-3.5 h-3.5"></i> <span>Word</span>
+            </button>
+            <button type="button" onclick="window.ROLE_NURSE.exportPathogenAnalyticsExcel()" class="h-9 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>Excel</span>
+            </button>
+          </div>
         </section>
 
         <!-- การ์ด KPI 3 ช่อง (ยอดโรคเดี่ยว + โรคพบร่วม = ผู้ป่วยจริง 100%) -->
@@ -4851,7 +4963,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           </div>
 
           ${an.totalEventsCount > 0 ? `
-            <div class="h-48"><canvas id="nursePathogenEpiChart"></canvas></div>
+            <div class="relative w-full max-w-full h-48 overflow-hidden"><canvas id="nursePathogenEpiChart"></canvas></div>
             <div class="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 pt-0.5">
               ${an.epiCurve.series.map(s => {
                 const active = this.pathogenEpiFilter === 'all' || this.pathogenEpiFilter === s.name;
@@ -5600,6 +5712,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const idsToDelete = ev?.rawIds?.length ? ev.rawIds : [evId];
     for (const id of idsToDelete) {
       await FB.deleteDocPath(['pathogenLogs', id]).catch(() => {});
+      const cid = (ev?.caseId) || (String(id).startsWith('case_') ? String(id).slice(5) : String(id));
+      if (cid) this.callBridgePostNurse('deletePathogenLogRow', { caseId: cid }).catch(() => {});
     }
     this.app.closeSheet(true);
     this.app.toast('ลบรายการเฝ้าระวังโรคแล้วค่ะ', 'info');
@@ -6221,37 +6335,43 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         </div>
 
         ${this.statsSubTab === 'meds' ? this.renderMedsAndSleepSubTabHTML() : `
-          <section class="soft-card p-3.5 space-y-2.5">
-            <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-3 gap-1">
+          <section class="soft-card p-3.5 space-y-2.5 min-w-0 max-w-full">
+            <!-- แถว 1: สลับช่วงเวลา -->
+            <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
               ${[['month','รายเดือน'],['term','รายภาคเรียน'],['year','รายปีการศึกษา']].map(([gk, glbl]) => {
                 const on = this.statsGranularity === gk;
-                return `<button type="button" onclick="window.ROLE_NURSE.statsGranularity='${gk}';window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="py-1.5 rounded-xl font-bold transition ${on ? 'bg-white text-ink plp-elevated' : 'text-muted'}">${glbl}</button>`;
+                return `<button type="button" onclick="window.ROLE_NURSE.statsGranularity='${gk}';window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${on ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${glbl}</button>`;
               }).join('')}
             </div>
 
-            <div class="flex items-center gap-1.5">
+            <!-- แถว 2: ตัวเลือกเดือน/ภาคเรียน/ปี + ปุ่มอัปเดต -->
+            <div class="flex items-center gap-1.5 min-w-0">
               ${this.statsGranularity === 'month' ? `
-                <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-10 bg-[#EBF1F6] rounded-2xl px-3 font-semibold text-ink outline-none">
+                <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
                   ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.statsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 h-10 bg-[#EBF1F6] rounded-2xl px-2 font-semibold text-ink outline-none tnums text-center" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
               ` : this.statsGranularity === 'term' ? `
-                <select onchange="window.ROLE_NURSE.statsTerm=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-10 bg-[#EBF1F6] rounded-2xl px-3 font-semibold text-ink outline-none">
+                <select onchange="window.ROLE_NURSE.statsTerm=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
                   <option value="1" ${this.statsTerm==='1'?'selected':''}>ภาคเรียนที่ 1</option>
                   <option value="2" ${this.statsTerm==='2'?'selected':''}>ภาคเรียนที่ 2</option>
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 h-10 bg-[#EBF1F6] rounded-2xl px-2 font-semibold text-ink outline-none tnums text-center" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
               ` : `
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 h-10 bg-[#EBF1F6] rounded-2xl px-3 font-semibold text-ink outline-none tnums" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
               `}
-              <button type="button" onclick="window.ROLE_NURSE.loadStatsForCurrentPeriod(true)" ${this.statsLoading ? 'disabled' : ''} class="shrink-0 w-10 h-10 rounded-2xl bg-[#EBF1F6] text-ink flex items-center justify-center" title="อัปเดตสถิติล่าสุด">
+              <button type="button" onclick="window.ROLE_NURSE.loadStatsForCurrentPeriod(true)" ${this.statsLoading ? 'disabled' : ''} class="shrink-0 w-9 h-9 rounded-xl bg-[#F2F7FD] text-ink flex items-center justify-center active:scale-95 transition" title="อัปเดตสถิติล่าสุด">
                 <i data-lucide="refresh-cw" class="w-4 h-4 ${this.statsLoading ? 'animate-spin' : ''}"></i>
               </button>
-              <button type="button" onclick="window.ROLE_NURSE.openNurseSarWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="shrink-0 h-10 px-2.5 rounded-2xl bg-[#2B79AE] text-white font-bold text-xs flex items-center gap-1 active:scale-95 transition" title="ส่งออกรายงาน Word ภาษาทางการ">
-                <i data-lucide="file-text" class="w-3.5 h-3.5"></i> <span>${this.exportingWord ? '...' : 'Word'}</span>
+            </div>
+
+            <!-- แถว 3: แถบส่งออก 2 ช่องเท่ากันเต็มความกว้าง -->
+            <div class="pt-2 border-t border-line/60 grid grid-cols-2 gap-1.5">
+              <button type="button" onclick="window.ROLE_NURSE.openNurseSarWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="h-9 rounded-xl bg-[#2B79AE] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition" title="ส่งออกรายงาน Word ภาษาทางการ">
+                <i data-lucide="file-text" class="w-3.5 h-3.5"></i> <span>${this.exportingWord ? 'กำลังสร้าง...' : 'ส่งออก Word'}</span>
               </button>
-              <button type="button" onclick="window.ROLE_NURSE.exportNurseExcel()" ${this.exportingExcel ? 'disabled' : ''} class="shrink-0 h-10 px-2.5 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center gap-1 active:scale-95 transition">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>${this.exportingExcel ? '...' : 'Excel'}</span>
+              <button type="button" onclick="window.ROLE_NURSE.exportNurseExcel()" ${this.exportingExcel ? 'disabled' : ''} class="h-9 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>${this.exportingExcel ? 'กำลังสร้าง...' : 'ส่งออก Excel'}</span>
               </button>
             </div>
           </section>
@@ -6308,7 +6428,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
                 <h3 class="plp-t-card text-ink">รายหอนอน</h3>
                 <span class="text-[11px] text-muted tnums">รวม ${agg.totalVisits} ครั้ง</span>
               </div>
-              <div class="h-52"><canvas id="nurseDormChart"></canvas></div>
+              <div class="relative w-full max-w-full h-52 overflow-hidden"><canvas id="nurseDormChart"></canvas></div>
             </section>
 
             <section id="nurseSarDailySection" class="soft-card p-4 space-y-3">
@@ -6333,15 +6453,20 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             </section>
 
             <section class="soft-card p-4 space-y-2.5 tnums">
-              <h3 class="plp-t-card text-ink">ช่วงเวลาที่เคสหนาแน่น</h3>
+              <div class="flex items-center justify-between gap-2">
+                <h3 class="plp-t-card text-ink">ช่วงเวลาที่เคสหนาแน่น</h3>
+                <div class="flex items-center gap-1 text-[10px] text-muted shrink-0">
+                  <span>น้อย</span>
+                  ${WATERLILY_HEAT_LEVELS.map(lv => `<span class="w-2.5 h-2.5 rounded-sm" style="background:${lv.bg};"></span>`).join('')}
+                  <span>มาก</span>
+                </div>
+              </div>
               <div class="grid grid-cols-5 gap-1 text-center">
                 ${peakSlots.map(ps => {
-                  const ratio = ps.cnt / maxPeak;
-                  const bg = ps.cnt === 0 ? '#F2F7FD' : ratio >= 0.75 ? '#203A3C' : ratio >= 0.4 ? '#3F8897' : '#CDE59F';
-                  const fg = ratio >= 0.4 ? '#FFFFFF' : '#203A3C';
+                  const st = getWaterlilyHeatStyle(ps.cnt, maxPeak);
                   return `
-                    <div class="py-2 px-1 rounded-2xl" style="background:${bg};color:${fg};">
-                      <p class="font-bold text-base leading-none">${ps.cnt}</p>
+                    <div class="py-2.5 px-1 rounded-2xl transition" style="background:${st.bg};color:${st.fg};">
+                      <p class="font-extrabold text-base leading-none">${ps.cnt}</p>
                       <p class="text-[10px] font-semibold mt-1">${ps.lbl}</p>
                       <p class="text-[8.5px] opacity-80 leading-tight mt-0.5">${ps.sub}</p>
                     </div>
@@ -6652,7 +6777,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         : mode === 'matrix' && isMonth
           ? this.renderSarMatrixHTML(agg, uiBuckets)
           : `
-            <div class="h-56"><canvas id="nurseDailyChart"></canvas></div>
+            <div class="relative w-full max-w-full h-56 overflow-hidden"><canvas id="nurseDailyChart"></canvas></div>
             ${this.renderSarDormLegendBelowHTML(uiBuckets, agg.dormCnt, false)}
           `
       }
@@ -6682,29 +6807,20 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       dayInfoList.push({ day: d, total: val, breakdown });
     }
 
-    const baseHex = filterBucket ? filterBucket.color : '#203A3C';
-    const getCellStyle = (val) => {
-      if (!val || maxVal <= 0) return { bg: '#F4F8FB', fg: '#7A8E92', totFg: '#94A3B8', dark: false };
-      const ratio = val / maxVal;
-      if (ratio <= 0.25) return { bg: hexToRgba(baseHex, 0.14), fg: '#203A3C', totFg: '#203A3C', dark: false };
-      if (ratio <= 0.50) return { bg: hexToRgba(baseHex, 0.36), fg: '#203A3C', totFg: '#203A3C', dark: false };
-      if (ratio <= 0.75) return { bg: hexToRgba(baseHex, 0.68), fg: '#FFFFFF', totFg: '#FFFFFF', dark: true };
-      return { bg: hexToRgba(baseHex, 0.94), fg: '#FFFFFF', totFg: '#FFFFFF', dark: true };
-    };
-
+    const isFilteredSingleDorm = activeFilter !== 'all' && Boolean(filterBucket);
+    const customHex = isFilteredSingleDorm ? filterBucket.color : '';
     const selDayObj = this.sarCalSelectedDay ? dayInfoList[this.sarCalSelectedDay - 1] : null;
+    const cellHeightCls = isFilteredSingleDorm ? 'h-[54px]' : 'h-[62px]';
 
-    const emptyCells = Array.from({ length: firstWeekday }, () => '<div class="h-14 rounded-xl bg-transparent"></div>').join('');
+    const emptyCells = Array.from({ length: firstWeekday }, () => `<div class="${cellHeightCls} rounded-xl bg-transparent"></div>`).join('');
     const dayCells = dayInfoList.map(info => {
-      const st = getCellStyle(info.total);
+      const st = getWaterlilyHeatStyle(info.total, maxVal, customHex);
       const isSel = this.sarCalSelectedDay === info.day;
 
-      // แถบสัดส่วนสีสด (ขอบขาวบาง 1px, ถ้า >4 หอ แสดง 3 หอเด่น + แถบเทารวมหออื่น)
+      // แสดงแถบสีสัดส่วนหอนอนเฉพาะตอนดู "ทั้งหมด" (หากกรองเหลือหอเดียว ซ่อนแถบสีออกเพื่อความสะอาดตา)
       let segments = [];
-      if (info.total > 0) {
-        if (activeFilter !== 'all' && filterBucket) {
-          segments = [{ color: filterBucket.color, count: info.total }];
-        } else if (info.breakdown.length > 4) {
+      if (info.total > 0 && !isFilteredSingleDorm) {
+        if (info.breakdown.length > 4) {
           const top3 = info.breakdown.slice(0, 3);
           const restCnt = info.breakdown.slice(3).reduce((acc, x) => acc + x.count, 0);
           segments = [...top3.map(x => ({ color: x.color, count: x.count })), { color: '#94A3B8', count: restCnt }];
@@ -6715,23 +6831,34 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
       return `
         <button type="button" ${info.total > 0 ? `onclick="window.ROLE_NURSE.selectSarCalDay(${info.day})"` : 'disabled'}
-          class="h-14 rounded-xl p-1.5 flex flex-col justify-between transition text-left relative ${info.total > 0 ? 'cursor-pointer active:scale-95' : 'cursor-default'} ${isSel ? 'ring-2 ring-[#203A3C] ring-offset-1' : ''}"
+          class="${cellHeightCls} rounded-xl px-1.5 py-1 flex flex-col justify-between transition text-left relative ${info.total > 0 ? 'cursor-pointer active:scale-95' : 'cursor-default'} ${isSel ? 'ring-2 ring-[#203A3C] ring-offset-1' : ''}"
           style="background:${st.bg};">
-          <div class="flex items-start justify-between gap-0.5 w-full leading-none tnums">
-            <span class="text-[10.5px] font-semibold" style="color:${st.fg};opacity:${info.total > 0 ? '0.92' : '0.6'};">${info.day}</span>
-            ${info.total > 0 ? `<span class="text-[11px] font-extrabold" style="color:${st.totFg};">${info.total}</span>` : ''}
+          <!-- ชั้นที่ 1: เลขวันที่ตัวเล็กบางมุมซ้ายบน -->
+          <span class="text-[9.5px] font-medium leading-none tnums" style="color:${st.fg};opacity:${info.total > 0 ? '0.72' : '0.55'};">${info.day}</span>
+          <!-- ชั้นที่ 2: ยอดรายวันตัวใหญ่หนากึ่งกลางช่อง -->
+          <div class="flex-1 flex items-center justify-center leading-none">
+            ${info.total > 0
+              ? `<span class="text-[15px] font-extrabold leading-none tnums" style="color:${st.totFg};">${info.total}</span>`
+              : ''}
           </div>
-          ${segments.length ? `
-            <div class="w-full h-2 rounded-full overflow-hidden flex bg-white/95" style="border:1px solid rgba(255,255,255,0.95);">
-              ${segments.map((sg, sIdx) => {
-                const w = Math.max(8, (sg.count / info.total) * 100);
-                return `<div style="width:${w.toFixed(1)}%;background:${sg.color};${sIdx > 0 ? 'border-left:1px solid rgba(255,255,255,0.9);' : ''}"></div>`;
-              }).join('')}
-            </div>
-          ` : '<div class="h-1.5"></div>'}
+          <!-- ชั้นที่ 3: แถบสีสัดส่วนหอนอน (แสดงเฉพาะเมื่อดูรวมทุกหอ) -->
+          ${!isFilteredSingleDorm ? (
+            segments.length ? `
+              <div class="w-full h-1.5 rounded-full overflow-hidden flex bg-white/95" style="border:1px solid rgba(255,255,255,0.92);">
+                ${segments.map((sg, sIdx) => {
+                  const w = Math.max(8, (sg.count / info.total) * 100);
+                  return `<div style="width:${w.toFixed(1)}%;background:${sg.color};${sIdx > 0 ? 'border-left:1px solid rgba(255,255,255,0.9);' : ''}"></div>`;
+                }).join('')}
+              </div>
+            ` : '<div class="h-1.5"></div>'
+          ) : ''}
         </button>
       `;
     }).join('');
+
+    const legendSwatches = isFilteredSingleDorm
+      ? [0.16, 0.38, 0.68, 0.94].map(op => `<span class="w-3 h-3 rounded-sm" style="background:${hexToRgba(customHex, op)};"></span>`).join('')
+      : WATERLILY_HEAT_LEVELS.map(lv => `<span class="w-3 h-3 rounded-sm" style="background:${lv.bg};"></span>`).join('');
 
     return `
       <div class="space-y-2.5">
@@ -6741,10 +6868,13 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         <div class="grid grid-cols-7 gap-1">
           ${emptyCells}${dayCells}
         </div>
-        <div class="flex items-center justify-end gap-1.5 text-[10px] text-muted pt-0.5">
-          <span>น้อย</span>
-          ${[0.14, 0.36, 0.68, 0.94].map(op => `<span class="w-3 h-3 rounded-sm" style="background:${hexToRgba(baseHex, op)};"></span>`).join('')}
-          <span>มาก</span>
+        <div class="flex items-center justify-between gap-2 text-[10px] text-muted pt-0.5">
+          <span>เลขมุมซ้าย = วันที่ · เลขกลาง = จำนวนครั้ง</span>
+          <div class="flex items-center gap-1 shrink-0">
+            <span>น้อย</span>
+            ${legendSwatches}
+            <span>มาก</span>
+          </div>
         </div>
 
         ${selDayObj && selDayObj.total > 0 ? `
