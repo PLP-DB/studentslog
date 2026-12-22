@@ -1,13 +1,16 @@
 /**
- * sw.js — Service Worker สำหรับ PWA (v4.9.14)
- * ใช้กลยุทธ์ Network-First เพื่อรับอัปเดตทันที + แคชสำรองตอนสัญญาณหลุด
+ * sw.js — Service Worker สำหรับ PWA (v4.9.15)
+ * ใช้กลยุทธ์ Network-First (cache: 'no-cache') รับอัปเดตทันที + แคชสำรองตอนเข้าจุดอับสัญญาณ
+ * แก้ไข: ไม่ส่ง index.html แทนไฟล์ .js และไม่ดักคำขอ Auth / API ภายนอก
  */
-const CACHE_NAME = 'plp-care-v4.9.14';
+const CACHE_NAME = 'plp-care-v4.9.15';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icons/app-icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
   './css/plp-design-system.css',
   './js/plp-ui-core.js',
   './js/firebase-core.js',
@@ -42,30 +45,41 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // ไม่แคช API ภายนอก (Firebase / Google Apps Script)
+
+  // ไม่แคช API ภายนอก และไม่ดักหน้า Login / Auth ของ Firebase & Google
   if (
+    url.pathname.startsWith('/__/auth/') ||
     url.hostname.includes('firestore.googleapis.com') ||
     url.hostname.includes('identitytoolkit.googleapis.com') ||
+    url.hostname.includes('securetoken.googleapis.com') ||
+    url.hostname.includes('accounts.google.com') ||
+    url.hostname.includes('apis.google.com') ||
     url.hostname.includes('script.google.com') ||
     url.hostname.includes('script.googleusercontent.com')
   ) {
     return;
   }
 
-  // Network-First สำหรับไฟล์แอปในโดเมนเดียวกัน เพื่อให้ได้โค้ดล่าสุดเสมอ
+  // Network-First พร้อมบังคับตรวจไฟล์ใหม่ (cache: 'no-cache') เพื่อไม่ให้โค้ดค้างข้ามเวอร์ชัน
   if (url.origin === self.location.origin) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then((res) => {
-          if (res && res.status === 200) {
+          if (res && res.status === 200 && res.type === 'basic') {
             const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
           }
           return res;
         })
         .catch(() =>
-          caches.match(req, { ignoreSearch: true })
-            .then((cached) => cached || caches.match('./index.html', { ignoreSearch: true }))
+          caches.match(req, { ignoreSearch: true }).then((cached) => {
+            if (cached) return cached;
+            // ส่งหน้า index.html สำรองเฉพาะตอนเปิดหน้าเว็บ (navigate) เท่านั้น ห้ามส่งแทนไฟล์ .js/.css
+            if (req.mode === 'navigate') {
+              return caches.match('./index.html', { ignoreSearch: true });
+            }
+            return new Response('Offline', { status: 503, statusText: 'Offline' });
+          })
         )
     );
   }
