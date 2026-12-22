@@ -634,7 +634,10 @@ export const NurseRole = {
   pathogenSearch: '',
   pathogenDiseaseFilter: 'ทั้งหมด',
   pathogenGroupByDisease: false,
-  pathogenStatsPreset: '14d',      // '7d' | '14d' | 'month' | 'term' | 'custom'
+  pathogenStatsPreset: '14d',      // '7d' | '14d' | 'month' | 'term' | 'year' | 'custom'
+  pathogenStatsMonthIdx: new Date().getMonth(),
+  pathogenStatsYearBE: new Date().getFullYear() + 543,
+  pathogenStatsTerm: (new Date().getMonth() + 1 >= 5 && new Date().getMonth() + 1 <= 10) ? '1' : '2',
   pathogenStatsStart: addDaysISO(todayISO(), -13),
   pathogenStatsEnd: todayISO(),
   pathogenStatsScope: 'in_school', // 'in_school' | 'pre_entry' | 'all'
@@ -1230,35 +1233,96 @@ _photoDataUrlCache: {},
     return '';
   },
 
+  cropDataUrlToSquare(dataUrl, size = 160) {
+    return new Promise((resolve) => {
+      if (!dataUrl || typeof Image === 'undefined') return resolve(dataUrl || '');
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const iw = img.naturalWidth || img.width || 0;
+          const ih = img.naturalHeight || img.height || 0;
+          if (!iw || !ih) return resolve(dataUrl);
+          const side = Math.min(iw, ih);
+          const sx = Math.round((iw - side) / 2);
+          // ภาพแนวตั้งให้ขยับจุดครอปขึ้นด้านบนเล็กน้อยเพื่อไม่ให้ตัดศีรษะ
+          const sy = ih > iw ? Math.round((ih - side) * 0.18) : Math.round((ih - side) / 2);
+          const cv = document.createElement('canvas');
+          cv.width = size;
+          cv.height = size;
+          const ctx = cv.getContext('2d');
+          ctx.fillStyle = '#EBF1F6';
+          ctx.fillRect(0, 0, size, size);
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          resolve(cv.toDataURL('image/jpeg', 0.92));
+        } catch (_) {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  },
+
   async preloadExportPhotos(items = []) {
     const cfg = this.app.getCfg();
-    if (!cfg.gasBridgeUrl) return;
     const missingIds = [];
+    const inlineTasks = [];
+
     items.forEach(it => {
-      const fid = this.extractDriveFileId(it.st?.photoUrl || it.st?.photo);
-      if (fid && !this._photoDataUrlCache[fid] && !missingIds.includes(fid)) {
-        missingIds.push(fid);
+      const rawPhoto = String(it.st?.photoUrl || it.st?.photo || '').trim();
+      if (!rawPhoto) return;
+      const fid = this.extractDriveFileId(rawPhoto);
+      if (fid) {
+        if (!this._photoDataUrlCache[fid] && !missingIds.includes(fid)) {
+          missingIds.push(fid);
+        }
+      } else if (rawPhoto.startsWith('data:image/')) {
+        const inlineKey = `inline_${rawPhoto.length}_${rawPhoto.slice(0, 48)}`;
+        if (!this._photoDataUrlCache[inlineKey]) {
+          inlineTasks.push({ key: inlineKey, dataUrl: rawPhoto });
+        }
       }
     });
-    if (!missingIds.length) return;
-    try {
-      FB.setBridgeConfig(cfg.gasBridgeUrl, cfg.gasBridgeSecret || 'PLP-BRIDGE-2569');
-      const res = await FB.callBridgeGet('getPhotosBase64', { ids: missingIds.join(',') });
-      if (res?.photos) Object.assign(this._photoDataUrlCache, res.photos);
-    } catch (_) {}
+
+    if (missingIds.length && cfg.gasBridgeUrl) {
+      try {
+        FB.setBridgeConfig(cfg.gasBridgeUrl, cfg.gasBridgeSecret || 'PLP-BRIDGE-2569');
+        const res = await FB.callBridgeGet('getPhotosBase64', { ids: missingIds.join(',') });
+        if (res?.photos) {
+          const entries = Object.entries(res.photos);
+          await Promise.all(entries.map(async ([fid, dUrl]) => {
+            this._photoDataUrlCache[fid] = await this.cropDataUrlToSquare(dUrl, 160);
+          }));
+        }
+      } catch (_) {}
+    }
+
+    if (inlineTasks.length) {
+      await Promise.all(inlineTasks.map(async ({ key, dataUrl }) => {
+        this._photoDataUrlCache[key] = await this.cropDataUrlToSquare(dataUrl, 160);
+      }));
+    }
   },
 
   buildExportAvatarHTML(st, dormColor = '#3F8897') {
     const nick = String(st?.nickname || st?.fullNameNoTitle || '?').trim();
     const initials = nick.slice(0, 2);
-    const rawPhoto = st?.photoUrl || st?.photo || '';
+    const rawPhoto = String(st?.photoUrl || st?.photo || '').trim();
     const fid = this.extractDriveFileId(rawPhoto);
-    const cachedDataUrl = fid ? this._photoDataUrlCache[fid] : (rawPhoto.startsWith('data:image/') ? rawPhoto : '');
+    let cachedDataUrl = '';
+    if (fid) {
+      cachedDataUrl = this._photoDataUrlCache[fid] || '';
+    } else if (rawPhoto.startsWith('data:image/')) {
+      const inlineKey = `inline_${rawPhoto.length}_${rawPhoto.slice(0, 48)}`;
+      cachedDataUrl = this._photoDataUrlCache[inlineKey] || rawPhoto;
+    }
 
     if (cachedDataUrl) {
       return `
         <div style="width:40px;height:40px;border-radius:999px;background:#EBF1F6;border:2px solid #FFFFFF;box-shadow:0 1px 3px rgba(32,58,60,0.12);overflow:hidden;flex-shrink:0;">
-          <img src="${cachedDataUrl}" style="width:40px;height:40px;object-fit:cover;display:block;" />
+          <img src="${cachedDataUrl}" width="40" height="40" style="width:40px;height:40px;display:block;border-radius:999px;" />
         </div>
       `;
     }
@@ -2269,6 +2333,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const res = await FB.saveInfirmaryCase(caseId, mergedPayload);
       this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
       updateMonthlyRollupCase(this.dateISO, c.dormId, c.studentId, c.studentNameNoTitle, c.className, nextStatus, c.temp, Number(this.app.getCfg().feverThreshold) || 37.5).catch(() => {});
+      this.invalidateAndRecomputeMonthStats(c.date || this.dateISO).catch(() => {});
       this.app.toast(res?.sheetOk ? `เปลี่ยนสถานะเป็น "${nextStatus}" แล้วค่ะ` : `เปลี่ยนสถานะแล้ว (รอซิงก์ชีต)`, 'success');
     } catch (err) {
       this.app.toast(`เปลี่ยนสถานะไม่สำเร็จ: ${err.message}`, 'error');
@@ -2311,6 +2376,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         await FB.saveDocMerge(['nurseCalls', this.dateISO], { date: this.dateISO, items: nextItems }).catch(() => {});
       }
       this.refreshDormSummaryForDate(this.dateISO, c.dormId).catch(() => {});
+      this.invalidateAndRecomputeMonthStats(c.date || this.dateISO).catch(() => {});
       this.app.toast(`ลบเคสเรียบร้อย (${res?.sheetNote || ''})`, 'info');
     } catch (err) {
       this.app.toast(`ลบเคสไม่สำเร็จ: ${err.message}`, 'error');
@@ -2343,6 +2409,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
       this.caseDraft = {
         id: ex.id,
+        isLegacySheet: Boolean(ex.isLegacySheet || String(ex.id || '').startsWith('LEG_R')),
+        origDate: ex.date || this.dateISO,
         sheetRowKey: ex.sheetRowKey || '',
         date: ex.date || this.dateISO,
         time: ex.time || nowHHMM(),
@@ -2685,6 +2753,11 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       </div>
 
       <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+        ${d.isLegacySheet ? `
+          <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200/80 text-[11.5px] text-amber-950 leading-relaxed">
+            <b>เคสย้อนหลังจากชีตเก่า (${esc(d.id)}):</b> เมื่อบันทึก ระบบจะเก็บฉบับแก้ไขไว้ในแท็บ "บันทึกเจ็บป่วย_App" โดยไม่นับยอดซ้ำในแอปและจะคำนวณสถิติเดือนนั้นให้อัตโนมัติ <span class="text-amber-800">(งดแทรกหรือลบแถวในแท็บชีตเก่า)</span>
+          </div>
+        ` : ''}
         <div class="grid grid-cols-2 gap-2.5">
           <div class="bg-[#F2F7FD] rounded-2xl p-2.5">
             <label class="text-[11px] text-muted block">เวลาที่รับเคส</label>
@@ -3009,6 +3082,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         const res = await FB.saveInfirmaryCase(docId, record);
         this.refreshDormSummaryForDate(record.date, record.dormId).catch(() => {});
         updateMonthlyRollupCase(record.date, record.dormId, record.studentId, record.studentNameNoTitle, record.className, record.status, record.temp, Number(this.app.getCfg().feverThreshold) || 37.5).catch(() => {});
+        this.invalidateAndRecomputeMonthStats([record.date, d.origDate || '']).catch(() => {});
 
         if (allDiseases.length) {
           const logPayload = {
@@ -3587,6 +3661,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const nextQueue = cur.map(x => x.id === qId ? { ...x, arrived: true, arrivedAt: arrivedTime, caseId: docId } : x);
       await FB.saveDocMerge(['nurseCalls', this.dateISO], { date: this.dateISO, items: nextQueue });
       this.refreshDormSummaryForDate(this.dateISO, dormId).catch(() => {});
+      this.invalidateAndRecomputeMonthStats(this.dateISO).catch(() => {});
       showUndoToast(`รับ ${target.nickname} เข้ารอตรวจเวลา ${arrivedTime} น. แล้ว`, () => this.undoQueueArrived(qId));
     };
 
@@ -3607,6 +3682,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         };
         await FB.deleteInfirmaryCase(targetCase).catch(() => {});
         this.refreshDormSummaryForDate(this.dateISO, target.dormId).catch(() => {});
+        this.invalidateAndRecomputeMonthStats(this.dateISO).catch(() => {});
       }
       const nextQueue = cur.map(x => x.id === qId ? { ...x, arrived: false, arrivedAt: '', caseId: '' } : x);
       await FB.saveDocMerge(['nurseCalls', this.dateISO], { date: this.dateISO, items: nextQueue });
@@ -4039,9 +4115,11 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   /* ========================================================================
    * สรุปสถิติโรคเฝ้าระวังแบบละเอียด (UI ตัวกรองโปร่ง 2 แถว + ปุ่มส่งออกมุมขวาบน)
    * ======================================================================== */
-  setPathogenStatsPreset(preset) {
-    this.pathogenStatsPreset = preset;
+  syncPathogenStatsRangeFromPreset() {
     const today = todayISO();
+    const preset = this.pathogenStatsPreset || '14d';
+    const yCE = (Number(this.pathogenStatsYearBE) || (new Date().getFullYear() + 543)) - 543;
+
     if (preset === '7d') {
       this.pathogenStatsStart = addDaysISO(today, -6);
       this.pathogenStatsEnd = today;
@@ -4049,12 +4127,45 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       this.pathogenStatsStart = addDaysISO(today, -13);
       this.pathogenStatsEnd = today;
     } else if (preset === 'month') {
-      this.pathogenStatsStart = `${today.slice(0, 7)}-01`;
-      this.pathogenStatsEnd = today;
+      const mIdx = Math.max(0, Math.min(11, Number(this.pathogenStatsMonthIdx) || 0));
+      const mNum = mIdx + 1;
+      const lastDay = new Date(yCE, mNum, 0).getDate();
+      const ym = `${yCE}-${String(mNum).padStart(2, '0')}`;
+      this.pathogenStatsStart = `${ym}-01`;
+      this.pathogenStatsEnd = `${ym}-${String(lastDay).padStart(2, '0')}`;
     } else if (preset === 'term') {
-      this.pathogenStatsStart = addDaysISO(today, -150);
-      this.pathogenStatsEnd = today;
+      if (String(this.pathogenStatsTerm) === '1') {
+        this.pathogenStatsStart = `${yCE}-05-01`;
+        this.pathogenStatsEnd = `${yCE}-10-31`;
+      } else {
+        this.pathogenStatsStart = `${yCE}-11-01`;
+        this.pathogenStatsEnd = `${yCE + 1}-04-30`;
+      }
+    } else if (preset === 'year') {
+      this.pathogenStatsStart = `${yCE}-05-01`;
+      this.pathogenStatsEnd = `${yCE + 1}-04-30`;
     }
+  },
+
+  getPathogenPeriodLabel() {
+    const preset = this.pathogenStatsPreset || '14d';
+    const yBE = Number(this.pathogenStatsYearBE) || (new Date().getFullYear() + 543);
+    if (preset === 'month') {
+      const mIdx = Math.max(0, Math.min(11, Number(this.pathogenStatsMonthIdx) || 0));
+      return `ประจำเดือน${THAI_MONTHS_FULL[mIdx]} ${yBE}`;
+    }
+    if (preset === 'term') {
+      return `ภาคเรียนที่ ${String(this.pathogenStatsTerm) === '1' ? '1' : '2'} ปีการศึกษา ${yBE}`;
+    }
+    if (preset === 'year') {
+      return `ปีการศึกษา ${yBE}`;
+    }
+    return `ตั้งแต่วันที่ ${formatWordFullThaiDate(this.pathogenStatsStart)} ถึงวันที่ ${formatWordFullThaiDate(this.pathogenStatsEnd)}`;
+  },
+
+  setPathogenStatsPreset(preset) {
+    this.pathogenStatsPreset = preset;
+    if (preset !== 'custom') this.syncPathogenStatsRangeFromPreset();
     this.app.render();
   },
 
@@ -4623,12 +4734,32 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           </div>
 
           <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-            ${[['7d','7 วัน'],['14d','14 วัน'],['month','เดือนนี้'],['term','ภาคเรียน'],['custom','กำหนดเอง']].map(([k, lbl]) => `
+            ${[['7d','7 วัน'],['14d','14 วัน'],['month','รายเดือน'],['term','ภาคเรียน'],['year','ปีการศึกษา'],['custom','กำหนดเอง']].map(([k, lbl]) => `
               <button type="button" onclick="window.ROLE_NURSE.setPathogenStatsPreset('${k}')" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] transition ${this.pathogenStatsPreset===k?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${lbl}</button>
             `).join('')}
           </div>
 
-          ${this.pathogenStatsPreset === 'custom' ? `
+          ${this.pathogenStatsPreset === 'month' ? `
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <select onchange="window.ROLE_NURSE.pathogenStatsMonthIdx=Number(this.value);window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+                ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.pathogenStatsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
+              </select>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'term' ? `
+            <div class="flex items-center gap-1.5 pt-0.5">
+              <select onchange="window.ROLE_NURSE.pathogenStatsTerm=this.value;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+                <option value="1" ${String(this.pathogenStatsTerm)==='1'?'selected':''}>ภาคเรียนที่ 1 (พ.ค. – ต.ค.)</option>
+                <option value="2" ${String(this.pathogenStatsTerm)!=='1'?'selected':''}>ภาคเรียนที่ 2 (พ.ย. – เม.ย.)</option>
+              </select>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 h-9 bg-[#EBF1F6] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'year' ? `
+            <div class="flex items-center gap-2 pt-0.5">
+              <span class="text-xs font-semibold text-muted shrink-0">ปีการศึกษา (พ.ศ.)</span>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 h-9 bg-[#EBF1F6] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
+            </div>
+          ` : this.pathogenStatsPreset === 'custom' ? `
             <div class="grid grid-cols-2 gap-2 pt-0.5">
               <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('start')" class="plp-picker-btn !min-h-[36px] !py-1 tnums text-xs">
                 <span class="text-muted font-normal">เริ่ม</span>
@@ -4948,14 +5079,14 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const an = this.computeFilteredPathogenAnalytics();
     const cfg = this.app.getCfg();
     const schoolName = cfg.schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
-    const defaultTermLine = `ภาคเรียนที่ ${cfg.term || '2'} ปีการศึกษา ${cfg.academicYear || '2569'}`;
+    const periodLine = this.getPathogenPeriodLabel();
     const rangeLine = `ตั้งแต่วันที่ ${formatWordFullThaiDate(an.start)} ถึงวันที่ ${formatWordFullThaiDate(an.end)}`;
 
     this._pathogenWordDraft = {
       titleLine1: `สรุปรายงานสถานการณ์โรคระบบทางเดินหายใจ ${schoolName}`,
-      titleLine2: defaultTermLine,
+      titleLine2: periodLine,
       rangeLine,
-      defaultTermLine,
+      defaultTermLine: periodLine,
       teacherCount: 0,
       teacherRows: []
     };
@@ -5011,7 +5142,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           <div class="flex items-center justify-between gap-2">
             <label class="plp-label">ภาคเรียน / ช่วงเวลา (บรรทัดที่ 2)</label>
             <div class="flex gap-1.5">
-              <button type="button" onclick="window.ROLE_NURSE._pathogenWordDraft.titleLine2=window.ROLE_NURSE._pathogenWordDraft.defaultTermLine;window.ROLE_NURSE.renderPathogenWordSheet();" class="text-[11px] font-bold text-[#3F8897]">ใช้ภาคเรียน</button>
+              <button type="button" onclick="window.ROLE_NURSE._pathogenWordDraft.titleLine2=window.ROLE_NURSE._pathogenWordDraft.defaultTermLine;window.ROLE_NURSE.renderPathogenWordSheet();" class="text-[11px] font-bold text-[#3F8897]">ใช้ช่วงที่เลือก</button>
               <span class="text-muted">·</span>
               <button type="button" onclick="window.ROLE_NURSE._pathogenWordDraft.titleLine2=window.ROLE_NURSE._pathogenWordDraft.rangeLine;window.ROLE_NURSE.renderPathogenWordSheet();" class="text-[11px] font-bold text-[#3F8897]">ใช้ช่วงวันที่</button>
             </div>
@@ -5054,12 +5185,6 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           <button type="button" onclick="window.ROLE_NURSE.addPathogenWordTeacherRow()" class="w-full h-9 rounded-xl bg-white text-[#203A3C] font-bold text-[11.5px] active:scale-[0.98] transition">+ เพิ่มรายชื่อครูลงในตารางด้วย</button>
         </div>
 
-        <div class="p-3 rounded-2xl bg-[#E6F1F4] text-[11.5px] text-ink space-y-1">
-          <p class="font-bold">รูปแบบเอกสาร .docx ที่จะได้:</p>
-          <p>• ฟอนต์ TH SarabunPSK ขนาด A4 พร้อมพิมพ์ทันที</p>
-          <p>• สรุปยอดแยกครู–นักเรียน, ยอดรายหอนอน 2 แถว และรายการแยกโรคเดี่ยว–โรคพบร่วม</p>
-          <p>• ตาราง 6 คอลัมน์ ผสานเซลล์แนวตั้งตามกลุ่มโรคและวันที่ พร้อมสีประจำ 6 หอนอนครบถ้วน</p>
-        </div>
       </div>
 
       <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
@@ -5844,6 +5969,32 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     return { start: `${firstYm}-01`, end: `${lastYm}-${String(lastDay).padStart(2, '0')}`, label };
   },
 
+  async invalidateAndRecomputeMonthStats(dateISOs) {
+    const arr = Array.isArray(dateISOs) ? dateISOs : [dateISOs];
+    const yms = [...new Set(arr.map(d => String(d || '').slice(0, 7)).filter(ym => /^\d{4}-\d{2}$/.test(ym)))];
+    if (!yms.length) return;
+    const symMaster = this.app?.getCfg()?.symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+
+    await Promise.all(yms.map(async ym => {
+      delete this.monthlyStatsCache[ym];
+      try {
+        if (typeof FB.recomputeMonthlyStatsForMonth === 'function') {
+          const fresh = await FB.recomputeMonthlyStatsForMonth(ym, symMaster);
+          if (fresh) this.monthlyStatsCache[ym] = fresh;
+        }
+      } catch (_) {}
+    }));
+
+    const curYm = this.getStatsMonthKey();
+    if (this.monthlyStatsCache[curYm]) {
+      this.monthlyStatsDoc = this.monthlyStatsCache[curYm];
+    }
+    if (this.tab === 'stats' && this.statsSubTab === 'sar') {
+      this.scheduleAppRender();
+      setTimeout(() => this.renderSarCharts(), 50);
+    }
+  },
+
   async loadStatsForCurrentPeriod(forceRefresh = false) {
     const yms = this.getPeriodMonthKeys();
     const missing = forceRefresh ? yms : yms.filter(ym => !this.monthlyStatsCache[ym]);
@@ -5854,11 +6005,14 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
       await Promise.all(missing.map(async ym => {
         try {
-          let data = typeof FB.getMonthlyStatsCached === 'function'
-            ? await FB.getMonthlyStatsCached(ym, forceRefresh)
-            : await FB.getDocOnce(['infirmaryMonthlyStats', ym]);
-          if (!data && forceRefresh && typeof FB.recomputeMonthlyStatsForMonth === 'function') {
+          let data = null;
+          if (forceRefresh && typeof FB.recomputeMonthlyStatsForMonth === 'function') {
             data = await FB.recomputeMonthlyStatsForMonth(ym, symMaster);
+          }
+          if (!data) {
+            data = typeof FB.getMonthlyStatsCached === 'function'
+              ? await FB.getMonthlyStatsCached(ym, forceRefresh)
+              : await FB.getDocOnce(['infirmaryMonthlyStats', ym]);
           }
           this.monthlyStatsCache[ym] = data || { ym, _empty: true };
         } catch (_) {
@@ -7103,23 +7257,6 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           </div>
         </div>
 
-        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
-          <label class="flex items-center justify-between gap-2 cursor-pointer">
-            <span class="font-semibold text-ink">ฝังภาพแผนภูมิสถิติความคมชัดสูง (2x) ลงในเอกสาร</span>
-            <input type="checkbox" ${d.includeCharts ? 'checked' : ''} onchange="window.ROLE_NURSE._sarWordDraft.includeCharts=this.checked;" class="w-4 h-4 accent-[#203A3C]" />
-          </label>
-          <label class="flex items-center justify-between gap-2 cursor-pointer">
-            <span class="font-semibold text-ink">แสดงรายชื่อนักเรียนที่ใช้บริการบ่อย (3 อันดับแรก)</span>
-            <input type="checkbox" ${d.includeTopStudents ? 'checked' : ''} onchange="window.ROLE_NURSE._sarWordDraft.includeTopStudents=this.checked;" class="w-4 h-4 accent-[#203A3C]" />
-          </label>
-        </div>
-
-        <div class="p-3 rounded-2xl bg-[#E6F1F4] text-[11.5px] text-ink space-y-1">
-          <p class="font-bold">รูปแบบเอกสารราชการ (.docx มาตรฐานสารบรรณ):</p>
-          <p>• ฟอนต์ TH SarabunPSK 16 พอยต์ · ขอบซ้าย 3 ซม. พร้อมเลขหน้าอัตโนมัติ · ตัดคำไทยเต็มบรรทัดแบบกระจายไทย</p>
-          <p>• ใช้ภาษาทางการเต็มรูป (ไม่ใช้คำย่อ) ใช้คำว่าร้อยละแทนเครื่องหมาย % และข้ามสถิติที่เป็น 0 อัตโนมัติ</p>
-          <p>• แสดงตารางกลุ่มอาการ <b>ครบทุกกลุ่มที่มีข้อมูล (${symCount} กลุ่ม)</b> + แผนภูมิ 2x + กรอบลงนาม</p>
-        </div>
       </div>
 
       <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
