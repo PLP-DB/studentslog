@@ -1,5 +1,5 @@
 /**
- * js/firebase-core.js (v4.9.14)
+ * js/firebase-core.js (v4.9.15 — Offline-Safe + Auto-Heal IndexedDB + Stable Session)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
  * - ป้องกัน initializeFirestore() ซ้ำด้วย getApps()/try-catch getFirestore()
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
@@ -10,11 +10,14 @@
  */
 import { initializeApp, getApps, getApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import {
-  getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged
+  getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
+  setPersistence, browserLocalPersistence
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import {
-  initializeFirestore, getFirestore, persistentLocalCache, persistentMultipleTabManager,
-  doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, addDoc, writeBatch,
+  initializeFirestore, getFirestore,
+  persistentLocalCache, persistentMultipleTabManager, memoryLocalCache,
+  terminate, clearIndexedDbPersistence,
+  doc, getDoc, getDocFromCache, getDocs, setDoc, updateDoc, deleteDoc, addDoc, writeBatch,
   collection, query, where, documentId, onSnapshot, serverTimestamp, Timestamp
 } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 
@@ -30,19 +33,100 @@ const firebaseConfig = {
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 const auth = getAuth(app);
+// บังคับเก็บ Session ไว้บน localStorage เพื่อกันมือถือบางรุ่นล้าง IndexedDB แล้วเด้ง Log out
+const _authPersistenceReady = setPersistence(auth, browserLocalPersistence).catch(() => {});
 const provider = new GoogleAuthProvider();
 provider.setCustomParameters({ prompt: 'select_account' });
 
-let db;
+const FS_HEAL_TS_KEY = 'plp_fs_heal_ts_v1';
+const FS_FORCE_MEM_KEY = 'plp_fs_force_mem_v1';
+const PROFILE_CACHE_PREFIX = 'plp_user_profile_v4_';
+
+let _forceMemorySession = false;
 try {
-  db = initializeFirestore(app, {
-    localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
-  });
+  _forceMemorySession = sessionStorage.getItem(FS_FORCE_MEM_KEY) === '1';
+} catch (_) {}
+
+let db;
+let _fsCacheMode = 'persistent';
+try {
+  if (_forceMemorySession) {
+    db = initializeFirestore(app, {
+      localCache: memoryLocalCache(),
+      experimentalAutoDetectLongPolling: true
+    });
+    _fsCacheMode = 'memory_fallback';
+  } else {
+    db = initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
+      experimentalAutoDetectLongPolling: true
+    });
+    _fsCacheMode = 'persistent';
+  }
 } catch (_) {
-  db = getFirestore(app);
+  try {
+    db = initializeFirestore(app, {
+      localCache: memoryLocalCache(),
+      experimentalAutoDetectLongPolling: true
+    });
+    _fsCacheMode = 'memory_fallback';
+  } catch (__) {
+    db = getFirestore(app);
+  }
 }
 
 const RETRY_STORAGE_KEY = 'plp_sheet_retry_queue_v4';
+
+function isFirestoreAssertionError(errLike) {
+  const msg = String(
+    (errLike && (errLike.message || errLike.reason?.message || errLike.reason || errLike)) || ''
+  );
+  return msg.includes('INTERNAL ASSERTION FAILED') || msg.includes('Unexpected state');
+}
+
+function isTransientNetworkError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    !navigator.onLine ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'failed-precondition' ||
+    msg.includes('client is offline') ||
+    msg.includes('network') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('internal assertion failed')
+  );
+}
+
+async function wipeFirestoreIndexedDbOnly() {
+  try { await terminate(db); } catch (_) {}
+  try { await clearIndexedDbPersistence(db); } catch (_) {}
+  // สำรองกรณี IndexedDB ค้างจน clearIndexedDbPersistence ปิดไม่ได้ (ลบเฉพาะ DB ของ Firestore ไม่แตะ Auth/localStorage)
+  if (typeof indexedDB !== 'undefined') {
+    const namesToDelete = new Set();
+    if (firebaseConfig.projectId) {
+      namesToDelete.add(`firestore/[DEFAULT]/${firebaseConfig.projectId}/main`);
+    }
+    try {
+      if (typeof indexedDB.databases === 'function') {
+        const dbs = await indexedDB.databases();
+        (dbs || []).forEach(info => {
+          if (info?.name && info.name.startsWith('firestore/')) namesToDelete.add(info.name);
+        });
+      }
+    } catch (_) {}
+    await Promise.all(Array.from(namesToDelete).map(name => new Promise(resolve => {
+      try {
+        const req = indexedDB.deleteDatabase(name);
+        req.onsuccess = () => resolve();
+        req.onerror = () => resolve();
+        req.onblocked = () => resolve();
+        setTimeout(resolve, 1500);
+      } catch (_) { resolve(); }
+    })));
+  }
+}
 
 function localTodayISO() {
   const now = new Date();
@@ -82,6 +166,7 @@ export const FB = {
   auth,
   db,
   Timestamp,
+  cacheMode: _fsCacheMode,
   projectId: firebaseConfig.projectId || '',
   currentUser: null,
   userProfile: null,
@@ -89,7 +174,73 @@ export const FB = {
   unsubscribers: [],
   queryCache: {},
   _retryRunning: false,
+  _healingFs: false,
   _onRetryFlushCallback: null,
+
+  getCachedUserProfile(email) {
+    if (!email) return null;
+    try {
+      const raw = localStorage.getItem(`${PROFILE_CACHE_PREFIX}${email.toLowerCase()}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return (parsed && parsed.active === true) ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  },
+
+  saveCachedUserProfile(email, data) {
+    if (!email || !data) return;
+    try {
+      localStorage.setItem(`${PROFILE_CACHE_PREFIX}${email.toLowerCase()}`, JSON.stringify({ ...data, _cachedAt: Date.now() }));
+    } catch (_) {}
+  },
+
+  clearCachedUserProfile(email) {
+    if (!email) return;
+    try { localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${email.toLowerCase()}`); } catch (_) {}
+  },
+
+  async handleFirestoreFatalError(errLike) {
+    if (this._healingFs || !isFirestoreAssertionError(errLike)) return false;
+    this._healingFs = true;
+    console.warn('Detected Firestore INTERNAL ASSERTION FAILED — starting auto-recovery...');
+
+    let prevHealAt = 0;
+    try { prevHealAt = Number(sessionStorage.getItem(FS_HEAL_TS_KEY) || '0'); } catch (_) {}
+    const recentlyHealed = prevHealAt > 0 && (Date.now() - prevHealAt) < 90000;
+
+    try {
+      sessionStorage.setItem(FS_HEAL_TS_KEY, String(Date.now()));
+      if (recentlyHealed) {
+        // หากเพิ่งล้างแคชแล้วยังติด Error ซ้ำใน 90 วินาที -> สลับเป็นโหมด Memory ชั่วคราวในรอบนี้กันลูปรีโหลด
+        sessionStorage.setItem(FS_FORCE_MEM_KEY, '1');
+      } else {
+        sessionStorage.removeItem(FS_FORCE_MEM_KEY);
+      }
+    } catch (_) {}
+
+    await Promise.race([
+      wipeFirestoreIndexedDbOnly(),
+      new Promise(r => setTimeout(r, 2500))
+    ]);
+
+    window.location.reload();
+    return true;
+  },
+
+  async resetFirestoreCache() {
+    this._healingFs = true;
+    try {
+      sessionStorage.removeItem(FS_FORCE_MEM_KEY);
+      sessionStorage.setItem(FS_HEAL_TS_KEY, String(Date.now()));
+    } catch (_) {}
+    await Promise.race([
+      wipeFirestoreIndexedDbOnly(),
+      new Promise(r => setTimeout(r, 2500))
+    ]);
+    window.location.reload();
+  },
 
   setBridgeConfig(url, secret) {
     this.bridgeConfig = {
@@ -129,10 +280,14 @@ export const FB = {
   },
 
   async loginWithGoogle() {
+    await _authPersistenceReady;
+    await setPersistence(auth, browserLocalPersistence).catch(() => {});
     return signInWithPopup(auth, provider);
   },
 
   async logout() {
+    const prevEmail = this.userProfile?.email || this.currentUser?.email || '';
+    if (prevEmail) this.clearCachedUserProfile(prevEmail);
     this.clearListeners();
     this.queryCache = {};
     this.currentUser = null;
@@ -151,43 +306,103 @@ export const FB = {
       }
 
       const email = user.email.toLowerCase();
+      const userRef = doc(db, 'users', email);
+
+      const loadUserDocWithFallback = async () => {
+        try {
+          return await getDoc(userRef);
+        } catch (firstErr) {
+          if (await this.handleFirestoreFatalError(firstErr)) return null;
+          if (!isTransientNetworkError(firstErr)) throw firstErr;
+          // ลองอ่านจากแคช Firestore ในเครื่องก่อนกรณีอยู่ในจุดอับสัญญาณ
+          try {
+            const cachedSnap = await getDocFromCache(userRef);
+            if (cachedSnap.exists()) return cachedSnap;
+          } catch (_) {}
+          // ถ้าออนไลน์อยู่แต่เน็ตสะดุด ให้ลองดึงซ้ำอีก 1 รอบหลัง 800ms
+          if (navigator.onLine) {
+            await new Promise(r => setTimeout(r, 800));
+            return await getDoc(userRef);
+          }
+          throw firstErr;
+        }
+      };
+
       try {
-        const snap = await getDoc(doc(db, 'users', email));
+        const snap = await loadUserDocWithFallback();
+        if (!snap) return; // กำลังรีโหลดซ่อมแคชอัตโนมัติ
         if (!snap.exists() || snap.data().active !== true) {
+          this.clearCachedUserProfile(email);
           onUnauthorized(email);
           return;
         }
+        const profileData = snap.data();
+        this.saveCachedUserProfile(email, profileData);
         this.currentUser = user;
-        this.userProfile = this.normalizeProfile(email, snap.data());
+        this.userProfile = this.normalizeProfile(email, profileData);
         onReady(this.userProfile);
       } catch (err) {
         console.error('Auth profile error:', err);
+        if (await this.handleFirestoreFatalError(err)) return;
+        // หากอยู่ในจุดอับสัญญาณ/เน็ตหลุด แต่เคยยืนยันตัวตนผ่านเครื่องนี้แล้ว -> ใช้โปรไฟล์แคชเข้าแอปได้ทันที ไม่ดีดออก
+        const cachedProfile = this.getCachedUserProfile(email);
+        if (cachedProfile && isTransientNetworkError(err)) {
+          this.currentUser = user;
+          this.userProfile = this.normalizeProfile(email, cachedProfile);
+          onReady(this.userProfile);
+          return;
+        }
         onUnauthorized(email, err.message);
       }
     });
   },
 
   clearListeners() {
-    this.unsubscribers.forEach(fn => { try { fn(); } catch (_) {} });
+    const list = this.unsubscribers.slice();
     this.unsubscribers = [];
+    list.forEach(fn => { try { fn(); } catch (_) {} });
   },
 
   watchDoc(pathSegments, callback) {
     const ref = doc(db, ...pathSegments);
-    const unsub = onSnapshot(ref, (snap) => {
+    let active = true;
+    const rawUnsub = onSnapshot(ref, (snap) => {
+      if (!active) return;
       callback(snap.exists() ? snap.data() : null);
-    }, (err) => console.error('watchDoc error:', pathSegments.join('/'), err));
-    this.unsubscribers.push(unsub);
-    return unsub;
+    }, (err) => {
+      console.error('watchDoc error:', pathSegments.join('/'), err);
+      this.handleFirestoreFatalError(err);
+    });
+    const safeUnsub = () => {
+      if (!active) return;
+      active = false;
+      const idx = this.unsubscribers.indexOf(safeUnsub);
+      if (idx !== -1) this.unsubscribers.splice(idx, 1);
+      try { rawUnsub(); } catch (_) {}
+    };
+    this.unsubscribers.push(safeUnsub);
+    return safeUnsub;
   },
 
   watchCollection(colName, constraints, callback) {
     const q = query(collection(db, colName), ...constraints);
-    const unsub = onSnapshot(q, (snap) => {
+    let active = true;
+    const rawUnsub = onSnapshot(q, (snap) => {
+      if (!active) return;
       callback(snap.docs.map(d => ({ id: d.id, ...d.data() })));
-    }, (err) => console.error('watchCollection error:', colName, err));
-    this.unsubscribers.push(unsub);
-    return unsub;
+    }, (err) => {
+      console.error('watchCollection error:', colName, err);
+      this.handleFirestoreFatalError(err);
+    });
+    const safeUnsub = () => {
+      if (!active) return;
+      active = false;
+      const idx = this.unsubscribers.indexOf(safeUnsub);
+      if (idx !== -1) this.unsubscribers.splice(idx, 1);
+      try { rawUnsub(); } catch (_) {}
+    };
+    this.unsubscribers.push(safeUnsub);
+    return safeUnsub;
   },
 
   async getDocOnce(pathSegments) {
@@ -1087,6 +1302,20 @@ export const FB = {
 };
 
 if (typeof window !== 'undefined') {
+  // ดักจับ Firestore INTERNAL ASSERTION FAILED อัตโนมัติทั้งจาก Sync error และ Promise rejection
+  window.addEventListener('error', (ev) => {
+    if (isFirestoreAssertionError(ev?.error || ev?.message)) {
+      ev.preventDefault?.();
+      FB.handleFirestoreFatalError(ev.error || ev.message);
+    }
+  });
+  window.addEventListener('unhandledrejection', (ev) => {
+    if (isFirestoreAssertionError(ev?.reason)) {
+      ev.preventDefault?.();
+      FB.handleFirestoreFatalError(ev.reason);
+    }
+  });
+
   window.addEventListener('online', () => {
     FB.flushRetryQueue().catch(() => {});
   });
