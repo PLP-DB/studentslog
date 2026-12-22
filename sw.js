@@ -1,14 +1,19 @@
 /**
- * sw.js — Service Worker สำหรับ PWA (Network-First เพื่อรับอัปเดตทันที + แคชสำรองตอนสัญญาณหลุด)
+ * sw.js — Service Worker สำหรับ PWA (v4.9.14)
+ * ใช้กลยุทธ์ Network-First เพื่อรับอัปเดตทันที + แคชสำรองตอนสัญญาณหลุด
  */
-const CACHE_NAME = 'plp-dorm-health-v4';
+const CACHE_NAME = 'plp-care-v4.9.14';
 const CORE_ASSETS = [
   './',
   './index.html',
   './manifest.json',
   './icons/app-icon.svg',
+  './css/plp-design-system.css',
+  './js/plp-ui-core.js',
   './js/firebase-core.js',
   './js/shared-utils.js',
+  './js/sandbox-mode.js',
+  './js/user-manuals.js',
   './js/role-dorm.js',
   './js/role-duty.js',
   './js/role-homeroom.js',
@@ -58,7 +63,10 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req).then((cached) => cached || caches.match('./index.html')))
+        .catch(() =>
+          caches.match(req, { ignoreSearch: true })
+            .then((cached) => cached || caches.match('./index.html', { ignoreSearch: true }))
+        )
     );
   }
 });
