@@ -1,5 +1,5 @@
 /**
- * js/firebase-core.js (v4.9.15 — Offline-Safe + Auto-Heal IndexedDB + Stable Session)
+ * js/firebase-core.js (v4.9.16 — Fix Multi-Context Token Race + Auto-Heal IndexedDB + Stable Session)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
  * - ป้องกัน initializeFirestore() ซ้ำด้วย getApps()/try-catch getFirestore()
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
@@ -82,6 +82,12 @@ function isFirestoreAssertionError(errLike) {
     (errLike && (errLike.message || errLike.reason?.message || errLike.reason || errLike)) || ''
   );
   return msg.includes('INTERNAL ASSERTION FAILED') || msg.includes('Unexpected state');
+}
+
+function isPermissionDeniedError(err) {
+  const code = String(err?.code || '').toLowerCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return code === 'permission-denied' || msg.includes('missing or insufficient permissions');
 }
 
 function isTransientNetworkError(err) {
@@ -295,66 +301,112 @@ export const FB = {
     return signOut(auth);
   },
 
+  async refreshAuthToken(force = true) {
+    const u = auth.currentUser || this.currentUser;
+    if (!u || typeof u.getIdToken !== 'function') return false;
+    try {
+      await u.getIdToken(Boolean(force));
+      // ให้เวลา Firestore client รับ Token ชุดใหม่จาก Auth SDK
+      await new Promise(r => setTimeout(r, 250));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+
   watchAuth(onReady, onSignedOut, onUnauthorized) {
-    return onAuthStateChanged(auth, async (user) => {
-      this.clearListeners();
-      if (!user || !user.email) {
-        this.currentUser = null;
-        this.userProfile = null;
-        onSignedOut();
-        return;
-      }
+    let realUnsub = null;
+    let disposed = false;
 
-      const email = user.email.toLowerCase();
-      const userRef = doc(db, 'users', email);
+    const attach = () => {
+      if (disposed) return;
+      realUnsub = onAuthStateChanged(auth, async (user) => {
+        this.clearListeners();
+        if (!user || !user.email) {
+          this.currentUser = null;
+          this.userProfile = null;
+          onSignedOut();
+          return;
+        }
 
-      const loadUserDocWithFallback = async () => {
-        try {
-          return await getDoc(userRef);
-        } catch (firstErr) {
-          if (await this.handleFirestoreFatalError(firstErr)) return null;
-          if (!isTransientNetworkError(firstErr)) throw firstErr;
-          // ลองอ่านจากแคช Firestore ในเครื่องก่อนกรณีอยู่ในจุดอับสัญญาณ
-          try {
-            const cachedSnap = await getDocFromCache(userRef);
-            if (cachedSnap.exists()) return cachedSnap;
-          } catch (_) {}
-          // ถ้าออนไลน์อยู่แต่เน็ตสะดุด ให้ลองดึงซ้ำอีก 1 รอบหลัง 800ms
+        const email = user.email.toLowerCase();
+        const userRef = doc(db, 'users', email);
+
+        const loadUserDocWithFallback = async () => {
+          // ตรวจสอบให้แน่ใจว่ามี ID Token พร้อมแนบไปกับคำขอแรก (กันอาการ PWA ซ้อนเบราว์เซอร์)
           if (navigator.onLine) {
-            await new Promise(r => setTimeout(r, 800));
-            return await getDoc(userRef);
+            try { await user.getIdToken(false); } catch (_) {}
           }
-          throw firstErr;
-        }
-      };
+          try {
+            return await getDoc(userRef);
+          } catch (firstErr) {
+            if (await this.handleFirestoreFatalError(firstErr)) return null;
 
-      try {
-        const snap = await loadUserDocWithFallback();
-        if (!snap) return; // กำลังรีโหลดซ่อมแคชอัตโนมัติ
-        if (!snap.exists() || snap.data().active !== true) {
-          this.clearCachedUserProfile(email);
-          onUnauthorized(email);
-          return;
-        }
-        const profileData = snap.data();
-        this.saveCachedUserProfile(email, profileData);
-        this.currentUser = user;
-        this.userProfile = this.normalizeProfile(email, profileData);
-        onReady(this.userProfile);
-      } catch (err) {
-        console.error('Auth profile error:', err);
-        if (await this.handleFirestoreFatalError(err)) return;
-        // หากอยู่ในจุดอับสัญญาณ/เน็ตหลุด แต่เคยยืนยันตัวตนผ่านเครื่องนี้แล้ว -> ใช้โปรไฟล์แคชเข้าแอปได้ทันที ไม่ดีดออก
-        const cachedProfile = this.getCachedUserProfile(email);
-        if (cachedProfile && isTransientNetworkError(err)) {
+            // กรณีเปิดแอปซ้อนกับเบราว์เซอร์บนเครื่องเดียวกันแล้ว Token เก่า/ยังไม่ซิงก์ -> รีเฟรช Token ใหม่แล้วลองอ่านซ้ำ
+            if (isPermissionDeniedError(firstErr) && navigator.onLine) {
+              try {
+                await user.getIdToken(true);
+                await new Promise(r => setTimeout(r, 450));
+                return await getDoc(userRef);
+              } catch (retryPermErr) {
+                if (await this.handleFirestoreFatalError(retryPermErr)) return null;
+                throw retryPermErr;
+              }
+            }
+
+            if (!isTransientNetworkError(firstErr)) throw firstErr;
+            // ลองอ่านจากแคช Firestore ในเครื่องก่อนกรณีอยู่ในจุดอับสัญญาณ
+            try {
+              const cachedSnap = await getDocFromCache(userRef);
+              if (cachedSnap.exists()) return cachedSnap;
+            } catch (_) {}
+            // ถ้าออนไลน์อยู่แต่เน็ตสะดุด ให้ลองดึงซ้ำอีก 1 รอบหลัง 800ms
+            if (navigator.onLine) {
+              await new Promise(r => setTimeout(r, 800));
+              return await getDoc(userRef);
+            }
+            throw firstErr;
+          }
+        };
+
+        try {
+          const snap = await loadUserDocWithFallback();
+          if (!snap) return; // กำลังรีโหลดซ่อมแคชอัตโนมัติ
+          if (!snap.exists() || snap.data().active !== true) {
+            this.clearCachedUserProfile(email);
+            onUnauthorized(email);
+            return;
+          }
+          const profileData = snap.data();
+          this.saveCachedUserProfile(email, profileData);
           this.currentUser = user;
-          this.userProfile = this.normalizeProfile(email, cachedProfile);
+          this.userProfile = this.normalizeProfile(email, profileData);
           onReady(this.userProfile);
-          return;
+        } catch (err) {
+          console.error('Auth profile error:', err);
+          if (await this.handleFirestoreFatalError(err)) return;
+          // หากอยู่ในจุดอับสัญญาณ/เน็ตหลุด แต่เคยยืนยันตัวตนผ่านเครื่องนี้แล้ว -> ใช้โปรไฟล์แคชเข้าแอปได้ทันที ไม่ดีดออก
+          const cachedProfile = this.getCachedUserProfile(email);
+          if (cachedProfile && isTransientNetworkError(err)) {
+            this.currentUser = user;
+            this.userProfile = this.normalizeProfile(email, cachedProfile);
+            onReady(this.userProfile);
+            return;
+          }
+          onUnauthorized(email, err.message);
         }
-        onUnauthorized(email, err.message);
+      });
+    };
+
+    // รอตั้งค่า persistence เสร็จก่อนผูก onAuthStateChanged เพื่อกัน Race Condition ระหว่าง PWA กับเบราว์เซอร์
+    Promise.race([_authPersistenceReady, new Promise(r => setTimeout(r, 1000))]).then(attach);
+
+    return () => {
+      disposed = true;
+      if (typeof realUnsub === 'function') {
+        try { realUnsub(); } catch (_) {}
       }
-    });
+    };
   },
 
   clearListeners() {
@@ -755,11 +807,22 @@ export const FB = {
 
   async saveDocMerge(pathSegments, payload) {
     const ref = doc(db, ...pathSegments);
-    return setDoc(ref, {
+    const data = {
       ...payload,
       updatedAt: serverTimestamp(),
       updatedBy: this.userProfile?.name || this.userProfile?.email || 'system'
-    }, { merge: true });
+    };
+    try {
+      return await setDoc(ref, data, { merge: true });
+    } catch (err) {
+      if (isPermissionDeniedError(err) && navigator.onLine && (auth.currentUser || this.currentUser)) {
+        const refreshed = await this.refreshAuthToken(true);
+        if (refreshed) {
+          return await setDoc(ref, data, { merge: true });
+        }
+      }
+      throw err;
+    }
   },
 
   async logAudit(action, flag = false) {
@@ -1209,6 +1272,7 @@ export const FB = {
       { col: 'dailyDormPublic', label: 'เช็คยอด/ไข้หอนอนรายวัน (ส่วนกลาง)', mode: 'docId' },
       { col: 'dailyDormPrivate', label: 'บันทึกยา/นอน/แม่บ้านหอนอนรายวัน', mode: 'docId' },
       { col: 'dailySummary', label: 'สรุปยอดนักเรียนรายวัน', mode: 'docId' },
+      { col: 'dailyDuty', label: 'บันทึกรับ–ส่ง 6 หอนอน (ครูเวรประจำวัน)', mode: 'docId' },
       { col: 'dailyGate', label: 'บันทึกป้อมยามไป-กลับรายวัน', mode: 'docId' },
       { col: 'dailySport', label: 'บันทึกกีฬาเย็นรายวัน', mode: 'docId' },
       { col: 'nurseCalls', label: 'คิวเรียกตัวเรือนพยาบาลรายวัน', mode: 'docId' },
