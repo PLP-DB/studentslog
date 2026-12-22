@@ -856,11 +856,137 @@ export function resolveActiveDormTeam(roster, dormId, dateISO, clockHHMM, sunday
   };
 }
 
-export async function exportCardAsPng(htmlContent, filename, toastFn, width = 460) {
-  if (isLineBrowser()) {
-    toastFn('กรุณาเปิดเว็บใน Chrome หรือ Safari เพื่อบันทึกภาพลงเครื่องค่ะ', 'error');
-    return false;
+export function isIOSDevice() {
+  const ua = navigator.userAgent || '';
+  return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+function openPngPreviewModal({ dataUrl, blob, filename, toastFn }) {
+  const existing = document.getElementById('plpPngPreviewModal');
+  if (existing) existing.remove();
+
+  const safeName = String(filename || 'image.png');
+  const isIOS = isIOSDevice();
+  const inLine = isLineBrowser();
+
+  let shareFile = null;
+  let canShareFile = false;
+  try {
+    if (blob && typeof File === 'function' && typeof navigator.share === 'function') {
+      shareFile = new File([blob], safeName, { type: 'image/png' });
+      canShareFile = typeof navigator.canShare === 'function'
+        ? navigator.canShare({ files: [shareFile] })
+        : isIOS;
+    }
+  } catch (_) {
+    canShareFile = false;
   }
+
+  let objectUrl = '';
+  try {
+    if (blob) objectUrl = URL.createObjectURL(blob);
+  } catch (_) {}
+
+  const tipText = inLine
+    ? 'เปิดในแอป LINE อยู่: แตะค้างที่รูปภาพด้านบน แล้วเลือก "บันทึกลงรูปภาพ" หรือ "แชร์" ได้ทันทีค่ะ'
+    : isIOS
+      ? 'บน iPhone / iPad: กด "แชร์ / บันทึกลงรูปภาพ" แล้วเลือก "บันทึกภาพ" (Save Image) หรือแตะค้างที่รูปภาพด้านบนได้เลยค่ะ'
+      : 'กด "ดาวน์โหลด PNG" เพื่อบันทึกไฟล์ลงเครื่อง หรือกดแชร์ส่งต่อได้ทันทีค่ะ';
+
+  const modal = document.createElement('div');
+  modal.id = 'plpPngPreviewModal';
+  modal.style.cssText = [
+    'position:fixed', 'inset:0', 'z-index:9999',
+    'background:rgba(15,23,42,0.58)', 'backdrop-filter:blur(4px)',
+    'display:flex', 'align-items:center', 'justify-content:center',
+    'padding:14px', 'box-sizing:border-box'
+  ].join(';');
+
+  modal.innerHTML = `
+    <div style="width:100%;max-width:460px;max-height:92vh;background:#FFFFFF;border-radius:24px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(15,23,42,0.28);font-family:'Google Sans','Sarabun',sans-serif;color:#203A3C;">
+      <div style="padding:14px 16px;border-bottom:1px solid #E4EDF2;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-shrink:0;">
+        <div style="min-width:0;">
+          <div style="font-weight:700;font-size:15px;color:#203A3C;line-height:1.25;">พร้อมบันทึก / แชร์รูปภาพ</div>
+          <div style="font-size:11px;color:#5E7275;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${esc(safeName)}</div>
+        </div>
+        <button type="button" data-png-close aria-label="ปิด" style="width:32px;height:32px;border-radius:999px;border:none;background:#EBF1F6;color:#475569;font-size:18px;font-weight:700;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">×</button>
+      </div>
+
+      <div style="padding:14px;background:#F2F7FD;overflow-y:auto;flex:1;-webkit-overflow-scrolling:touch;">
+        <img src="${dataUrl}" alt="${esc(safeName)}" style="width:100%;height:auto;display:block;border-radius:16px;background:#FFFFFF;box-shadow:0 4px 16px rgba(32,58,60,0.10);-webkit-touch-callout:default;user-select:auto;" />
+        <div style="margin-top:10px;padding:10px 12px;border-radius:14px;background:#E6F1F4;color:#203A3C;font-size:11.5px;line-height:1.45;">
+          ${esc(tipText)}
+        </div>
+      </div>
+
+      <div style="padding:12px 14px calc(14px + env(safe-area-inset-bottom, 0px));background:#FFFFFF;border-top:1px solid #E4EDF2;display:flex;gap:8px;flex-shrink:0;">
+        ${canShareFile ? `
+          <button type="button" data-png-share style="flex:1.4;height:44px;border:none;border-radius:16px;background:#203A3C;color:#FFFFFF;font-weight:700;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px;">แชร์ / บันทึกลงรูปภาพ</button>
+          <button type="button" data-png-download style="flex:1;height:44px;border:none;border-radius:16px;background:#EBF1F6;color:#203A3C;font-weight:700;font-size:12.5px;cursor:pointer;">ดาวน์โหลด PNG</button>
+        ` : `
+          <button type="button" data-png-download style="flex:1;height:44px;border:none;border-radius:16px;background:#203A3C;color:#FFFFFF;font-weight:700;font-size:13px;cursor:pointer;">ดาวน์โหลดไฟล์ PNG</button>
+          <button type="button" data-png-close style="padding:0 18px;height:44px;border:none;border-radius:16px;background:#EBF1F6;color:#203A3C;font-weight:700;font-size:12.5px;cursor:pointer;">ปิด</button>
+        `}
+      </div>
+    </div>
+  `;
+
+  const cleanup = () => {
+    document.removeEventListener('keydown', onEsc);
+    if (objectUrl) {
+      try { URL.revokeObjectURL(objectUrl); } catch (_) {}
+    }
+    modal.remove();
+  };
+  const onEsc = (ev) => { if (ev.key === 'Escape') cleanup(); };
+
+  modal.addEventListener('click', (ev) => {
+    if (ev.target === modal) cleanup();
+  });
+  modal.querySelectorAll('[data-png-close]').forEach(btn => btn.addEventListener('click', cleanup));
+  document.addEventListener('keydown', onEsc);
+
+  const shareBtn = modal.querySelector('[data-png-share]');
+  if (shareBtn && shareFile) {
+    shareBtn.addEventListener('click', async () => {
+      try {
+        await navigator.share({ files: [shareFile], title: safeName });
+        if (toastFn) toastFn('เปิดเมนูแชร์ / บันทึกรูปภาพแล้วค่ะ', 'success');
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        if (toastFn) toastFn('แตะค้างที่รูปด้านบนแล้วเลือก "บันทึกลงรูปภาพ" ได้เลยค่ะ', 'info');
+      }
+    });
+  }
+
+  const dlBtn = modal.querySelector('[data-png-download]');
+  if (dlBtn) {
+    dlBtn.addEventListener('click', () => {
+      try {
+        const a = document.createElement('a');
+        a.href = objectUrl || dataUrl;
+        a.download = safeName;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (toastFn) {
+          toastFn(
+            isIOS
+              ? 'ดาวน์โหลดแล้ว (ไฟล์อยู่ในแอป "ไฟล์" → "รายการดาวน์โหลด" หรือแตะค้างที่รูปเพื่อเซฟลงแอปรูปภาพค่ะ)'
+              : 'บันทึกภาพลงเครื่องเรียบร้อยแล้วค่ะ',
+            'success'
+          );
+        }
+      } catch (_) {
+        if (toastFn) toastFn('แตะค้างที่รูปภาพด้านบนเพื่อบันทึกลงเครื่องได้เลยค่ะ', 'info');
+      }
+    });
+  }
+
+  document.body.appendChild(modal);
+}
+
+export async function exportCardAsPng(htmlContent, filename, toastFn, width = 460) {
   try {
     const cap = document.getElementById('captureArea');
     if (!cap) throw new Error('ไม่พบพื้นที่สร้างภาพ');
@@ -870,16 +996,20 @@ export async function exportCardAsPng(htmlContent, filename, toastFn, width = 46
     const canvas = await window.html2canvas(cap, {
       scale: 2, useCORS: true, backgroundColor: '#ffffff', width, windowWidth: width
     });
-    const a = document.createElement('a');
-    a.href = canvas.toDataURL('image/png');
-    a.download = filename;
-    a.click();
+    const dataUrl = canvas.toDataURL('image/png');
+    const blob = await new Promise(resolve => {
+      try {
+        canvas.toBlob(b => resolve(b), 'image/png');
+      } catch (_) {
+        resolve(null);
+      }
+    });
     cap.innerHTML = '';
-    toastFn('บันทึกภาพลงเครื่องเรียบร้อยแล้วค่ะ', 'success');
+    openPngPreviewModal({ dataUrl, blob, filename, toastFn });
     return true;
   } catch (err) {
     console.error('PNG export error:', err);
-    toastFn('ไม่สามารถบันทึกภาพได้ในขณะนี้', 'error');
+    if (toastFn) toastFn('ไม่สามารถสร้างภาพได้ในขณะนี้', 'error');
     return false;
   }
 }
