@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#203A3C" />
+  <meta name="theme-color" content="#F2F7FD" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -158,18 +158,118 @@
       z-index: -1;
     }
 
-    @keyframes lotusFloat {
-      0%, 100% { transform: translateY(0px) scale(1); }
-      50% { transform: translateY(-6px) scale(1.03); }
+    /* === Seamless Splash (Option 1: Frameless Petal Breathing + Bloom & X-Zoom) === */
+    #splashScreen {
+      background: #F2F7FD;
+      transition: opacity 0.34s ease-out;
+      will-change: opacity;
     }
-    .anim-lotus { animation: lotusFloat 2.8s ease-in-out infinite; }
-    @keyframes pulseDot {
-      0%, 80%, 100% { opacity: .28; transform: scale(.8); }
-      40% { opacity: 1; transform: scale(1.1); }
+    #splashLotusWrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 92px;
+      height: 92px;
+      will-change: transform, opacity;
     }
-    .dot-1 { animation: pulseDot 1.3s infinite 0s; }
-    .dot-2 { animation: pulseDot 1.3s infinite .2s; }
-    .dot-3 { animation: pulseDot 1.3s infinite .4s; }
+    #splashLotusSvg {
+      width: 84px;
+      height: 84px;
+      overflow: visible;
+    }
+    .sp-petal {
+      transform-origin: 32px 42px;
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .sp-shadow {
+      transform-origin: 32px 49px;
+      transition: opacity 0.22s ease, transform 0.22s ease;
+    }
+
+    @keyframes spBreatheFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+    @keyframes spCenterBreathe {
+      0%, 100% { transform: scaleY(0.95) scaleX(0.98); }
+      50% { transform: scaleY(1.04) scaleX(1.01); }
+    }
+    @keyframes spMidLBreathe {
+      0%, 100% { transform: rotate(5deg) scale(0.97); }
+      50% { transform: rotate(-3deg) scale(1.02); }
+    }
+    @keyframes spMidRBreathe {
+      0%, 100% { transform: rotate(-5deg) scale(0.97); }
+      50% { transform: rotate(3deg) scale(1.02); }
+    }
+    @keyframes spOutLBreathe {
+      0%, 100% { transform: rotate(7deg) scale(0.96); }
+      50% { transform: rotate(-4deg) scale(1.03); }
+    }
+    @keyframes spOutRBreathe {
+      0%, 100% { transform: rotate(-7deg) scale(0.96); }
+      50% { transform: rotate(4deg) scale(1.03); }
+    }
+    @keyframes spShadowBreathe {
+      0%, 100% { transform: scaleX(0.92); opacity: 0.16; }
+      50% { transform: scaleX(1.06); opacity: 0.10; }
+    }
+
+    #splashScreen.is-breathing #splashLotusWrap {
+      animation: spBreatheFloat 2.6s ease-in-out infinite;
+    }
+    #splashScreen.is-breathing .sp-p-center { animation: spCenterBreathe 2.6s ease-in-out infinite; }
+    #splashScreen.is-breathing .sp-p-mid-l { animation: spMidLBreathe 2.6s ease-in-out infinite; }
+    #splashScreen.is-breathing .sp-p-mid-r { animation: spMidRBreathe 2.6s ease-in-out infinite; }
+    #splashScreen.is-breathing .sp-p-out-l { animation: spOutLBreathe 2.6s ease-in-out infinite; }
+    #splashScreen.is-breathing .sp-p-out-r { animation: spOutRBreathe 2.6s ease-in-out infinite; }
+    #splashScreen.is-breathing .sp-shadow { animation: spShadowBreathe 2.6s ease-in-out infinite; }
+
+    /* Stage 1: Bloom wide & gather before zoom */
+    #splashScreen.is-blooming #splashLotusWrap {
+      animation: none;
+      transform: scale(1.12);
+      transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    #splashScreen.is-blooming .sp-p-center { animation: none; transform: translateY(-2px) scale(1.06); }
+    #splashScreen.is-blooming .sp-p-mid-l { animation: none; transform: rotate(-14deg) scale(1.05); }
+    #splashScreen.is-blooming .sp-p-mid-r { animation: none; transform: rotate(14deg) scale(1.05); }
+    #splashScreen.is-blooming .sp-p-out-l { animation: none; transform: rotate(-22deg) scale(1.07); }
+    #splashScreen.is-blooming .sp-p-out-r { animation: none; transform: rotate(22deg) scale(1.07); }
+    #splashScreen.is-blooming .sp-shadow { animation: none; opacity: 0; transform: scaleX(0.6); }
+    #splashScreen.is-blooming .sp-fade-out {
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+
+    /* Stage 2: X-style zoom-through into the app */
+    #splashScreen.is-zooming {
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.34s ease-out 0.06s;
+    }
+    #splashScreen.is-zooming #splashLotusWrap {
+      animation: none;
+      transform: scale(15);
+      opacity: 0;
+      transition: transform 0.42s cubic-bezier(0.55, 0.05, 0.65, 0.19), opacity 0.30s ease-out 0.10s;
+    }
+    #splashScreen.is-zooming .sp-p-center { animation: none; transform: translateY(-3px) scale(1.08); }
+    #splashScreen.is-zooming .sp-p-mid-l { animation: none; transform: rotate(-18deg) scale(1.08); }
+    #splashScreen.is-zooming .sp-p-mid-r { animation: none; transform: rotate(18deg) scale(1.08); }
+    #splashScreen.is-zooming .sp-p-out-l { animation: none; transform: rotate(-26deg) scale(1.1); }
+    #splashScreen.is-zooming .sp-p-out-r { animation: none; transform: rotate(26deg) scale(1.1); }
+    #splashScreen.is-zooming .sp-shadow { animation: none; opacity: 0; }
+    #splashScreen.is-zooming .sp-fade-out { opacity: 0; }
+
+    @media (prefers-reduced-motion: reduce) {
+      #splashScreen.is-breathing #splashLotusWrap,
+      #splashScreen.is-breathing .sp-petal,
+      #splashScreen.is-breathing .sp-shadow { animation: none !important; }
+      #splashScreen.is-zooming #splashLotusWrap { transform: scale(1.05) !important; }
+    }
 
     #manualPrintArea { display: none; }
 
@@ -199,26 +299,30 @@
 
 <body class="min-h-screen antialiased">
 
-  <!-- 0. App Splash Screen (PLP Care · Thai Waterlily) -->
-  <div id="splashScreen" class="no-print fixed inset-0 z-[100] flex flex-col items-center justify-center p-6 text-center transition-opacity duration-500" style="background:linear-gradient(155deg,#F2F7FD 0%,#DCF0F3 45%,#E7F5CC 100%);">
-    <div class="w-24 h-24 rounded-[30px] bg-white/95 shadow-[0_14px_36px_rgba(32,58,60,0.12)] flex items-center justify-center mb-5 anim-lotus">
-      <svg class="w-14 h-14" viewBox="0 0 64 64" fill="none">
-        <path d="M32 10C26 20 24 30 32 42C40 30 38 20 32 10Z" fill="#3F8897"/>
-        <path d="M32 42C20 36 14 26 16 17C24 21 29 29 32 42Z" fill="#CABAEE"/>
-        <path d="M32 42C44 36 50 26 48 17C40 21 35 29 32 42Z" fill="#CABAEE"/>
-        <path d="M32 43C18 44 10 38 9 30C17 31 25 35 32 43Z" fill="#CDE59F"/>
-        <path d="M32 43C46 44 54 38 55 30C47 31 39 35 32 43Z" fill="#CDE59F"/>
-        <ellipse cx="32" cy="48" rx="18" ry="4" fill="#203A3C" opacity="0.14"/>
+  <!-- 0. Seamless Splash Screen (PLP Care · Option 1: Frameless Petal Breathing + Bloom & X-Zoom) -->
+  <div id="splashScreen" class="no-print is-breathing fixed inset-0 z-[100] flex flex-col items-center justify-center p-6 text-center select-none overflow-hidden">
+    <div id="splashLotusWrap" class="mb-3">
+      <svg id="splashLotusSvg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+        <ellipse class="sp-shadow" cx="32" cy="49" rx="17" ry="3.5" fill="#203A3C" opacity="0.13"/>
+        <path class="sp-petal sp-p-out-l" d="M32 43C18 44 10 38 9 30C17 31 25 35 32 43Z" fill="#CDE59F"/>
+        <path class="sp-petal sp-p-out-r" d="M32 43C46 44 54 38 55 30C47 31 39 35 32 43Z" fill="#CDE59F"/>
+        <path class="sp-petal sp-p-mid-l" d="M32 42C20 36 14 26 16 17C24 21 29 29 32 42Z" fill="#CABAEE"/>
+        <path class="sp-petal sp-p-mid-r" d="M32 42C44 36 50 26 48 17C40 21 35 29 32 42Z" fill="#CABAEE"/>
+        <path class="sp-petal sp-p-center" d="M32 10C26 20 24 30 32 42C40 30 38 20 32 10Z" fill="#3F8897"/>
       </svg>
     </div>
-    <h1 class="font-hero font-bold text-3xl text-ink tracking-tight">PLP Care</h1>
-    <p class="text-sm font-semibold text-muted mt-1">ระบบดูแลนักเรียน</p>
-    <p class="text-xs text-muted/85 mt-0.5">โรงเรียนพิษณุโลกปัญญานุกูล</p>
-    <div class="flex items-center gap-1.5 mt-7">
-      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-1"></span>
-      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-2"></span>
-      <span class="w-2 h-2 rounded-full bg-[#3F8897] dot-3"></span>
+
+    <div class="sp-fade-out space-y-1">
+      <h1 class="font-hero font-bold text-[28px] text-ink tracking-tight leading-tight">PLP Care</h1>
+      <p id="splashStatusText" class="text-xs font-medium text-muted/85 pt-0.5">กำลังเชื่อมต่อระบบ...</p>
     </div>
+
+    <div id="splashSlowBox" class="sp-fade-out hidden mt-5 flex flex-col items-center gap-2">
+      <p class="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-full">สัญญาณอินเทอร์เน็ตช้ากว่าปกติ</p>
+      <button type="button" onclick="window.location.reload()" class="h-8 px-4 rounded-full bg-white text-ink font-semibold text-xs border border-line shadow-2xs active:scale-95 transition">โหลดใหม่อีกครั้ง</button>
+    </div>
+
+    <p class="sp-fade-out fixed bottom-[calc(22px+env(safe-area-inset-bottom))] left-0 right-0 text-center text-[11px] font-medium text-muted/65">โรงเรียนพิษณุโลกปัญญานุกูล</p>
   </div>
 
   <!-- Saving Pill -->
@@ -318,7 +422,8 @@
       esc, getDorm, getRoleMeta, getUserRoles, getEffectiveRoles, userHasRole, isSubDormActive,
       todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng, getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT,
-      createDefaultDailyDutyRoster, resolveDailyDutyTeam
+      createDefaultDailyDutyRoster, resolveDailyDutyTeam,
+      updateDailySummaryDorm, updateMonthlyRollupDay
     } from './js/shared-utils.js?v=4.9.14';
     import { DormRole } from './js/role-dorm.js?v=4.9.14';
     import { DutyRole } from './js/role-duty.js?v=4.9.14';
@@ -417,7 +522,17 @@
 
       init() {
         SANDBOX.init(this);
-        setTimeout(() => this.hideSplash(), 4500);
+        this._splashMountedAt = Date.now();
+        this._splashSlowTimer = setTimeout(() => {
+          const sp = document.getElementById('splashScreen');
+          const slow = document.getElementById('splashSlowBox');
+          const st = document.getElementById('splashStatusText');
+          if (sp && sp.dataset.hidden !== '1') {
+            if (st) st.textContent = 'กำลังรอการตอบกลับจากเซิร์ฟเวอร์...';
+            if (slow) slow.classList.remove('hidden');
+          }
+        }, 4000);
+        this._splashMaxTimer = setTimeout(() => this.hideSplash(), 7500);
         if (window.lucide) lucide.createIcons();
 
         if ('serviceWorker' in navigator) {
@@ -472,12 +587,33 @@
         );
       },
 
+      setSplashStatus(text) {
+        const st = document.getElementById('splashStatusText');
+        if (st && text) st.textContent = text;
+      },
+
       hideSplash() {
         const el = document.getElementById('splashScreen');
         if (!el || el.dataset.hidden === '1') return;
         el.dataset.hidden = '1';
-        el.style.opacity = '0';
-        setTimeout(() => { el.classList.add('hidden'); }, 450);
+        if (this._splashSlowTimer) { clearTimeout(this._splashSlowTimer); this._splashSlowTimer = null; }
+        if (this._splashMaxTimer) { clearTimeout(this._splashMaxTimer); this._splashMaxTimer = null; }
+
+        const elapsed = Date.now() - (this._splashMountedAt || 0);
+        const minHold = Math.max(0, 260 - elapsed);
+
+        setTimeout(() => {
+          el.classList.remove('is-breathing');
+          el.classList.add('is-blooming');
+          setTimeout(() => {
+            el.classList.remove('is-blooming');
+            el.classList.add('is-zooming');
+            setTimeout(() => {
+              el.classList.add('hidden');
+              el.classList.remove('is-zooming');
+            }, 430);
+          }, 230);
+        }, minHold);
       },
 
       showSavingPill(msg = 'กำลังบันทึก...') {
@@ -941,11 +1077,12 @@
           });
         }
 
-        this.hideSplash();
+        this.setSplashStatus('กำลังเปิดหน้างานของคุณ...');
         const effRoles = this.getOrderedRoles(getEffectiveRoles(profile));
         const savedRole = localStorage.getItem(`plp_role_${profile.email}`);
         const initialRole = (savedRole && (isAdmin || effRoles.includes(savedRole))) ? savedRole : (effRoles[0] || 'general');
         this.switchActiveViewRole(initialRole, true);
+        this.hideSplash();
         this.showWelcomeCardIfNeeded();
       },
 
@@ -4102,6 +4239,839 @@
         }
       },
 
+      /* ======================================================================
+       * ระบบนำเข้าประวัติเช็คชื่อจากไฟล์ Excel (.xlsx) ครบ 4 แท็บ
+       * (เช็คชื่อรายวัน / ยืนยันแต่ละขั้น / ป้อมยาม / ผู้มารับ)
+       * ====================================================================== */
+      _attImportPlan: null,
+      _attImportOpen: { stu: false, email: true, gate: false, temp: false, status: false },
+
+      parseExcelDormId(raw) {
+        const s = String(raw || '').replace(/\s+/g, '').toLowerCase();
+        if (!s) return '';
+        if (s.includes('พุทธรักษา') || s.includes('ชาย1') || s === 'ช1' || s === 'chai1') return 'chai1';
+        if (s.includes('กาสะลอง') || s.includes('กาซะลอง') || s.includes('ชาย2') || s === 'ช2' || s === 'chai2') return 'chai2';
+        if (s.includes('ทองปาริชาติ') || s.includes('ชาย3') || s === 'ช3' || s === 'chai3') return 'chai3';
+        if (s.includes('ราชพฤกษ์') || s.includes('ชาย4') || s === 'ช4' || s === 'chai4') return 'chai4';
+        if (s.includes('ลีลาวดี') || s.includes('หญิง1') || s === 'ญ1' || s === 'ying1') return 'ying1';
+        if (s.includes('ศรีตรัง') || s.includes('หญิง2') || s === 'ญ2' || s === 'ying2') return 'ying2';
+        return '';
+      },
+
+      parseExcelDateISO(val) {
+        if (val === null || val === undefined || val === '') return '';
+        if (typeof val === 'number' && val > 25000 && val < 80000) {
+          const d = new Date(Math.round((val - 25569) * 86400 * 1000));
+          if (!isNaN(d.getTime())) {
+            let y = d.getUTCFullYear();
+            if (y > 2400) y -= 543;
+            return `${y}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+          }
+        }
+        const s = String(val).trim();
+        const m1 = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+        if (m1) {
+          let y = Number(m1[1]); if (y > 2400) y -= 543;
+          return `${y}-${String(m1[2]).padStart(2, '0')}-${String(m1[3]).padStart(2, '0')}`;
+        }
+        const m2 = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+        if (m2) {
+          let y = Number(m2[3]);
+          if (y < 100) y = y >= 40 ? (2500 + y - 543) : (2000 + y);
+          else if (y > 2400) y -= 543;
+          return `${y}-${String(m2[2]).padStart(2, '0')}-${String(m2[1]).padStart(2, '0')}`;
+        }
+        return '';
+      },
+
+      parseExcelTimeHHMM(val) {
+        if (val === null || val === undefined || val === '') return '';
+        if (typeof val === 'number' && val >= 0 && val < 2) {
+          const frac = val % 1;
+          const mins = Math.round(frac * 1440) % 1440;
+          return `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+        }
+        const s = String(val).trim();
+        const m = s.match(/(\d{1,2})[:.](\d{2})/);
+        if (!m) return '';
+        return `${String(Number(m[1])).padStart(2, '0')}:${m[2]}`;
+      },
+
+      normalizeImportMood(raw) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        if (s === 'สดชื่น') return 'สดชื่น';
+        if (s === 'ปกติ') return 'ปกติ';
+        if (s === 'ง่วงซึม' || s === 'อ่อนเพลีย' || s === 'เพลีย') return 'อ่อนเพลีย';
+        if (s === 'หงุดหงิด') return 'หงุดหงิด';
+        if (s === 'มึนงง') return 'มึนงง';
+        return s;
+      },
+
+      resolveImportStaffDisplay(rawEmail, plan) {
+        const clean = String(rawEmail || '').trim();
+        if (!clean) return '';
+        const low = clean.toLowerCase();
+        if (plan?.emailOverrides && plan.emailOverrides[low]) {
+          return plan.emailOverrides[low];
+        }
+        const hit = (this.staffList || []).find(u => String(u.id || '').toLowerCase() === low);
+        if (hit && hit.name) return hit.name;
+        return clean;
+      },
+
+      async handleAttendanceExcelFile(file) {
+        if (!file) return;
+        if (!window.XLSX) return this.toast('กำลังโหลดไลบรารีอ่านไฟล์ Excel กรุณาลองอีกครั้งค่ะ', 'error');
+
+        this.showLoadingOverlay('กำลังอ่านและตรวจสอบไฟล์ Excel', 'กำลังเทียบข้อมูลนักเรียน อีเมลครู และตรวจความผิดปกติทั้ง 4 แท็บ...');
+        this.syncBusy = true; this.render();
+
+        try {
+          const buf = await file.arrayBuffer();
+          const wb = XLSX.read(buf, { type: 'array', cellDates: false });
+          const sheetNames = wb.SheetNames || [];
+          const readRows = (name) => {
+            if (!wb.Sheets[name]) return [];
+            return XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' });
+          };
+
+          const dailyRows = readRows('เช็คชื่อรายวัน');
+          const confirmRows = readRows('ยืนยันแต่ละขั้น');
+          const gateRows = readRows('ป้อมยาม');
+          const pickupRows = readRows('ผู้มารับ');
+
+          if (!dailyRows.length && !confirmRows.length && !gateRows.length && !pickupRows.length) {
+            throw new Error('ไม่พบแท็บเช็คชื่อที่รองรับ (เช็คชื่อรายวัน / ยืนยันแต่ละขั้น / ป้อมยาม / ผู้มารับ)');
+          }
+
+          // โหลดรายชื่อนักเรียนปัจจุบันทั้ง 6 หอ + ไป-กลับ เพื่อเช็กการจับคู่รหัส
+          const syncVer = this.syncMeta?.lastStudentSyncIso || '';
+          const studentById = new Map();
+          const studentsByDorm = {};
+          for (const bKey of [...DORMS.map(d => d.id), 'day']) {
+            try {
+              const bDoc = await FB.getStudentsBucketCached(bKey, syncVer);
+              const items = Object.values(bDoc?.items || {}).filter(s => s && s.active !== false);
+              studentsByDorm[bKey] = items;
+              items.forEach(st => {
+                studentById.set(String(st.id).trim(), { ...st, _bucket: bKey });
+              });
+            } catch (_) {
+              studentsByDorm[bKey] = [];
+            }
+          }
+
+          const staffByEmail = new Map();
+          (this.staffList || []).forEach(u => {
+            if (u?.id) staffByEmail.set(String(u.id).trim().toLowerCase(), u);
+          });
+
+          const unmatchedStuMap = new Map();
+          const unmatchedEmailMap = new Map();
+          const trackStudent = (sid, name, dormRaw, shName) => {
+            if (!sid) return;
+            if (!studentById.has(sid)) {
+              const cur = unmatchedStuMap.get(sid) || { sid, name: name || '-', dormRaw: dormRaw || '-', sheets: new Set(), count: 0 };
+              cur.sheets.add(shName);
+              cur.count++;
+              unmatchedStuMap.set(sid, cur);
+            }
+          };
+          const trackEmail = (rawEmail, shName) => {
+            const em = String(rawEmail || '').trim();
+            if (!em) return;
+            const low = em.toLowerCase();
+            if (!staffByEmail.has(low)) {
+              const cur = unmatchedEmailMap.get(low) || { email: em, low, sheets: new Set(), count: 0 };
+              cur.sheets.add(shName);
+              cur.count++;
+              unmatchedEmailMap.set(low, cur);
+            }
+          };
+
+          const cfg = this.getCfg();
+          const feverTh = Number(cfg.feverThreshold) || 37.5;
+          const lateCut = cfg.lateTime || '08:00';
+
+          const anomGate = [];
+          const anomTemp = [];
+          const anomStatus = [];
+
+          // โครงสร้างรวมข้อมูลที่พร้อมเขียนลงฐานข้อมูล
+          const dormDaysMap = new Map(); // key = `${date}_${dormId}`
+          const dutyDaysMap = new Map(); // key = date -> { morning: {}, evening: {} }
+          const gateDaysMap = new Map(); // key = date -> { records: {} }
+          const dailyDateSidSet = new Set(); // ใช้เช็กรหัสซ้อนวันเดียวกันระหว่างหอนอนกับป้อมยาม
+          const allDatesSet = new Set();
+
+          const ensureDormDay = (date, dormId) => {
+            const k = `${date}_${dormId}`;
+            if (!dormDaysMap.has(k)) {
+              dormDaysMap.set(k, {
+                date, dormId,
+                statuses: {},
+                morningTemps: {},
+                eveningTemps: {},
+                morningMoods: {},
+                inOutByKey: new Map(),
+                stepChecks: {},
+                confirmedMorning: false,
+                confirmedAt: '',
+                confirmedMorningByRaw: '',
+                confirmedEvening: false,
+                confirmedEveningAt: '',
+                confirmedEveningByRaw: '',
+                rowCount: 0
+              });
+            }
+            return dormDaysMap.get(k);
+          };
+
+          // 1) แปลงแท็บ "เช็คชื่อรายวัน"
+          dailyRows.forEach(r => {
+            const date = this.parseExcelDateISO(r['วันที่']);
+            const dormRaw = String(r['เรือนนอน'] || '').trim();
+            const dormId = this.parseExcelDormId(dormRaw);
+            const sid = String(r['รหัส'] ?? '').trim();
+            const name = String(r['ชื่อ'] || '').trim();
+            if (!date || !dormId || !sid) return;
+
+            allDatesSet.add(date);
+            dailyDateSidSet.add(`${date}__${sid}`);
+            trackStudent(sid, name, dormRaw, 'เช็คชื่อรายวัน');
+
+            const recByRaw = String(r['ผู้บันทึก'] || '').trim();
+            trackEmail(recByRaw, 'เช็คชื่อรายวัน');
+
+            const bucket = ensureDormDay(date, dormId);
+            bucket.rowCount++;
+
+            const sMorningOut = String(r['ส่งเช้า'] || '').trim() === '✓';
+            const sMorningIn = String(r['รับเช้า'] || '').trim() === '✓';
+            const sEveningOut = String(r['ส่งเย็น'] || '').trim() === '✓';
+            const sEveningIn = String(r['รับเย็น'] || '').trim() === '✓';
+            const mInOut = String(r['เช้า: กลับบ้าน/เพิ่งมา'] || '').trim();
+            const eInOut = String(r['เย็น: กลับบ้าน/เพิ่งมา'] || '').trim();
+            const rawStatus = String(r['สถานะ'] || '').trim();
+            const recTime = this.parseExcelTimeHHMM(r['เวลาบันทึก']) || '';
+
+            // ตรวจความขัดแย้งระหว่างสถานะกับเหตุการณ์กลับบ้าน/เพิ่งมา + คำนวณสถานะท้ายวันจริง
+            let resolvedStatus = rawStatus === 'กลับบ้าน' ? 'AT_HOME' : 'IN_SCHOOL';
+            if (eInOut === 'กลับบ้าน') {
+              if (rawStatus !== 'กลับบ้าน') {
+                anomStatus.push({ date, dormId, sid, name, reason: 'เย็นระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน" (ระบบจะปรับเป็นกลับบ้าน)' });
+              }
+              resolvedStatus = 'AT_HOME';
+            } else if (eInOut === 'เพิ่งมา') {
+              if (rawStatus === 'กลับบ้าน') {
+                anomStatus.push({ date, dormId, sid, name, reason: 'เย็นระบุ "เพิ่งมา" แต่ช่องสถานะเป็น "กลับบ้าน" (ระบบจะปรับเป็นอยู่หอ)' });
+              }
+              resolvedStatus = 'IN_SCHOOL';
+            } else if (mInOut === 'กลับบ้าน') {
+              if (rawStatus !== 'กลับบ้าน') {
+                anomStatus.push({ date, dormId, sid, name, reason: 'เช้าระบุ "กลับบ้าน" แต่ช่องสถานะเป็น "มาเรียน" (ระบบจะปรับเป็นกลับบ้าน)' });
+              }
+              resolvedStatus = 'AT_HOME';
+            }
+
+            if (sMorningOut !== sMorningIn && !mInOut) {
+              anomStatus.push({ date, dormId, sid, name, reason: `รอบเช้าติ๊กไม่ครบคู่ (ส่งเช้า:${sMorningOut ? '✓' : '—'}, รับเช้า:${sMorningIn ? '✓' : '—'})` });
+            }
+            if (sEveningOut !== sEveningIn && !eInOut) {
+              anomStatus.push({ date, dormId, sid, name, reason: `รอบเย็นติ๊กไม่ครบคู่ (ส่งเย็น:${sEveningOut ? '✓' : '—'}, รับเย็น:${sEveningIn ? '✓' : '—'})` });
+            }
+
+            bucket.statuses[sid] = resolvedStatus;
+            bucket.stepChecks[sid] = {
+              sendMorning: sMorningOut,
+              recvMorning: sMorningIn,
+              sendEvening: sEveningOut,
+              recvEvening: sEveningIn,
+              recordedByRaw: recByRaw,
+              recordedAt: recTime
+            };
+
+            const parseTemp = (val, label) => {
+              if (val === '' || val === null || val === undefined) return '';
+              const n = parseFloat(String(val).trim());
+              if (isNaN(n)) return '';
+              const tStr = n.toFixed(1);
+              if (n < 35.0) {
+                anomTemp.push({ date, dormId, sid, name, reason: `อุณหภูมิ${label}ต่ำกว่า 35.0°C (${tStr}°C)` });
+              } else if (n >= 39.5) {
+                anomTemp.push({ date, dormId, sid, name, reason: `อุณหภูมิ${label}สูงมาก (${tStr}°C)` });
+              } else if (n >= feverTh) {
+                anomTemp.push({ date, dormId, sid, name, reason: `มีไข้${label} (${tStr}°C)` });
+              }
+              return tStr;
+            };
+            const mTemp = parseTemp(r['อุณหภูมิเช้า'], 'เช้า');
+            const eTemp = parseTemp(r['อุณหภูมิเย็น'], 'เย็น');
+            if (mTemp) bucket.morningTemps[sid] = mTemp;
+            if (eTemp) bucket.eveningTemps[sid] = eTemp;
+
+            const mood = this.normalizeImportMood(r['อารมณ์']);
+            if (mood) bucket.morningMoods[sid] = mood;
+
+            const stMeta = studentById.get(sid);
+            const nick = stMeta?.nickname || name;
+            const cls = stMeta?.className || '';
+            const addInOut = (periodKey, valStr) => {
+              if (valStr !== 'กลับบ้าน' && valStr !== 'เพิ่งมา') return;
+              const action = valStr === 'เพิ่งมา' ? 'IN' : 'OUT';
+              const logId = `imp_${date}_${sid}_${periodKey}_${action}`;
+              const defTime = periodKey === 'morning' ? '07:45' : '16:30';
+              bucket.inOutByKey.set(logId, {
+                id: logId,
+                time: defTime,
+                recordedAt: recTime || defTime,
+                studentId: sid,
+                nickname: nick,
+                className: cls,
+                action,
+                reason: action === 'IN' ? 'รับกลับเข้าหอนอน (นำเข้าจากไฟล์)' : 'ส่งกลับบ้าน (นำเข้าจากไฟล์)',
+                recordedByRaw: recByRaw,
+                pickupRelation: '',
+                pickupName: '',
+                afterEveningLock: false
+              });
+            };
+            addInOut('morning', mInOut);
+            addInOut('evening', eInOut);
+          });
+
+          // 2) แปลงแท็บ "ยืนยันแต่ละขั้น" (ส่งเช้า/รับเย็น -> หอ · รับเช้า/ส่งเย็น -> ครูเวร)
+          confirmRows.forEach(r => {
+            const date = this.parseExcelDateISO(r['วันที่']);
+            const dormRaw = String(r['เรือนนอน'] || '').trim();
+            const dormId = this.parseExcelDormId(dormRaw);
+            const step = String(r['ขั้น'] || '').trim();
+            const byRaw = String(r['ผู้ยืนยัน'] || '').trim();
+            const hhmm = this.parseExcelTimeHHMM(r['เวลา']) || '';
+            if (!date || !dormId || !step) return;
+
+            allDatesSet.add(date);
+            trackEmail(byRaw, 'ยืนยันแต่ละขั้น');
+
+            if (step === 'ส่งเช้า' || step === 'รับเย็น') {
+              const bucket = ensureDormDay(date, dormId);
+              if (step === 'ส่งเช้า') {
+                bucket.confirmedMorning = true;
+                bucket.confirmedAt = hhmm || bucket.confirmedAt || '07:45';
+                bucket.confirmedMorningByRaw = byRaw;
+              } else {
+                bucket.confirmedEvening = true;
+                bucket.confirmedEveningAt = hhmm || bucket.confirmedEveningAt || '18:00';
+                bucket.confirmedEveningByRaw = byRaw;
+              }
+            } else if (step === 'รับเช้า' || step === 'ส่งเย็น') {
+              if (!dutyDaysMap.has(date)) dutyDaysMap.set(date, { date, morning: {}, evening: {} });
+              const dObj = dutyDaysMap.get(date);
+              const pKey = step === 'รับเช้า' ? 'morning' : 'evening';
+              dObj[pKey][dormId] = {
+                done: true,
+                time: hhmm || (pKey === 'morning' ? '08:00' : '16:30'),
+                actorRaw: byRaw
+              };
+            }
+          });
+
+          // 3) แปลงแท็บ "ผู้มารับ" ผนวกเข้า inOutLogs ของหอนอน
+          pickupRows.forEach(r => {
+            const date = this.parseExcelDateISO(r['วันที่']);
+            const dormRaw = String(r['เรือนนอน'] || '').trim();
+            const dormId = this.parseExcelDormId(dormRaw);
+            const sid = String(r['รหัส'] ?? '').trim();
+            const name = String(r['ชื่อ'] || '').trim();
+            const periodThai = String(r['ช่วง'] || '').trim();
+            const pickupRel = String(r['ผู้มารับ'] || '').trim();
+            const pickupName = String(r['ชื่อผู้มารับ'] || '').trim();
+            const byRaw = String(r['ผู้บันทึก'] || '').trim();
+            if (!date || !dormId || !sid) return;
+
+            allDatesSet.add(date);
+            trackStudent(sid, name, dormRaw, 'ผู้มารับ');
+            trackEmail(byRaw, 'ผู้มารับ');
+
+            const bucket = ensureDormDay(date, dormId);
+            const pKey = periodThai === 'เย็น' ? 'evening' : 'morning';
+            const logId = `imp_${date}_${sid}_${pKey}_OUT`;
+            const existing = bucket.inOutByKey.get(logId);
+            if (existing) {
+              existing.pickupRelation = pickupRel;
+              existing.pickupName = pickupName;
+              if (byRaw && !existing.recordedByRaw) existing.recordedByRaw = byRaw;
+            } else {
+              const stMeta = studentById.get(sid);
+              const defTime = pKey === 'morning' ? '07:45' : '16:30';
+              bucket.inOutByKey.set(logId, {
+                id: logId,
+                time: defTime,
+                recordedAt: defTime,
+                studentId: sid,
+                nickname: stMeta?.nickname || name,
+                className: stMeta?.className || '',
+                action: 'OUT',
+                reason: 'ส่งกลับบ้าน (นำเข้าจากแท็บผู้มารับ)',
+                recordedByRaw: byRaw,
+                pickupRelation: pickupRel,
+                pickupName,
+                afterEveningLock: false
+              });
+            }
+          });
+
+          // 4) แปลงแท็บ "ป้อมยาม" -> dailyGate/{date}
+          gateRows.forEach(r => {
+            const date = this.parseExcelDateISO(r['วันที่']);
+            const dormRaw = String(r['เรือนนอน'] || '').trim();
+            const sid = String(r['รหัส'] ?? '').trim();
+            const name = String(r['ชื่อ'] || '').trim();
+            const arrT = this.parseExcelTimeHHMM(r['มาถึง']);
+            const depT = this.parseExcelTimeHHMM(r['ออก']);
+            const byRaw = String(r['ผู้บันทึก'] || '').trim();
+            if (!date || !sid) return;
+
+            allDatesSet.add(date);
+            trackStudent(sid, name, dormRaw, 'ป้อมยาม');
+            trackEmail(byRaw, 'ป้อมยาม');
+
+            // ตรวจข้อมูลผิดปกติป้อมยาม (แสดงให้ตรวจ ไม่ตัดแถวทิ้ง)
+            const gateIssues = [];
+            if (arrT && depT && arrT === depT) gateIssues.push(`เวลาเข้าเท่ากับเวลาออก (${arrT} น.)`);
+            if (arrT && depT && depT < arrT) gateIssues.push(`เวลาออก (${depT}) ก่อนเวลาเข้า (${arrT})`);
+            if (arrT && arrT > '11:00') gateIssues.push(`เวลาเข้าผิดปกติหลัง 11:00 น. (${arrT} น.)`);
+            if (!arrT && depT) gateIssues.push(`มีเฉพาะเวลาออก (${depT} น.) ไม่มีเวลาเข้า`);
+            if (dailyDateSidSet.has(`${date}__${sid}`)) gateIssues.push('รหัสซ้อนกับแท็บเช็คชื่อหอนอนในวันเดียวกัน');
+            if (gateIssues.length) {
+              anomGate.push({ date, dormRaw, sid, name, reason: gateIssues.join(' · ') });
+            }
+
+            if (!gateDaysMap.has(date)) gateDaysMap.set(date, { date, records: {} });
+            const isLate = Boolean(arrT && arrT > lateCut);
+            const status = depT ? 'DEPARTED' : arrT ? (isLate ? 'LATE' : 'ARRIVED') : '';
+            gateDaysMap.get(date).records[sid] = {
+              status,
+              arrivedAt: arrT,
+              departedAt: depT,
+              isLate,
+              actorRaw: byRaw,
+              note: ''
+            };
+          });
+
+          const sortedDates = Array.from(allDatesSet).sort();
+          this._attImportPlan = {
+            fileName: file.name,
+            sheetNames,
+            minDate: sortedDates[0] || '-',
+            maxDate: sortedDates[sortedDates.length - 1] || '-',
+            totalDates: sortedDates.length,
+            counts: {
+              dailyRows: dailyRows.length,
+              dormDays: dormDaysMap.size,
+              confirmRows: confirmRows.length,
+              dutyDays: dutyDaysMap.size,
+              gateRows: gateRows.length,
+              gateDays: gateDaysMap.size,
+              pickupRows: pickupRows.length
+            },
+            dormDays: Array.from(dormDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date) || a.dormId.localeCompare(b.dormId)),
+            dutyDays: Array.from(dutyDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+            gateDays: Array.from(gateDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
+            studentsByDorm,
+            studentById,
+            unmatchedStudents: Array.from(unmatchedStuMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
+            unmatchedEmails: Array.from(unmatchedEmailMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
+            emailOverrides: {},
+            anomalies: {
+              gate: anomGate,
+              temp: anomTemp,
+              status: anomStatus
+            },
+            opts: {
+              importDaily: dailyRows.length > 0,
+              importConfirm: confirmRows.length > 0,
+              importGate: gateRows.length > 0,
+              importPickup: pickupRows.length > 0,
+              mergeMode: 'safe', // 'safe' | 'overwrite'
+              updateRollup: true,
+              updateCurrentStatus: false
+            }
+          };
+          this._attImportOpen = { stu: false, email: unmatchedEmailMap.size > 0, gate: false, temp: false, status: false };
+          this.renderAttendanceExcelImportSheet();
+        } catch (err) {
+          this.toast(`อ่านไฟล์ Excel ไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false;
+          this.hideLoadingOverlay();
+          this.render();
+        }
+      },
+
+      renderAttendanceExcelImportSheet() {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const o = p.opts;
+        const op = this._attImportOpen;
+        const totalAnom = p.anomalies.gate.length + p.anomalies.temp.length + p.anomalies.status.length;
+        const staffOpts = (this.staffList || []).filter(u => u.name).map(u => u.name).sort((a, b) => a.localeCompare(b, 'th'));
+
+        const renderAnomGroup = (key, title, list, badgeCls) => {
+          if (!list.length) return '';
+          const isOpen = Boolean(op[key]);
+          return `
+            <div class="rounded-2xl bg-white border border-line/70 overflow-hidden">
+              <button type="button" onclick="APP._attImportOpen['${key}']=!APP._attImportOpen['${key}'];APP.renderAttendanceExcelImportSheet();" class="w-full px-3 py-2.5 flex items-center justify-between gap-2 text-left">
+                <span class="font-bold text-ink">${title}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="px-2 py-0.5 rounded-full font-bold text-[10.5px] tnums ${badgeCls}">${list.length} รายการ</span>
+                  <span class="text-muted text-[11px]">${isOpen ? '▲' : '▼'}</span>
+                </div>
+              </button>
+              ${isOpen ? `
+                <div class="px-3 pb-2.5 pt-1 border-t border-line/50 max-h-44 overflow-y-auto space-y-1.5 text-[11px]">
+                  ${list.slice(0, 50).map(item => `
+                    <div class="p-2 rounded-xl bg-[#F2F7FD] space-y-0.5">
+                      <div class="flex items-center justify-between gap-2">
+                        <b class="text-ink truncate">${esc(item.sid)} · ${esc(item.name || '-')}</b>
+                        <span class="text-muted shrink-0 tnums">${formatThaiDate(item.date)}</span>
+                      </div>
+                      <p class="text-amber-900 leading-snug">${esc(item.reason)}</p>
+                    </div>
+                  `).join('')}
+                  ${list.length > 50 ? `<p class="text-center text-muted">...แสดง 50 จาก ${list.length} รายการ</p>` : ''}
+                </div>
+              ` : ''}
+            </div>
+          `;
+        };
+
+        this.openSheet(`
+          <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+            <div class="min-w-0">
+              <h3 class="plp-t-section text-ink truncate">ตรวจสอบก่อนนำเข้าไฟล์เช็คชื่อ (.xlsx)</h3>
+              <p class="text-xs text-muted truncate tnums">${esc(p.fileName)} · ${formatThaiDate(p.minDate)} – ${formatThaiDate(p.maxDate)} (${p.totalDates} วัน)</p>
+            </div>
+            <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+          </div>
+
+          <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+            <!-- สรุป 4 แท็บ -->
+            <div class="grid grid-cols-4 gap-1.5 text-center tnums">
+              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#203A3C]">${p.counts.dailyRows}</b><p class="text-[10px] text-muted">เช็คชื่อรายวัน</p></div>
+              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#3F8897]">${p.counts.confirmRows}</b><p class="text-[10px] text-muted">ยืนยัน 4 ขั้น</p></div>
+              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#B35C16]">${p.counts.gateRows}</b><p class="text-[10px] text-muted">ป้อมยาม</p></div>
+              <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#7A5EC2]">${p.counts.pickupRows}</b><p class="text-[10px] text-muted">ผู้มารับ</p></div>
+            </div>
+
+            <!-- เตือนรหัสนักเรียนที่จับคู่ไม่เจอ -->
+            ${p.unmatchedStudents.length ? `
+              <div class="rounded-2xl bg-rose-50/85 border border-rose-200 overflow-hidden">
+                <button type="button" onclick="APP._attImportOpen.stu=!APP._attImportOpen.stu;APP.renderAttendanceExcelImportSheet();" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                  <span class="font-bold text-rose-900">รหัสนักเรียนที่ไม่พบใน StudentData (${p.unmatchedStudents.length} รหัส)</span>
+                  <span class="text-rose-800 font-bold text-[11px]">${op.stu ? 'ซ่อน ▲' : 'ดูรายชื่อ ▼'}</span>
+                </button>
+                ${op.stu ? `
+                  <div class="px-3.5 pb-3 pt-1 border-t border-rose-200/70 max-h-40 overflow-y-auto space-y-1 text-[11px] text-rose-950">
+                    <p class="text-[10.5px] text-rose-800 mb-1">อาจเป็นนักเรียนที่ย้ายออกแล้ว ระบบยังนำเข้าประวัติย้อนหลังให้ตามรหัสเดิมได้ค่ะ</p>
+                    ${p.unmatchedStudents.map(u => `<p>• <b class="tnums">${esc(u.sid)}</b> ${esc(u.name)} (${esc(u.dormRaw)}) · พบ ${u.count} แถว [${esc(u.sheets.join(', '))}]</p>`).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">รหัสนักเรียนทุกรายการจับคู่กับ StudentData ได้ครบ ✓</p>'}
+
+            <!-- เตือนอีเมลครูที่จับคู่ไม่เจอ + เลือกจับคู่ชื่อครู -->
+            ${p.unmatchedEmails.length ? `
+              <div class="rounded-2xl bg-amber-50/90 border border-amber-200 overflow-hidden">
+                <button type="button" onclick="APP._attImportOpen.email=!APP._attImportOpen.email;APP.renderAttendanceExcelImportSheet();" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                  <span class="font-bold text-amber-950">อีเมลครูที่ไม่พบในระบบ (${p.unmatchedEmails.length} อีเมล)</span>
+                  <span class="text-amber-900 font-bold text-[11px]">${op.email ? 'ซ่อน ▲' : 'จับคู่ชื่อ ▼'}</span>
+                </button>
+                ${op.email ? `
+                  <div class="px-3.5 pb-3 pt-1.5 border-t border-amber-200/70 space-y-2 text-[11px]">
+                    <p class="text-amber-900">เลือกชื่อครูที่จะใช้แสดงแทนอีเมลนี้ (หรือเว้นไว้เพื่อแสดงอีเมลเดิม):</p>
+                    ${p.unmatchedEmails.map(em => `
+                      <div class="p-2.5 rounded-xl bg-white space-y-1">
+                        <div class="flex items-center justify-between gap-2">
+                          <b class="text-ink truncate">${esc(em.email)}</b>
+                          <span class="text-[10.5px] text-muted shrink-0 tnums">${em.count} แถว</span>
+                        </div>
+                        <p class="text-[10px] text-muted">พบใน: ${esc(em.sheets.join(', '))}</p>
+                        <select onchange="APP._attImportPlan.emailOverrides['${esc(em.low)}']=this.value;" class="w-full h-8 bg-[#F2F7FD] rounded-lg px-2 text-xs font-semibold text-ink outline-none">
+                          <option value="">-- คงใช้อีเมลเดิม (${esc(em.email)}) --</option>
+                          ${staffOpts.map(nm => `<option value="${esc(nm)}" ${p.emailOverrides[em.low]===nm?'selected':''}>${esc(nm)}</option>`).join('')}
+                        </select>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">อีเมลครูผู้บันทึก/ผู้ยืนยันจับคู่ได้ครบทุกอีเมล ✓</p>'}
+
+            <!-- เช็คข้อมูลผิดปกติ (แสดงให้ตรวจครบทุกหมวด ไม่ตัดแถวทิ้ง) -->
+            <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
+              <div class="flex items-center justify-between gap-2">
+                <p class="font-bold text-ink">เช็คข้อมูลผิดปกติ (${totalAnom} รายการ)</p>
+                <span class="text-[10.5px] text-muted">แสดงให้ตรวจสอบทั้งหมด (ไม่ตัดแถวทิ้ง)</span>
+              </div>
+              ${totalAnom > 0 ? `
+                ${renderAnomGroup('gate', 'เวลาป้อมยามผิดปกติ / รหัสซ้อน', p.anomalies.gate, 'bg-amber-100 text-amber-900')}
+                ${renderAnomGroup('temp', 'อุณหภูมิต่ำผิดปกติ / มีไข้', p.anomalies.temp, 'bg-rose-100 text-rose-800')}
+                ${renderAnomGroup('status', 'สถานะรับ–ส่งขัดแย้ง / ไม่ครบคู่', p.anomalies.status, 'bg-sky-100 text-sky-900')}
+              ` : '<p class="text-emerald-700 font-semibold">ไม่พบข้อมูลผิดปกติในไฟล์นี้ ✓</p>'}
+            </div>
+
+            <!-- ตัวเลือกการนำเข้า -->
+            <div class="p-3.5 rounded-2xl bg-white border border-line/80 space-y-2.5">
+              <p class="font-bold text-ink">เลือกแท็บที่จะนำเข้า</p>
+              <div class="grid grid-cols-2 gap-1.5">
+                <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importDaily?'checked':''} ${p.counts.dailyRows?'':'disabled'} onchange="APP._attImportPlan.opts.importDaily=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>เช็คชื่อรายวัน (${p.counts.dormDays} หอ×วัน)</span></label>
+                <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importConfirm?'checked':''} ${p.counts.confirmRows?'':'disabled'} onchange="APP._attImportPlan.opts.importConfirm=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ยืนยัน 4 ขั้น (${p.counts.confirmRows})</span></label>
+                <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importGate?'checked':''} ${p.counts.gateRows?'':'disabled'} onchange="APP._attImportPlan.opts.importGate=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ป้อมยาม (${p.counts.gateDays} วัน)</span></label>
+                <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importPickup?'checked':''} ${p.counts.pickupRows?'':'disabled'} onchange="APP._attImportPlan.opts.importPickup=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ผู้มารับ (${p.counts.pickupRows})</span></label>
+              </div>
+
+              <div class="pt-1 space-y-1.5">
+                <p class="font-bold text-ink">โหมดการเขียนข้อมูลลงฐานข้อมูล</p>
+                <div class="grid grid-cols-2 gap-1.5">
+                  <button type="button" onclick="APP._attImportPlan.opts.mergeMode='safe';APP.renderAttendanceExcelImportSheet();" class="p-2 rounded-xl text-left border transition ${o.mergeMode==='safe'?'bg-[#E6F1F4] border-[#3F8897] font-bold text-[#203A3C]':'bg-[#F2F7FD] border-transparent text-muted'}">เติมเฉพาะวันที่ยังว่าง<br/><span class="text-[10px] font-normal">ไม่ทับข้อมูลที่มีในแอปแล้ว</span></button>
+                  <button type="button" onclick="APP._attImportPlan.opts.mergeMode='overwrite';APP.renderAttendanceExcelImportSheet();" class="p-2 rounded-xl text-left border transition ${o.mergeMode==='overwrite'?'bg-amber-50 border-amber-400 font-bold text-amber-950':'bg-[#F2F7FD] border-transparent text-muted'}">เขียนทับเฉพาะวันที่ในไฟล์<br/><span class="text-[10px] font-normal">อัปเดตข้อมูลวันนั้นให้ตรงไฟล์</span></button>
+                </div>
+              </div>
+
+              <label class="flex items-start gap-2 pt-1 cursor-pointer">
+                <input type="checkbox" ${o.updateRollup?'checked':''} onchange="APP._attImportPlan.opts.updateRollup=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+                <span>คำนวณตารางเช็คชื่อรายเดือน A4 (<code>monthlyRollup</code>) ให้อัตโนมัติ</span>
+              </label>
+              <label class="flex items-start gap-2 cursor-pointer text-amber-950">
+                <input type="checkbox" ${o.updateCurrentStatus?'checked':''} onchange="APP._attImportPlan.opts.updateCurrentStatus=this.checked;" class="w-4 h-4 mt-0.5 accent-amber-600 shrink-0" />
+                <span><b>อัปเดตสถานะปัจจุบันของหอ (<code>dormCurrentStatus</code>)</b> จากวันล่าสุดในไฟล์ (${formatThaiDate(p.maxDate)}) — <i>ปิดไว้เป็นค่าเริ่มต้นเพื่อไม่ทับงานหน้างานวันนี้</i></span>
+              </label>
+            </div>
+          </div>
+
+          <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb flex gap-2">
+            <button type="button" onclick="APP.closeSheet(true)" class="plp-btn plp-btn-secondary flex-1">ยกเลิก</button>
+            <button type="button" onclick="APP.commitAttendanceExcelImport(this)" class="plp-btn plp-btn-primary flex-[1.6]">ยืนยันนำเข้าข้อมูล</button>
+          </div>
+        `, false, true, false);
+      },
+
+      async commitAttendanceExcelImport(btnEl) {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const o = p.opts;
+        if (!o.importDaily && !o.importConfirm && !o.importGate && !o.importPickup) {
+          return this.toast('กรุณาติ๊กเลือกอย่างน้อย 1 แท็บก่อนนำเข้าค่ะ', 'error');
+        }
+
+        this.showLoadingOverlay('กำลังนำเข้าประวัติเช็คชื่อเข้าสู่ระบบ', 'กรุณารอสักครู่ อย่าเพิ่งปิดหน้านี้...');
+        this.syncBusy = true;
+        let writtenDormDays = 0, skippedDormDays = 0, writtenDutyDays = 0, writtenGateDays = 0;
+
+        try {
+          const feverTh = Number(this.getCfg().feverThreshold) || 37.5;
+          const isSafe = o.mergeMode === 'safe';
+
+          // 1) เขียนข้อมูลหอนอนรายวัน (เช็คชื่อรายวัน + ยืนยันส่งเช้า/รับเย็น + ผู้มารับ)
+          if (o.importDaily || o.importConfirm || o.importPickup) {
+            const latestByDorm = {};
+            for (const item of p.dormDays) {
+              const dateKey = `${item.date}_${item.dormId}`;
+              const existingPub = await FB.getDocOnce(['dailyDormPublic', dateKey]).catch(() => null);
+              if (isSafe && existingPub && (existingPub.confirmedMorning || existingPub.confirmedEvening || Object.keys(existingPub.statuses || {}).length > 0)) {
+                skippedDormDays++;
+                continue;
+              }
+
+              const dormStudents = p.studentsByDorm[item.dormId] || [];
+              const mergedStatuses = { ...(existingPub?.statuses || {}), ...(o.importDaily ? item.statuses : {}) };
+              const mergedMTemps = { ...(existingPub?.morningTemps || {}), ...(o.importDaily ? item.morningTemps : {}) };
+              const mergedETemps = { ...(existingPub?.eveningTemps || {}), ...(o.importDaily ? item.eveningTemps : {}) };
+              const mergedMoods = { ...(existingPub?.morningMoods || {}), ...(o.importDaily ? item.morningMoods : {}) };
+
+              // รวม inOutLogs แบบไม่ซ้ำด้วย id คงที่
+              const logMap = new Map();
+              (existingPub?.inOutLogs || []).forEach(lg => { if (lg?.id) logMap.set(lg.id, lg); });
+              if (o.importDaily || o.importPickup) {
+                item.inOutByKey.forEach((lg, lid) => {
+                  const recBy = this.resolveImportStaffDisplay(lg.recordedByRaw, p);
+                  const cleanLg = { ...lg, recordedBy: recBy };
+                  delete cleanLg.recordedByRaw;
+                  logMap.set(lid, cleanLg);
+                });
+              }
+              const mergedLogs = Array.from(logMap.values()).sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+
+              // คำนวณยอด counts
+              const stuIds = new Set([...dormStudents.map(s => s.id), ...Object.keys(mergedStatuses)]);
+              let total = stuIds.size, inSchool = 0, sick = 0, hospital = 0, atHome = 0, fever = 0;
+              stuIds.forEach(sid => {
+                const stCode = mergedStatuses[sid] || 'IN_SCHOOL';
+                const mt = parseFloat(mergedMTemps[sid]);
+                const et = parseFloat(mergedETemps[sid]);
+                if ((!isNaN(mt) && mt >= feverTh) || (!isNaN(et) && et >= feverTh)) fever++;
+                if (stCode === 'AT_HOME') atHome++;
+                else if (stCode === 'HOSPITAL') hospital++;
+                else if (stCode === 'INFIRMARY') sick++;
+                else inSchool++;
+              });
+              const counts = { total, inSchool, sick, hospital, atHome, fever };
+
+              const mBy = o.importConfirm && item.confirmedMorningByRaw ? this.resolveImportStaffDisplay(item.confirmedMorningByRaw, p) : (existingPub?.confirmedMorningBy || '');
+              const eBy = o.importConfirm && item.confirmedEveningByRaw ? this.resolveImportStaffDisplay(item.confirmedEveningByRaw, p) : (existingPub?.confirmedEveningBy || '');
+              const confM = o.importConfirm ? (item.confirmedMorning || Boolean(existingPub?.confirmedMorning)) : Boolean(existingPub?.confirmedMorning);
+              const confMAt = o.importConfirm && item.confirmedAt ? item.confirmedAt : (existingPub?.confirmedAt || '');
+              const confE = o.importConfirm ? (item.confirmedEvening || Boolean(existingPub?.confirmedEvening)) : Boolean(existingPub?.confirmedEvening);
+              const confEAt = o.importConfirm && item.confirmedEveningAt ? item.confirmedEveningAt : (existingPub?.confirmedEveningAt || '');
+
+              const stepChecksResolved = {};
+              Object.entries(item.stepChecks || {}).forEach(([sid, sc]) => {
+                stepChecksResolved[sid] = {
+                  sendMorning: sc.sendMorning,
+                  recvMorning: sc.recvMorning,
+                  sendEvening: sc.sendEvening,
+                  recvEvening: sc.recvEvening,
+                  recordedBy: this.resolveImportStaffDisplay(sc.recordedByRaw, p),
+                  recordedAt: sc.recordedAt
+                };
+              });
+
+              const pubPatch = {
+                date: item.date,
+                dormId: item.dormId,
+                statuses: mergedStatuses,
+                morningTemps: mergedMTemps,
+                eveningTemps: mergedETemps,
+                morningMoods: mergedMoods,
+                inOutLogs: mergedLogs,
+                counts,
+                confirmedMorning: confM,
+                confirmedAt: confMAt,
+                confirmedMorningBy: mBy,
+                confirmedEvening: confE,
+                confirmedEveningAt: confEAt,
+                confirmedEveningBy: eBy,
+                importStepChecks: stepChecksResolved,
+                ...(confM ? { morningSnapshot: { statuses: mergedStatuses, counts, total, at: confMAt, by: mBy } } : {}),
+                ...(confE ? { eveningSnapshot: { statuses: mergedStatuses, counts, total, at: confEAt, by: eBy } } : {})
+              };
+
+              await FB.saveDocMerge(['dailyDormPublic', dateKey], pubPatch);
+              if (Object.keys(mergedETemps).length) {
+                await FB.saveDocMerge(['dailyDormPrivate', dateKey], {
+                  date: item.date,
+                  dormId: item.dormId,
+                  eveningTemps: mergedETemps
+                });
+              }
+
+              await updateDailySummaryDorm(item.date, item.dormId, {
+                confirmed: confM,
+                confirmedAt: confMAt,
+                confirmedBy: mBy,
+                confirmedEvening: confE,
+                confirmedEveningAt: confEAt,
+                confirmedEveningBy: eBy,
+                total, inSchool, sick, hospital, atHome, fever
+              }).catch(() => {});
+
+              if (o.updateRollup && dormStudents.length) {
+                await updateMonthlyRollupDay(item.date, item.dormId, dormStudents, mergedStatuses, mergedMTemps, feverTh).catch(() => {});
+              }
+
+              if (!latestByDorm[item.dormId] || item.date > latestByDorm[item.dormId].date) {
+                latestByDorm[item.dormId] = { date: item.date, statuses: mergedStatuses };
+              }
+              writtenDormDays++;
+            }
+
+            if (o.updateCurrentStatus) {
+              for (const [dId, info] of Object.entries(latestByDorm)) {
+                await FB.saveDocMerge(['dormCurrentStatus', dId], {
+                  dormId: dId,
+                  initialized: true,
+                  statuses: info.statuses
+                }).catch(() => {});
+              }
+            }
+          }
+
+          // 2) เขียนข้อมูลครูเวรรับเช้า / ส่งเย็น (dailyDuty + dailySummary.dutyHandover)
+          if (o.importConfirm) {
+            for (const dItem of p.dutyDays) {
+              const exDuty = isSafe ? await FB.getDocOnce(['dailyDuty', dItem.date]).catch(() => null) : null;
+              const patchM = {};
+              const patchE = {};
+              Object.entries(dItem.morning || {}).forEach(([dId, r]) => {
+                if (isSafe && exDuty?.morning?.[dId]?.done) return;
+                const disp = this.resolveImportStaffDisplay(r.actorRaw, p);
+                patchM[dId] = { done: true, time: r.time, actorName: disp, actorEmail: r.actorRaw, subFor: '', displayBy: disp };
+              });
+              Object.entries(dItem.evening || {}).forEach(([dId, r]) => {
+                if (isSafe && exDuty?.evening?.[dId]?.done) return;
+                const disp = this.resolveImportStaffDisplay(r.actorRaw, p);
+                patchE[dId] = { done: true, time: r.time, actorName: disp, actorEmail: r.actorRaw, subFor: '', displayBy: disp };
+              });
+              if (Object.keys(patchM).length || Object.keys(patchE).length) {
+                const dutyPatch = { date: dItem.date };
+                if (Object.keys(patchM).length) dutyPatch.morning = patchM;
+                if (Object.keys(patchE).length) dutyPatch.evening = patchE;
+                await FB.saveDocMerge(['dailyDuty', dItem.date], dutyPatch);
+                await FB.saveDocMerge(['dailySummary', dItem.date], {
+                  date: dItem.date,
+                  dutyHandover: dutyPatch
+                }).catch(() => {});
+                writtenDutyDays++;
+              }
+            }
+          }
+
+          // 3) เขียนข้อมูลป้อมยาม (dailyGate)
+          if (o.importGate) {
+            for (const gItem of p.gateDays) {
+              const exGate = isSafe ? await FB.getDocOnce(['dailyGate', gItem.date]).catch(() => null) : null;
+              const recPatch = {};
+              Object.entries(gItem.records || {}).forEach(([sid, r]) => {
+                if (isSafe && exGate?.records?.[sid]?.status) return;
+                const disp = this.resolveImportStaffDisplay(r.actorRaw, p);
+                recPatch[sid] = {
+                  status: r.status,
+                  arrivedAt: r.arrivedAt,
+                  departedAt: r.departedAt,
+                  isLate: Boolean(r.isLate),
+                  arrivedBy: r.arrivedAt ? disp : '',
+                  departedBy: r.departedAt ? disp : '',
+                  updatedBy: disp,
+                  note: r.note || ''
+                };
+              });
+              if (Object.keys(recPatch).length) {
+                await FB.saveDocMerge(['dailyGate', gItem.date], {
+                  date: gItem.date,
+                  records: recPatch
+                });
+                writtenGateDays++;
+              }
+            }
+          }
+
+          await FB.logAudit(`นำเข้าไฟล์เช็คชื่อ Excel (${p.fileName}): หอนอน ${writtenDormDays} หอ×วัน (ข้าม ${skippedDormDays}), เวร ${writtenDutyDays} วัน, ป้อมยาม ${writtenGateDays} วัน`);
+          this.closeSheet(true);
+          this._attImportPlan = null;
+          this.toast(`นำเข้าเรียบร้อย! หอนอน ${writtenDormDays} หอ×วัน · เวร ${writtenDutyDays} วัน · ป้อมยาม ${writtenGateDays} วัน`, 'success');
+        } catch (err) {
+          this.toast(`นำเข้าไม่สำเร็จ: ${err.message}`, 'error');
+        } finally {
+          this.syncBusy = false;
+          this.hideLoadingOverlay();
+          this.render();
+        }
+      },
+
       openApproveRequestSheet(reqId) {
         const req = this.profileRequests.find(r => r.id === reqId);
         if (!req) return;
@@ -4666,6 +5636,15 @@
                       <p class="font-semibold text-rose-950">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ (แอป ↔ ชีต)</p>
                       <p class="text-muted leading-snug">เทียบเคสเรือนพยาบาล ทะเบียนในแอป และแท็บ <code>PathogenLogs</code> ในชีต ล้างรายการค้างและซิงก์ให้ตรงกันทั้งหมด (รวมรายการเก่าที่คัดด้วย Gemini)</p>
                       <button onclick="APP.previewPathogenDataRepair()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-rose-600 text-white font-display font-bold text-xs">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ</button>
+                    </div>
+
+                    <div class="p-3 rounded-2xl bg-white space-y-2">
+                      <p class="font-semibold text-indigo-950">นำเข้าประวัติเช็คชื่อจากไฟล์ Excel (.xlsx)</p>
+                      <p class="text-muted leading-snug">รองรับไฟล์สำรอง 4 แท็บ (<code>เช็คชื่อรายวัน</code> · <code>ยืนยันแต่ละขั้น</code> · <code>ป้อมยาม</code> · <code>ผู้มารับ</code>) ตรวจจับรหัสนักเรียน/อีเมลครูที่จับคู่ไม่เจอ และเช็คข้อมูลผิดปกติก่อนนำเข้า</p>
+                      <label class="w-full h-10 rounded-xl bg-indigo-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${this.syncBusy?'opacity-50 pointer-events-none':''}">
+                        <i data-lucide="file-up" class="w-4 h-4"></i> เลือกไฟล์ Excel เช็คชื่อ (.xlsx)
+                        <input type="file" accept=".xlsx,.xls" onchange="APP.handleAttendanceExcelFile(this.files[0]);this.value='';" class="hidden" />
+                      </label>
                     </div>
                   </div>
                 ` : ''}

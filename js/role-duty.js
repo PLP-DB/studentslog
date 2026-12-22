@@ -666,6 +666,17 @@ export const DutyRole = {
                         ${stCode === 'ABSENT' ? '<span class="plp-badge plp-badge-red !py-0.5 !px-2 text-[10px]">ขาด/ลา</span>' : ''}
                         ${r.temp ? `<span class="plp-badge ${isFever ? 'plp-badge-red' : 'plp-badge-neutral'} !py-0.5 !px-2 text-[10px]">${esc(r.temp)}°C</span>` : ''}
                       </div>
+                      ${(() => {
+                        const stamps = [];
+                        if (r.arrivedBy && r.departedBy && r.arrivedBy === r.departedBy) {
+                          stamps.push(`บันทึกโดย ${r.arrivedBy}`);
+                        } else {
+                          if (r.arrivedBy) stamps.push(`เข้า: ${r.arrivedBy}`);
+                          if (r.departedBy) stamps.push(`ออก: ${r.departedBy}`);
+                        }
+                        if (!stamps.length && r.updatedBy) stamps.push(`บันทึกโดย ${r.updatedBy}`);
+                        return stamps.length ? `<p class="text-[10.5px] text-muted/90 mt-0.5 truncate">${esc(stamps.join(' · '))}</p>` : '';
+                      })()}
                       ${r.note ? `<p class="text-[11px] text-muted mt-0.5 leading-snug">${esc(r.note)}</p>` : ''}
                     </div>
                   </button>
@@ -749,6 +760,13 @@ export const DutyRole = {
         <button type="button" onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+        ${(r.arrivedBy || r.departedBy || r.updatedBy) ? `
+          <div class="px-3 py-2 rounded-2xl bg-[#F2F7FD] text-[11px] text-muted space-y-0.5">
+            ${r.arrivedBy ? `<p>บันทึกเวลาเข้าโดย: <b class="text-ink">${esc(r.arrivedBy)}</b></p>` : ''}
+            ${r.departedBy ? `<p>บันทึกเวลากลับโดย: <b class="text-ink">${esc(r.departedBy)}</b></p>` : ''}
+            ${(!r.arrivedBy && !r.departedBy && r.updatedBy) ? `<p>บันทึกล่าสุดโดย: <b class="text-ink">${esc(r.updatedBy)}</b></p>` : ''}
+          </div>
+        ` : ''}
         <div class="grid grid-cols-3 gap-1.5">
           ${[['ARRIVED','มาเรียน'],['DEPARTED','รับกลับแล้ว'],['ABSENT','ขาด/ลา']].map(([k, lbl]) => `
             <button type="button" ${editable ? '' : 'disabled'} data-gate-st="${k}" onclick="window.ROLE_DUTY.setGateDraftStatusDom('${k}')" class="h-10 rounded-2xl font-bold transition ${(d.status===k || (k==='ARRIVED' && d.status==='LATE')) ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${lbl}</button>
@@ -838,6 +856,14 @@ export const DutyRole = {
       const team = resolveDailyDutyTeam(this.app.roster, this.dateISO, nowHHMM(), this.app.getCfg());
       const actor = this.getActorInfo(team);
 
+      const prevRec = this.gateDoc?.records?.[d.sid] || {};
+      const nextArrBy = d.arrivedAt
+        ? ((prevRec.arrivedAt === d.arrivedAt && prevRec.arrivedBy) ? prevRec.arrivedBy : actor.displayBy)
+        : '';
+      const nextDepBy = d.departedAt
+        ? ((prevRec.departedAt === d.departedAt && prevRec.departedBy) ? prevRec.departedBy : actor.displayBy)
+        : '';
+
       await FB.saveDocMerge(['dailyGate', this.dateISO], {
         date: this.dateISO,
         records: {
@@ -845,6 +871,8 @@ export const DutyRole = {
             status: finalStatus,
             arrivedAt: d.arrivedAt || '',
             departedAt: d.departedAt || '',
+            arrivedBy: nextArrBy,
+            departedBy: nextDepBy,
             isLate,
             temp: String(d.temp || '').trim(),
             note: String(d.note || '').trim(),
@@ -968,6 +996,11 @@ export const DutyRole = {
                             ${e.sportType ? `<span class="text-[11px] text-[#3F8897] font-semibold">${esc(e.sportType)}</span>` : ''}
                             <span class="plp-badge ${badge.cls} !py-0.5 !px-2 text-[10px] tnums">${badge.txt}</span>
                           </div>
+                          ${(e.sentBy || e.dormConfirmedBy) ? `
+                            <p class="text-[10.5px] text-muted mt-0.5 truncate">
+                              ${e.sentBy ? `ส่งโดย ${esc(e.sentBy)}` : ''}${e.sentBy && e.dormConfirmedBy ? ' · ' : ''}${e.dormConfirmedBy ? `หอรับโดย ${esc(e.dormConfirmedBy)}` : ''}
+                            </p>
+                          ` : ''}
                         </div>
                         ${editable && !e.dormConfirmed ? `
                           <button type="button" onclick="window.ROLE_DUTY.removeSportEntry('${esc(e.id)}')" class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-muted hover:text-rose-600 flex items-center justify-center shrink-0" title="ลบออก">×</button>

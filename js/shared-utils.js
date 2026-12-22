@@ -79,11 +79,11 @@ export function getSurveillanceConfig(cfg) {
 }
 
 export const MOOD_CRITERIA = [
-  { key: 'ปกติ', desc: 'ยิ้มแย้ม ทำกิจวัตรประจำวันเองได้ สื่อสารและตอบสนองตามปกติ', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  { key: 'สดชื่น', desc: 'ตื่นมาแจ่มใส กระปรี้กระเปร่า พร้อมทำกิจวัตรและพูดคุยร่าเริง', badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200' },
+  { key: 'ปกติ', desc: 'ทำกิจวัตรประจำวันได้ตามปกติ สื่อสารโต้ตอบได้', badgeCls: 'bg-sky-50 text-sky-800 border-sky-200' },
   { key: 'อ่อนเพลีย', desc: 'ลุกช้า เดินช้า หาวบ่อย ฟุบหลับ หรือดูไม่มีแรง', badgeCls: 'bg-amber-50 text-amber-800 border-amber-200' },
-  { key: 'หงุดหงิด', desc: 'สีหน้าบึ้งตึง โวยวาย ไม่ยอมทำตามคำสั่ง หรือมีท่าทีต่อต้าน', badgeCls: 'bg-rose-50 text-rose-800 border-rose-200' },
-  { key: 'มึนงง', desc: 'เหม่อลอย ตอบสนองช้า สับสนขั้นตอนกิจวัตร (พบบ่อยเมื่อปรับยาหรือนอนน้อย)', badgeCls: 'bg-purple-50 text-purple-800 border-purple-200' },
-  { key: 'เศร้าซึม', desc: 'เงียบผิดปกติ แยกตัว ไม่สบตา หรือร้องไห้', badgeCls: 'bg-sky-50 text-sky-800 border-sky-200' }
+  { key: 'หงุดหงิด', desc: 'ฉุนเฉียวง่าย ร้องโวยวาย หรือต่อต้านเมื่อปลุกให้ทำกิจวัตร', badgeCls: 'bg-rose-50 text-rose-800 border-rose-200' },
+  { key: 'มึนงง', desc: 'ตอบสนองช้า สับสน ทรงตัวไม่มั่นคง หรือดูง่วงซึมจากยา', badgeCls: 'bg-purple-50 text-purple-800 border-purple-200' }
 ];
 
 export const FEVER_CARE_ACTIONS = [

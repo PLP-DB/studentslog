@@ -41,6 +41,7 @@ const BELONGING_KEYS = [
   { key: 'items', label: 'ของใช้ส่วนตัว' }
 ];
 const REPAIR_CATS = ['ไฟฟ้า/พัดลม', 'ประปา/ห้องน้ำ', 'ประตู/หน้าต่าง/มุ้งลวด', 'เตียง/ตู้/ครุภัณฑ์', 'อื่นๆ'];
+const PICKUP_RELATIONS = ['พ่อ', 'แม่', 'ญาติ', 'อื่นๆ'];
 const SEND_HOME_REASONS = [
   'ผู้ปกครองประสงค์รับกลับไปดูแลที่บ้าน',
   'ผู้ปกครองรับกลับไปพบแพทย์',
@@ -153,6 +154,7 @@ export const DormRole = {
   yesterdayPubDoc: null,
   yesterdayPrivDoc: null,
   sportDoc: null,
+  dutyDoc: null,
   sleepDoc: null,
   idCardBookDoc: null,
   infirmaryAlerts: [],
@@ -164,6 +166,16 @@ export const DormRole = {
   baselineDraft: null,
   reReportNotice: { morning: false, evening: false },
   _reReportTimer: null,
+
+  getDormActorDisplay() {
+    const p = this.app?.profile || {};
+    const name = String(p.name || p.email || 'ครูหอนอน').trim();
+    const sub = isSubDormActive(p.subDorm, this.dateISO) && p.subDorm.dormId === this.dormId ? p.subDorm : null;
+    if (sub) {
+      return sub.replacingName ? `${name} (แทน ${sub.replacingName})` : `${name} (นอนหอแทน)`;
+    }
+    return name;
+  },
 
   getAutoPeriodNow() {
     const hh = nowHHMM();
@@ -292,6 +304,11 @@ export const DormRole = {
       this.app.scheduleRender();
     }));
 
+    addDaily(FB.watchDoc(['dailyDuty', this.dateISO], (data) => {
+      this.dutyDoc = data || { date: this.dateISO, morning: {}, evening: {} };
+      this.app.scheduleRender();
+    }));
+
     addDaily(FB.watchDoc(['sleepLogs', weekKey], (data) => {
       this.sleepDoc = data;
       this.app.scheduleRender();
@@ -349,8 +366,10 @@ export const DormRole = {
     this.draftPub = {
       confirmedMorning: Boolean(p.confirmedMorning),
       confirmedAt: p.confirmedAt || '',
+      confirmedMorningBy: p.confirmedMorningBy || p.morningSnapshot?.by || '',
       confirmedEvening: Boolean(p.confirmedEvening),
       confirmedEveningAt: p.confirmedEveningAt || '',
+      confirmedEveningBy: p.confirmedEveningBy || p.eveningSnapshot?.by || '',
       statuses: baseStatuses,
       morningTemps: { ...(p.morningTemps || {}) },
       morningMoods: { ...(p.morningMoods || {}) },
@@ -591,6 +610,13 @@ export const DormRole = {
             <span class="text-muted">สถานะวันนี้</span>
             <b class="text-[#3F8897] text-right">${esc(statusTextMap[status] || '-')}</b>
           </div>
+          ${(rec.sentBy || rec.nurseReceivedBy || rec.returnedBy) ? `
+            <div class="pt-1 border-t border-line/60 text-[11px] text-muted space-y-0.5">
+              ${rec.sentBy ? `<p>ครูหอผู้ส่ง: <b class="text-ink">${esc(rec.sentBy)}</b> (${esc(rec.sentAt || '-')} น.)</p>` : ''}
+              ${rec.nurseReceivedBy ? `<p>พยาบาลผู้รับ: <b class="text-ink">${esc(rec.nurseReceivedBy)}</b> (${esc(rec.nurseReceivedAt || '-')} น.)</p>` : ''}
+              ${rec.returnedBy ? `<p>ครูหอผู้รับคืน: <b class="text-ink">${esc(rec.returnedBy)}</b> (${esc(rec.returnedAt || '-')} น.)</p>` : ''}
+            </div>
+          ` : ''}
           ${rec.sentNote ? `<p class="text-[11px] text-muted">โน้ตตอนส่ง: ${esc(rec.sentNote)}</p>` : ''}
           ${rec.nurseNote ? `<p class="text-[11px] text-[#3F8897] font-semibold">โน้ตพยาบาล: ${esc(rec.nurseNote)}</p>` : ''}
           ${rec.returnNote ? `<p class="text-[11px] text-emerald-800">โน้ตตอนรับคืน: ${esc(rec.returnNote)}</p>` : ''}
@@ -1551,9 +1577,11 @@ export const DormRole = {
     const counts = this.computeCounts();
     const now = nowHHMM();
 
+    const actorDisplay = this.getDormActorDisplay();
     if (confirmMorning) {
       this.draftPub.confirmedMorning = true;
       this.draftPub.confirmedAt = this.draftPub.confirmedAt || now;
+      this.draftPub.confirmedMorningBy = actorDisplay;
       const snapStatuses = this.draftPub.morningSnapshot?.statuses
         ? { ...this.draftPub.morningSnapshot.statuses }
         : { ...this.draftPub.statuses };
@@ -1561,18 +1589,21 @@ export const DormRole = {
         statuses: snapStatuses,
         counts: this.computeCountsFromStatuses(snapStatuses, this.draftPub.morningTemps),
         total: this.students.length,
-        at: this.draftPub.confirmedAt
+        at: this.draftPub.confirmedAt,
+        by: actorDisplay
       };
       this.reReportNotice.morning = false;
     }
     if (confirmEvening) {
       this.draftPub.confirmedEvening = true;
       this.draftPub.confirmedEveningAt = this.draftPub.confirmedEveningAt || now;
+      this.draftPub.confirmedEveningBy = actorDisplay;
       this.draftPub.eveningSnapshot = {
         statuses: { ...this.draftPub.statuses },
         counts: this.computeCountsFromStatuses(this.draftPub.statuses, this.draftPub.eveningTemps),
         total: this.students.length,
-        at: this.draftPub.confirmedEveningAt
+        at: this.draftPub.confirmedEveningAt,
+        by: actorDisplay
       };
       this.reReportNotice.evening = false;
     }
@@ -1632,6 +1663,10 @@ export const DormRole = {
       await updateDailySummaryDorm(this.dateISO, this.dormId, {
         confirmed: Boolean(this.draftPub.confirmedMorning),
         confirmedAt: this.draftPub.confirmedAt || now,
+        confirmedBy: this.draftPub.confirmedMorningBy || '',
+        confirmedEvening: Boolean(this.draftPub.confirmedEvening),
+        confirmedEveningAt: this.draftPub.confirmedEveningAt || '',
+        confirmedEveningBy: this.draftPub.confirmedEveningBy || '',
         total: counts.total,
         inSchool: counts.inSchool,
         sick: counts.sick,
@@ -1860,6 +1895,10 @@ export const DormRole = {
             <span>${formatThaiDate(this.dateISO, true)}</span>
           </div>
           <h2 class="font-hero text-[24px] font-bold leading-snug text-[#203A3C]">${heroTheme.title}</h2>
+          ${(() => {
+            const byName = isMorning ? this.draftPub.confirmedMorningBy : (!isNoon ? this.draftPub.confirmedEveningBy : '');
+            return (done && byName) ? `<p class="text-[11.5px] font-semibold text-[#203A3C]/80 truncate">ยืนยันโดย ${esc(byName)}</p>` : '';
+          })()}
           <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-semibold tnums text-[#203A3C]/85">
             <span>อยู่หอ ${counts.inSchool}/${counts.total}</span>
             <span>·</span>
@@ -2023,7 +2062,7 @@ export const DormRole = {
       ? [
           { step: 1, title: 'ยอดนักเรียน & ยามื้อเช้า', sub: `อยู่หอ ${mCounts.inSchool}/${mCounts.total} · ยา ${mMedsDone}/${mMeds.length}`, done: morningLockedDone || (this.attConfirmedMorning && (mMeds.length === 0 || mMedsDone === mMeds.length)) },
           { step: 2, title: 'ไข้ · อารมณ์ · การนอน', sub: `วัดไข้ ${mTempsFilled}/${presentStudents.length}${mCounts.fever ? ` · มีไข้ ${mCounts.fever}` : ''}`, done: morningLockedDone || (presentStudents.length > 0 && mTempsFilled === presentStudents.length) },
-          { step: 3, title: 'แม่บ้านเช้า & ส่งยอด', sub: morningLockedDone ? `ยืนยันแล้ว (${this.draftPub.confirmedAt} น.)` : (this.draftPriv.hk?.morning ? `แม่บ้าน: ${this.draftPriv.hk.morning}` : 'รอยืนยันส่งยอดเช้า'), done: morningLockedDone }
+          { step: 3, title: 'แม่บ้านเช้า & ส่งยอด', sub: morningLockedDone ? `ยืนยันแล้ว ${this.draftPub.confirmedAt || '-'} น.${this.draftPub.confirmedMorningBy ? ` · ${this.draftPub.confirmedMorningBy}` : ''}` : (this.draftPriv.hk?.morning ? `แม่บ้าน: ${this.draftPriv.hk.morning}` : 'รอยืนยันส่งยอดเช้า'), done: morningLockedDone }
         ]
       : this.period === 'noon'
         ? [
@@ -2034,7 +2073,7 @@ export const DormRole = {
             return [
               { step: 1, title: 'ยอดกลับหอ & ยาเย็น/ก่อนนอน', sub: `ยาเย็น ${eMedsDone}/${eMeds.length} · ก่อนนอน ${bMedsDone}/${bMeds.length}`, done: eveningLockedDone || (this.attConfirmedEvening && (eMedsDone === eMeds.length) && (bMedsDone === bMeds.length)) },
               { step: 2, title: 'ไข้ · อาการ', sub: `วัดไข้ ${eTempsFilled}/${presentStudents.length}`, done: eveningLockedDone || (presentStudents.length > 0 && eTempsFilled === presentStudents.length) },
-              { step: 3, title: 'แม่บ้านกลางวัน–เย็น & ปิดวัน', sub: eveningLockedDone ? `ยืนยันแล้ว (${this.draftPub.confirmedEveningAt} น.)` : 'รอยืนยันส่งยอดเย็น', done: eveningLockedDone }
+              { step: 3, title: 'แม่บ้านกลางวัน–เย็น & ปิดวัน', sub: eveningLockedDone ? `ยืนยันแล้ว ${this.draftPub.confirmedEveningAt || '-'} น.${this.draftPub.confirmedEveningBy ? ` · ${this.draftPub.confirmedEveningBy}` : ''}` : 'รอยืนยันส่งยอดเย็น', done: eveningLockedDone }
             ];
           })();
 
@@ -2101,6 +2140,26 @@ export const DormRole = {
               </button>
             `).join('')}
           </section>
+
+          ${(() => {
+            const mRec = this.dutyDoc?.morning?.[this.dormId];
+            const eRec = this.dutyDoc?.evening?.[this.dormId];
+            const showBar = this.period !== 'noon';
+            if (!showBar) return '';
+            const isM = this.period === 'morning';
+            const rec = isM ? mRec : eRec;
+            const doneDuty = Boolean(rec?.done);
+            return `
+              <div class="soft-card px-3.5 py-2.5 flex items-center justify-between gap-2 text-[11.5px]">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="w-2 h-2 rounded-full shrink-0 ${doneDuty ? 'bg-[#059669]' : 'bg-slate-300'}"></span>
+                  <span class="font-bold text-ink shrink-0">${isM ? 'ครูเวรรับเช้า' : 'ครูเวรส่งเย็น'}</span>
+                  <span class="text-muted truncate tnums">${doneDuty ? `${esc(rec.time || '-')} น. · ${esc(rec.displayBy || rec.actorName || '-')}` : 'รอครูเวรประจำวันบันทึก'}</span>
+                </div>
+                <span class="plp-badge ${doneDuty ? 'plp-badge-green' : 'plp-badge-neutral'} !py-0.5 !px-2 text-[10px] shrink-0">${doneDuty ? 'เรียบร้อย ✓' : 'รอรับ–ส่ง'}</span>
+              </div>
+            `;
+          })()}
 
           <!-- ช่วงบ่าย–เย็น: ดันการ์ดรับนักเรียนกีฬาเย็นขึ้นมาเด่นทันทีเมื่อครูกีฬาส่งกลับหอ -->
           ${sportDormPending.length ? `
@@ -3230,8 +3289,9 @@ export const DormRole = {
   async confirmSportReturn() {
     if (!this.canEditDate()) return;
     const prevEntries = JSON.parse(JSON.stringify(this.sportDoc?.entries || []));
+    const actorDisplay = this.getDormActorDisplay();
     const entries = prevEntries.map(e =>
-      e.dormId === this.dormId && e.sentToDorm ? { ...e, dormConfirmed: true, dormConfirmedAt: nowHHMM() } : e
+      e.dormId === this.dormId && e.sentToDorm ? { ...e, dormConfirmed: true, dormConfirmedAt: nowHHMM(), dormConfirmedBy: actorDisplay } : e
     );
     await FB.saveDocMerge(['dailySport', this.dateISO], { date: this.dateISO, entries });
     showUndoToast('รับนักเรียนกีฬาเย็นเข้าหอครบแล้ว', async () => {
@@ -3322,6 +3382,11 @@ export const DormRole = {
                         <span class="truncate">${nameHtml}</span>
                       </div>
                       ${lg.reason ? `<p class="text-[11px] text-muted leading-snug mt-0.5">${esc(lg.reason)}</p>` : ''}
+                      ${(lg.pickupRelation || lg.pickupName || lg.recordedBy) ? `
+                        <p class="text-[10.5px] text-muted/90 mt-0.5 truncate">
+                          ${(lg.pickupRelation || lg.pickupName) ? `ผู้มารับ: <b class="text-ink">${esc(lg.pickupRelation || '')}${lg.pickupName ? ` (${esc(lg.pickupName)})` : ''}</b>` : ''}${(lg.pickupRelation || lg.pickupName) && lg.recordedBy ? ' · ' : ''}${lg.recordedBy ? `บันทึกโดย ${esc(lg.recordedBy)}` : ''}
+                        </p>
+                      ` : ''}
                     </div>
                     ${editable ? `<button type="button" onclick="window.ROLE_DORM.confirmDeleteInOutLogSheet('${esc(lg.id)}')" class="w-8 h-8 rounded-xl bg-white text-muted hover:text-rose-600 flex items-center justify-center shrink-0" title="ลบรายการนี้">×</button>` : ''}
                   </div>
@@ -3847,6 +3912,7 @@ export const DormRole = {
         className: st.className || '',
         action: 'IN',
         reason: 'รับกลับเข้าหอนอน',
+        recordedBy: this.getDormActorDisplay(),
         prevStatus,
         prevHomeSince,
         prevHomeReason,
@@ -3901,6 +3967,8 @@ export const DormRole = {
       sid,
       time: nowHHMM(),
       reason: SEND_HOME_REASONS[0],
+      pickupRelation: '',
+      pickupName: '',
       handed: {
         med: st.hasMed ? Boolean(b.med) : true,
         idCard: Boolean(b.idCard),
@@ -3909,6 +3977,16 @@ export const DormRole = {
       }
     };
     this.renderSendHomeSheet(st);
+  },
+
+  setSendHomePickupDom(rel, btnEl) {
+    this.inOutDraft.pickupRelation = this.inOutDraft.pickupRelation === rel ? '' : rel;
+    const cur = this.inOutDraft.pickupRelation;
+    document.querySelectorAll('[data-sh-pickup]').forEach(el => {
+      const on = el.getAttribute('data-sh-pickup') === cur;
+      el.className = `h-9 rounded-2xl text-xs font-bold transition ${on ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}`;
+    });
+    this.app.sheetDirty = true;
   },
 
   setSendHomeReasonDom(r, btnEl) {
@@ -3983,6 +4061,17 @@ export const DormRole = {
             }).join('')}
           </div>
           <input id="inpSendHomeReason" type="text" value="${esc(d.reason)}" oninput="window.ROLE_DORM.inOutDraft.reason=this.value;" placeholder="ระบุเหตุผลเพิ่มเติม..." class="plp-input" />
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="plp-label">ผู้มารับนักเรียน (ไม่บังคับ)</label>
+          <div class="grid grid-cols-4 gap-1.5">
+            ${PICKUP_RELATIONS.map(rel => {
+              const on = d.pickupRelation === rel;
+              return `<button type="button" data-sh-pickup="${esc(rel)}" onclick="window.ROLE_DORM.setSendHomePickupDom('${esc(rel)}',this)" class="h-9 rounded-2xl text-xs font-bold transition ${on ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}">${esc(rel)}</button>`;
+            }).join('')}
+          </div>
+          <input id="inpSendHomePickupName" type="text" value="${esc(d.pickupName || '')}" oninput="window.ROLE_DORM.inOutDraft.pickupName=this.value;" placeholder="ชื่อ–สกุลผู้มารับ (ถ้ามี)..." class="plp-input" />
         </div>
 
         <div class="space-y-1.5">
@@ -4074,6 +4163,9 @@ export const DormRole = {
         className: st.className || '',
         action: 'OUT',
         reason: (d.reason || '').trim(),
+        pickupRelation: (d.pickupRelation || '').trim(),
+        pickupName: (d.pickupName || '').trim(),
+        recordedBy: this.getDormActorDisplay(),
         prevStatus,
         prevHomeSince,
         prevHomeReason,
@@ -4141,7 +4233,10 @@ export const DormRole = {
       else if (medParts.length) extraHealthLine = `\nทั้งนี้นักเรียน${medParts[0]}`;
       else if (tempPart) extraHealthLine = `\nทั้งนี้นักเรียนมี${tempPart}`;
 
-      const msg = `เรียนผู้บริหาร ครูเวรประจำวัน และครูหอนอนทุกท่าน\n\nหอนอน ${dm.full} (${periodLbl} · วันที่ ${formatThaiDate(this.dateISO, true)})\nขออนุญาตแจ้งส่งนักเรียน\n\n${formatStudentLabel(st, 'line')}\n\nเวลา ${selectedTime} น. เนื่องจาก ${d.reason}${extraHealthLine}\n\nขอบคุณ${particle} 🙏🏻`;
+      const pickupStr = d.pickupRelation
+        ? `\nผู้มารับ: ${d.pickupRelation}${d.pickupName?.trim() ? ` (${d.pickupName.trim()})` : ''}`
+        : (d.pickupName?.trim() ? `\nผู้มารับ: ${d.pickupName.trim()}` : '');
+      const msg = `เรียนผู้บริหาร ครูเวรประจำวัน และครูหอนอนทุกท่าน\n\nหอนอน ${dm.full} (${periodLbl} · วันที่ ${formatThaiDate(this.dateISO, true)})\nขออนุญาตแจ้งส่งนักเรียน\n\n${formatStudentLabel(st, 'line')}\n\nเวลา ${selectedTime} น. เนื่องจาก ${d.reason}${pickupStr}${extraHealthLine}\n\nขอบคุณ${particle} 🙏🏻`;
       this.app.openSheet(`
         <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
           <h3 class="plp-t-section text-ink">ข้อความแจ้งในกลุ่ม LINE</h3>
@@ -4967,6 +5062,12 @@ export const DormRole = {
           <div style="border-top:1px solid #DCE7F0;padding-top:8px;font-size:11px;color:#5E7275;line-height:1.5;">
             <div style="font-weight:700;color:#203A3C;margin-bottom:2px;">ครูเวร${esc(team.teamNo)}</div>
             ${(team.displayNames || ['ยังไม่กำหนดชื่อครูเวร']).map(n => `<div>${esc(n)}</div>`).join('')}
+            ${(() => {
+              const cAt = isMorning ? this.draftPub.confirmedAt : this.draftPub.confirmedEveningAt;
+              const cBy = isMorning ? this.draftPub.confirmedMorningBy : this.draftPub.confirmedEveningBy;
+              if (!cAt && !cBy) return '';
+              return `<div style="margin-top:4px;font-size:10.5px;color:#3F8897;font-weight:600;">ยืนยันยอด${isMorning ? 'เช้า' : 'เย็น'} ${esc(cAt || '-')} น.${cBy ? ` · โดย ${esc(cBy)}` : ''}</div>`;
+            })()}
           </div>
         </div>
       </div>
