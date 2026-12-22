@@ -4245,7 +4245,7 @@
        * รองรับการเลือกนำเข้า/ไม่นำเข้าข้อมูลผิดปกติได้ทั้งรายหมวดและรายแถว
        * ====================================================================== */
       _attImportPlan: null,
-      _attImportOpen: { stu: false, email: true, gate: false, temp: false, conflict: false, pair: false },
+      _attImportOpen: { stu: false, hs: false, email: true, gate: false, temp: false, conflict: false, pair: false },
       _attImportShowAll: { gate: false, temp: false, conflict: false, pair: false },
 
       parseExcelDormId(raw) {
@@ -4392,11 +4392,11 @@
             throw new Error('ไม่พบแท็บเช็คชื่อที่รองรับ (เช็คชื่อรายวัน / ยืนยันแต่ละขั้น / ป้อมยาม / ผู้มารับ)');
           }
 
-          // โหลดรายชื่อนักเรียนปัจจุบันทั้ง 6 หอ + ไป-กลับ เพื่อเช็กการจับคู่รหัส
+          // โหลดรายชื่อนักเรียนปัจจุบันครบทั้ง 8 ถัง (6 หอ + ไป-กลับ + เรียนตามบ้าน) เพื่อเช็กการจับคู่รหัส
           const syncVer = this.syncMeta?.lastStudentSyncIso || '';
           const studentById = new Map();
           const studentsByDorm = {};
-          for (const bKey of [...DORMS.map(d => d.id), 'day']) {
+          for (const bKey of [...DORMS.map(d => d.id), 'day', 'homeschool']) {
             try {
               const bDoc = await FB.getStudentsBucketCached(bKey, syncVer);
               const items = Object.values(bDoc?.items || {}).filter(s => s && s.active !== false);
@@ -4415,14 +4415,28 @@
           });
 
           const unmatchedStuMap = new Map();
+          const homeschoolMatchedMap = new Map();
           const unmatchedEmailMap = new Map();
           const trackStudent = (sid, name, dormRaw, shName) => {
             if (!sid) return;
-            if (!studentById.has(sid)) {
+            const foundStu = studentById.get(sid);
+            if (!foundStu) {
               const cur = unmatchedStuMap.get(sid) || { sid, name: name || '-', dormRaw: dormRaw || '-', sheets: new Set(), count: 0 };
               cur.sheets.add(shName);
               cur.count++;
               unmatchedStuMap.set(sid, cur);
+            } else if (foundStu._bucket === 'homeschool') {
+              const cur = homeschoolMatchedMap.get(sid) || {
+                sid,
+                name: foundStu.nickname ? `${foundStu.nickname} · ${foundStu.fullNameNoTitle || foundStu.fullName || name || '-'}` : (name || '-'),
+                className: foundStu.className || '',
+                dormRaw: dormRaw || '-',
+                sheets: new Set(),
+                count: 0
+              };
+              cur.sheets.add(shName);
+              cur.count++;
+              homeschoolMatchedMap.set(sid, cur);
             }
           };
           const trackEmail = (rawEmail, shName) => {
@@ -4764,6 +4778,7 @@
             studentsByDorm,
             studentById,
             unmatchedStudents: Array.from(unmatchedStuMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
+            homeschoolStudents: Array.from(homeschoolMatchedMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
             unmatchedEmails: Array.from(unmatchedEmailMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
             emailOverrides: {},
             anomalies: {
@@ -4783,7 +4798,7 @@
               updateCurrentStatus: false
             }
           };
-          this._attImportOpen = { stu: false, email: unmatchedEmailMap.size > 0, gate: false, temp: false, conflict: false, pair: false };
+          this._attImportOpen = { stu: false, hs: false, email: unmatchedEmailMap.size > 0, gate: false, temp: false, conflict: false, pair: false };
           this._attImportShowAll = { gate: false, temp: false, conflict: false, pair: false };
           this.renderAttendanceExcelImportSheet();
         } catch (err) {
@@ -4906,6 +4921,22 @@
                 ` : ''}
               </div>
             ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">รหัสนักเรียนทุกรายการจับคู่กับ StudentData ได้ครบ ✓</p>'}
+
+            <!-- แจ้งข้อมูลนักเรียนเรียนตามบ้านที่จับคู่เจอ (แยกจากรหัสไม่พบ) -->
+            ${(p.homeschoolStudents || []).length ? `
+              <div class="rounded-2xl bg-sky-50/85 border border-sky-200 overflow-hidden">
+                <button type="button" onclick="APP._attImportOpen.hs=!APP._attImportOpen.hs;APP.renderAttendanceExcelImportSheet();" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+                  <span class="font-bold text-sky-900">จับคู่เจอนักเรียน "เรียนตามบ้าน" (${p.homeschoolStudents.length} รหัส) ✓</span>
+                  <span class="text-sky-800 font-bold text-[11px]">${op.hs ? 'ซ่อน ▲' : 'ดูรายชื่อ ▼'}</span>
+                </button>
+                ${op.hs ? `
+                  <div class="px-3.5 pb-3 pt-1 border-t border-sky-200/70 max-h-36 overflow-y-auto space-y-1 text-[11px] text-sky-950">
+                    <p class="text-[10.5px] text-sky-800 mb-1">นักเรียนกลุ่มนี้ปัจจุบันอยู่ในถัง <code>homeschool</code> จับคู่ข้อมูลเรียบร้อยแล้ว (ไม่นับเป็นรหัสผิด)</p>
+                    ${p.homeschoolStudents.map(u => `<p>• <b class="tnums">${esc(u.sid)}</b> ${esc(u.name)}${u.className ? ` (${esc(u.className)})` : ''} · พบ ${u.count} แถว [${esc(u.sheets.join(', '))}]</p>`).join('')}
+                  </div>
+                ` : ''}
+              </div>
+            ` : ''}
 
             <!-- เตือนอีเมลครูที่จับคู่ไม่เจอ + เลือกจับคู่ชื่อครู -->
             ${p.unmatchedEmails.length ? `
