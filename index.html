@@ -61,6 +61,7 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 
   <style>
     :root {
@@ -2736,6 +2737,7 @@
       extractCurrentRosterAssignments(rosterObj = null) {
         const r = rosterObj || this.rosterDraft || this.roster || {};
         const byNormName = new Map();
+        const dormIdSet = new Set(DORMS.map(d => d.id));
 
         const ensureEntry = (rawName) => {
           const name = String(rawName || '').trim();
@@ -2747,23 +2749,42 @@
           return byNormName.get(k);
         };
 
-        // 1) ดึงจากตารางเวรหอนอน (teams / dormTeams)
+        // 1) ดึงจากตารางเวรหอนอน — รองรับทั้งโครงสร้างมาตรฐาน teams[dormId]['ชุด 1'] และโครงสร้างเก่า teams[teamKey][dormId]
         const teamsRoot = r.teams || r.dormTeams || {};
-        Object.entries(teamsRoot).forEach(([tKey, dormMap]) => {
-          if (!dormMap || typeof dormMap !== 'object') return;
-          const teamNum = String(tKey).replace(/[^\d]/g, '') || String(tKey);
-          DORMS.forEach(dm => {
-            const rawList = dormMap[dm.id];
-            const arr = Array.isArray(rawList) ? rawList : (typeof rawList === 'string' ? rawList.split(',') : []);
-            arr.forEach(item => {
-              const nm = typeof item === 'string' ? item : (item?.name || '');
-              const rec = ensureEntry(nm);
-              if (rec) {
-                rec.dormId = dm.id;
-                rec.dormTeam = teamNum;
-              }
+        Object.entries(teamsRoot).forEach(([outerKey, innerObj]) => {
+          if (!innerObj || typeof innerObj !== 'object') return;
+          if (dormIdSet.has(outerKey)) {
+            // โครงสร้างมาตรฐานของแอป: teams[dormId]['ชุด 1'] = [{ name, particle }, ...]
+            const dormId = outerKey;
+            Object.entries(innerObj).forEach(([tKey, rawList]) => {
+              const teamNum = String(tKey).replace(/[^\d]/g, '') || String(tKey).trim();
+              const arr = Array.isArray(rawList) ? rawList : (typeof rawList === 'string' ? rawList.split(',') : []);
+              arr.forEach(item => {
+                const nm = typeof item === 'string' ? item : (item?.name || '');
+                const rec = ensureEntry(nm);
+                if (rec) {
+                  rec.dormId = dormId;
+                  rec.dormTeam = teamNum;
+                }
+              });
             });
-          });
+          } else {
+            // เผื่อกรณีโครงสร้างเก่าแบบกลับด้าน: teams[teamKey][dormId] = [...]
+            const teamNum = String(outerKey).replace(/[^\d]/g, '') || String(outerKey).trim();
+            DORMS.forEach(dm => {
+              const rawList = innerObj[dm.id];
+              if (!rawList) return;
+              const arr = Array.isArray(rawList) ? rawList : (typeof rawList === 'string' ? rawList.split(',') : []);
+              arr.forEach(item => {
+                const nm = typeof item === 'string' ? item : (item?.name || '');
+                const rec = ensureEntry(nm);
+                if (rec) {
+                  rec.dormId = dm.id;
+                  rec.dormTeam = teamNum;
+                }
+              });
+            });
+          }
         });
 
         // 2) ดึงจากตารางเวรประจำวัน 9 ชุด (dailyDuty.teams)
@@ -2797,11 +2818,28 @@
         const emailList = Array.isArray(emailListOverride) ? emailListOverride : (this.staffList || []);
         const noEmailList = Array.isArray(noEmailOverride) ? noEmailOverride : (this.staffDirectory?.noEmailStaff || []);
         const allActive = [...emailList.filter(u => u.active !== false), ...noEmailList.filter(x => x.active !== false)];
+        const dormIdSet = new Set(DORMS.map(d => d.id));
 
         const baseRoster = JSON.parse(JSON.stringify(this.rosterDraft || this.roster || createDefaultRoster()));
+        if (!baseRoster.teams || typeof baseRoster.teams !== 'object') {
+          baseRoster.teams = createDefaultRoster().teams;
+        }
         let changed = false;
 
-        // 1) แทนที่ชื่อเก่า -> ชื่อใหม่ในทุกโครงสร้างเวร (กันเคสที่ยังไม่ได้ย้ายชุดเวรลงชีต)
+        // ล้างคีย์โครงสร้างกลับด้านที่อาจหลงเหลือ (เช่น '1', '2', 'team1') ให้เหลือเฉพาะ dormId ทั้ง 6 หอ
+        Object.keys(baseRoster.teams).forEach(k => {
+          if (!dormIdSet.has(k)) {
+            delete baseRoster.teams[k];
+            changed = true;
+          }
+        });
+        DORMS.forEach(dm => {
+          if (!baseRoster.teams[dm.id] || typeof baseRoster.teams[dm.id] !== 'object') {
+            baseRoster.teams[dm.id] = createDefaultRoster().teams[dm.id];
+          }
+        });
+
+        // 1) แทนที่ชื่อเก่า -> ชื่อใหม่ในทุกโครงสร้างเวร (คงรูป { name, particle } เสมอ)
         if (Array.isArray(renamePairs) && renamePairs.length) {
           const replaceName = (nm) => {
             const hit = renamePairs.find(p => p.oldName && p.newName && p.oldName !== p.newName && String(nm || '').trim() === p.oldName.trim());
@@ -2811,7 +2849,7 @@
             if (typeof x === 'string') {
               const nx = replaceName(x);
               if (nx !== x) changed = true;
-              return nx;
+              return { name: nx, particle: 'ค่ะ' };
             }
             if (x && typeof x === 'object' && x.name) {
               const nx = replaceName(x.name);
@@ -2820,21 +2858,16 @@
             return x;
           });
 
-          if (baseRoster.teams && typeof baseRoster.teams === 'object') {
-            Object.values(baseRoster.teams).forEach(dmMap => {
-              if (!dmMap || typeof dmMap !== 'object') return;
-              DORMS.forEach(dm => {
-                if (Array.isArray(dmMap[dm.id])) dmMap[dm.id] = replaceArr(dmMap[dm.id]);
-              });
+          DORMS.forEach(dm => {
+            const dTeams = baseRoster.teams[dm.id];
+            if (!dTeams || typeof dTeams !== 'object') return;
+            Object.keys(dTeams).forEach(tKey => {
+              if (Array.isArray(dTeams[tKey])) dTeams[tKey] = replaceArr(dTeams[tKey]);
             });
-          }
+          });
+
           const ddTeams = baseRoster.dailyDuty?.teams;
-          if (Array.isArray(ddTeams)) {
-            ddTeams.forEach(tObj => {
-              if (Array.isArray(tObj?.members)) tObj.members = replaceArr(tObj.members);
-              if (Array.isArray(tObj?.names)) tObj.names = replaceArr(tObj.names);
-            });
-          } else if (ddTeams && typeof ddTeams === 'object') {
+          if (ddTeams && typeof ddTeams === 'object' && !Array.isArray(ddTeams)) {
             Object.keys(ddTeams).forEach(k => {
               if (Array.isArray(ddTeams[k])) ddTeams[k] = replaceArr(ddTeams[k]);
               else if (Array.isArray(ddTeams[k]?.members)) ddTeams[k].members = replaceArr(ddTeams[k].members);
@@ -2842,81 +2875,64 @@
           }
         }
 
-        // 2) รีบิลด์ตารางเวรหอนอนจากชุดข้อมูลบุคลากร (ทำงานเฉพาะเมื่อมีครูที่ระบุ dormTeam อย่างน้อย 1 คน)
-        const dormAssigned = allActive.filter(x => x.dormId && String(x.dormTeam || '').trim());
+        // 2) รีบิลด์ตารางเวรหอนอนตามโครงสร้างจริง: teams[dormId]['ชุด X'] = [{ name, particle }, ...]
+        //    รีบิลด์เฉพาะหอนอนที่มีครูระบุ dormTeam อย่างน้อย 1 คน (หอที่ยังไม่ได้ระบุจะคงของเดิมไว้ไม่สูญหาย)
+        const dormAssigned = allActive.filter(x => dormIdSet.has(x.dormId) && String(x.dormTeam || '').replace(/[^\d]/g, ''));
         if (dormAssigned.length > 0) {
-          const existingTeams = baseRoster.teams || {};
-          const existingKeys = Object.keys(existingTeams);
-          const detectKey = (numStr) => {
-            if (existingKeys.includes(numStr)) return numStr;
-            if (existingKeys.includes(`team${numStr}`)) return `team${numStr}`;
-            if (existingKeys.includes(`ชุดที่ ${numStr}`)) return `ชุดที่ ${numStr}`;
-            if (existingKeys.some(k => k.startsWith('team'))) return `team${numStr}`;
-            if (existingKeys.some(k => k.startsWith('ชุดที่ '))) return `ชุดที่ ${numStr}`;
-            return numStr;
-          };
-
-          const allNums = new Set([
-            ...existingKeys.map(k => String(k).replace(/[^\d]/g, '')).filter(Boolean),
-            ...dormAssigned.map(x => String(x.dormTeam).replace(/[^\d]/g, '')).filter(Boolean)
-          ]);
-          const nextTeams = {};
-          allNums.forEach(numStr => {
-            const k = detectKey(numStr);
-            nextTeams[k] = {};
-            DORMS.forEach(dm => { nextTeams[k][dm.id] = []; });
-          });
-
+          const byDorm = {};
           dormAssigned.forEach(st => {
             const numStr = String(st.dormTeam).replace(/[^\d]/g, '');
-            const k = detectKey(numStr);
-            if (!nextTeams[k]) {
-              nextTeams[k] = {};
-              DORMS.forEach(dm => { nextTeams[k][dm.id] = []; });
-            }
-            if (nextTeams[k][st.dormId] && !nextTeams[k][st.dormId].includes(st.name)) {
-              nextTeams[k][st.dormId].push(st.name);
+            if (!numStr) return;
+            if (!byDorm[st.dormId]) byDorm[st.dormId] = {};
+            const tKey = `ชุด ${numStr}`;
+            if (!byDorm[st.dormId][tKey]) byDorm[st.dormId][tKey] = [];
+            const nm = String(st.name || '').trim();
+            if (nm && !byDorm[st.dormId][tKey].some(m => m.name === nm)) {
+              byDorm[st.dormId][tKey].push({ name: nm, particle: st.particle || 'ค่ะ' });
             }
           });
 
-          baseRoster.teams = nextTeams;
-          changed = true;
+          Object.entries(byDorm).forEach(([dormId, teamMap]) => {
+            const existingKeys = Object.keys(baseRoster.teams[dormId] || {});
+            const allNums = new Set([
+              ...existingKeys.map(k => String(k).replace(/[^\d]/g, '')).filter(Boolean),
+              ...Object.keys(teamMap).map(k => String(k).replace(/[^\d]/g, '')).filter(Boolean)
+            ]);
+            const sortedNums = Array.from(allNums).sort((a, b) => Number(a) - Number(b));
+            const nextDormTeams = {};
+            sortedNums.forEach(n => {
+              const tKey = `ชุด ${n}`;
+              const members = teamMap[tKey] || [];
+              nextDormTeams[tKey] = members.length ? members : [{ name: '', particle: 'ค่ะ' }];
+            });
+            baseRoster.teams[dormId] = nextDormTeams;
+            changed = true;
+          });
         }
 
-        // 3) รีบิลด์ตารางเวรประจำวัน 9 ชุด (ทำงานเฉพาะเมื่อมีครูที่ระบุ dailyDutyTeam อย่างน้อย 1 คน)
+        // 3) รีบิลด์ตารางเวรประจำวัน 9 ชุดตามโครงสร้างจริง: dailyDuty.teams['1'..'9'] = [{ name, particle }, ...]
         const dutyAssigned = allActive.filter(x => {
           const n = parseInt(String(x.dailyDutyTeam || '').replace(/[^\d]/g, ''), 10);
           return n >= 1 && n <= 9;
         });
         if (dutyAssigned.length > 0) {
-          if (!baseRoster.dailyDuty) baseRoster.dailyDuty = {};
-          const oldDD = baseRoster.dailyDuty.teams;
+          if (!baseRoster.dailyDuty) baseRoster.dailyDuty = createDefaultDailyDutyRoster();
           const byNum = {};
           for (let i = 1; i <= 9; i++) byNum[String(i)] = [];
           dutyAssigned.forEach(st => {
             const nStr = String(parseInt(String(st.dailyDutyTeam).replace(/[^\d]/g, ''), 10));
-            if (byNum[nStr] && !byNum[nStr].includes(st.name)) byNum[nStr].push(st.name);
+            const nm = String(st.name || '').trim();
+            if (byNum[nStr] && nm && !byNum[nStr].some(m => m.name === nm)) {
+              byNum[nStr].push({ name: nm, particle: st.particle || 'ค่ะ' });
+            }
           });
 
-          if (Array.isArray(oldDD)) {
-            baseRoster.dailyDuty.teams = Array.from({ length: 9 }, (_, i) => {
-              const prev = oldDD[i] || {};
-              const nStr = String(i + 1);
-              return { ...prev, team: i + 1, id: i + 1, members: byNum[nStr], names: byNum[nStr] };
-            });
-          } else {
-            const nextObj = {};
-            for (let i = 1; i <= 9; i++) {
-              const nStr = String(i);
-              const prev = oldDD?.[nStr];
-              if (prev && typeof prev === 'object' && !Array.isArray(prev)) {
-                nextObj[nStr] = { ...prev, members: byNum[nStr], names: byNum[nStr] };
-              } else {
-                nextObj[nStr] = byNum[nStr];
-              }
-            }
-            baseRoster.dailyDuty.teams = nextObj;
+          const nextObj = {};
+          for (let i = 1; i <= 9; i++) {
+            const nStr = String(i);
+            nextObj[nStr] = byNum[nStr].length ? byNum[nStr] : [{ name: '', particle: 'ค่ะ' }];
           }
+          baseRoster.dailyDuty.teams = nextObj;
           changed = true;
         }
 
