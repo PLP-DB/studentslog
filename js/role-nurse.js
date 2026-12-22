@@ -4196,7 +4196,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
         <section class="soft-card p-4 space-y-3">
           <div class="flex items-center justify-between gap-2">
-            <h3 class="plp-t-card text-ink tnums">ผู้ป่วยโรคติดต่อในโรงเรียน (${filteredInSchool.length} รายการ)</h3>
+            <h3 id="pathogenInSchoolCountLbl" class="plp-t-card text-ink tnums">ผู้ป่วยโรคติดต่อในโรงเรียน (${filteredInSchool.length} รายการ)</h3>
             <button type="button" onclick="window.ROLE_NURSE.pathogenGroupByDisease=!window.ROLE_NURSE.pathogenGroupByDisease;window.APP.render();" class="px-2.5 py-1 rounded-full bg-[#EBF1F6] text-ink font-semibold text-[11px]">
               ${this.pathogenGroupByDisease ? 'ดูเรียงวันที่' : 'จัดกลุ่มตามโรค'}
             </button>
@@ -4205,7 +4205,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           ${renderSearchBoxHTML({
             id: 'pathogenSearchInp',
             value: this.pathogenSearch,
-            oninputExpr: 'window.ROLE_NURSE.pathogenSearch=this.value;window.APP.scheduleRender();',
+            oninputExpr: 'window.ROLE_NURSE.filterPathogenListDom(this.value)',
             placeholder: 'ค้นหาชื่อนักเรียน ห้อง หอ หรือโรค...',
             bgClass: 'bg-[#EBF1F6]'
           })}
@@ -4219,11 +4219,13 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             </div>
           ` : ''}
 
-          ${this.pathogenGroupByDisease ? this.renderPathogenGroupedHTML(filteredInSchool, locked) : `
-            <div class="space-y-2">
-              ${filteredInSchool.map(ev => this.renderPathogenEventRowHTML(ev, locked)).join('') || '<p class="text-center text-muted py-5">ยังไม่มีรายการบันทึกโรคติดต่อในโรงเรียน</p>'}
-            </div>
-          `}
+          <div id="pathogenInSchoolListWrap">
+            ${this.pathogenGroupByDisease ? this.renderPathogenGroupedHTML(filteredInSchool, locked) : `
+              <div class="space-y-2">
+                ${filteredInSchool.map(ev => this.renderPathogenEventRowHTML(ev, locked)).join('') || '<p class="text-center text-muted py-5">ยังไม่มีรายการบันทึกโรคติดต่อในโรงเรียน</p>'}
+              </div>
+            `}
+          </div>
         </section>
 
         <section class="soft-card p-4 bg-amber-50/60 space-y-2.5">
@@ -4237,6 +4239,32 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         </section>
       </div>
     `;
+  },
+
+  filterPathogenListDom(qVal) {
+    this.pathogenSearch = qVal || '';
+    const q = this.pathogenSearch.trim().toLowerCase();
+    const locked = this.isReadOnly();
+    const inSchoolEvents = this.getNormalizedPathogenEvents().filter(ev => !ev.preEntry);
+    const filteredInSchool = inSchoolEvents.filter(ev => {
+      if (this.pathogenDiseaseFilter !== 'ทั้งหมด' && !ev.diseases.includes(this.pathogenDiseaseFilter)) return false;
+      if (q) {
+        const hay = `${ev.studentName} ${ev.className} ${ev.dormShort} ${ev.diseases.join(' ')} ${ev.date}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const lbl = document.getElementById('pathogenInSchoolCountLbl');
+    if (lbl) lbl.textContent = `ผู้ป่วยโรคติดต่อในโรงเรียน (${filteredInSchool.length} รายการ)`;
+
+    const wrap = document.getElementById('pathogenInSchoolListWrap');
+    if (wrap) {
+      wrap.innerHTML = this.pathogenGroupByDisease
+        ? this.renderPathogenGroupedHTML(filteredInSchool, locked)
+        : `<div class="space-y-2">${filteredInSchool.map(ev => this.renderPathogenEventRowHTML(ev, locked)).join('') || '<p class="text-center text-muted py-5">ไม่พบรายการที่ตรงกับคำค้นหา</p>'}</div>`;
+      if (window.lucide) lucide.createIcons();
+    }
   },
 
   renderPathogenGroupedHTML(events, locked) {
