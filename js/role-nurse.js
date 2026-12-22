@@ -154,9 +154,14 @@ function getEpiDiseaseColor(seriesName, fallbackIdx = 0) {
 }
 
 /* ============================================================================
- * ตัวสร้างไฟล์ Microsoft Word (.docx / OOXML) แท้ รองรับภาษาไทย TH SarabunPSK
- * พร้อมฝังภาพกราฟความคมชัด 2x, ผสานเซลล์แนวตั้ง (vMerge) และสีตารางประจำ 6 หอนอน
+ * ตัวสร้างไฟล์ Microsoft Word (.docx / OOXML) แท้ตามมาตรฐาน thai-docx skill
+ * - ฟอนต์ภาษาไทย TH SarabunPSK ครบฝั่ง Complex Script (w:cs / w:szCs / w:bCs / w:hint="cs")
+ * - แทรก Zero-Width Space (U+200B) ด้วย Intl.Segmenter('th') ให้ตัดบรรทัดไทยเต็มขอบ
+ * - จัดย่อหน้าความเรียงแบบกระจายไทย (thaiDistribute) + ขอบกระดาษสารบรรณ + เลขหน้าอัตโนมัติ
+ * - ปิดเส้นแดงหยักด้วย word/settings.xml + <w:noProof/> + th-TH
  * ============================================================================ */
+const THAI_WEEKDAYS_FULL = ['วันอาทิตย์', 'วันจันทร์', 'วันอังคาร', 'วันพุธ', 'วันพฤหัสบดี', 'วันศุกร์', 'วันเสาร์'];
+
 const WORD_DORM_COLORS = {
   chai1: { fill: 'B184D6', text: '111827', short: 'ชาย 1' },
   chai2: { fill: 'A9D0E8', text: '111827', short: 'ชาย 2' },
@@ -196,25 +201,76 @@ function xmlEsc(val) {
     .replace(/'/g, '&apos;');
 }
 
-function formatShortThaiDateWord(iso) {
+// ตัดคำภาษาไทยแทรก Zero-Width Space (U+200B) ตามหลัก thai-docx เพื่อให้ข้อความไทยเต็มบรรทัด
+let _plpThaiSegmenter = null;
+function insertThaiZwsp(raw) {
+  const text = String(raw ?? '');
+  if (!text || !/[\u0E00-\u0E7F]/.test(text)) return text;
+  if (typeof Intl === 'undefined' || typeof Intl.Segmenter !== 'function') return text;
+  try {
+    if (!_plpThaiSegmenter) {
+      _plpThaiSegmenter = new Intl.Segmenter('th', { granularity: 'word' });
+    }
+    const segs = Array.from(_plpThaiSegmenter.segment(text), s => s.segment);
+    if (segs.length <= 1) return text;
+    let out = '';
+    for (let i = 0; i < segs.length; i++) {
+      const cur = segs[i];
+      out += cur;
+      if (i < segs.length - 1) {
+        const nxt = segs[i + 1];
+        // แทรก U+200B เฉพาะรอยต่อระหว่างคำไทยด้วยกันเท่านั้น (ไม่ยุ่งกับตัวเลข/อังกฤษ/ช่องว่าง)
+        if (/[\u0E00-\u0E7F]$/.test(cur) && /^[\u0E00-\u0E7F]/.test(nxt)) {
+          out += '\u200B';
+        }
+      }
+    }
+    return out;
+  } catch (_) {
+    return text;
+  }
+}
+
+// รูปแบบวันที่ภาษาไทยเต็ม ไม่ใช้คำย่อ (เช่น "22 ธันวาคม 2569" หรือ "วันอังคารที่ 22 ธันวาคม 2569")
+function formatWordFullThaiDate(iso, withWeekday = false) {
   if (!iso || iso.length < 10) return '-';
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
   if (!y || !m || !d) return iso;
-  const beShort = String(y + 543).slice(-2);
-  return `${d}/${m}/${beShort}`;
+  const monthFull = THAI_MONTHS_FULL[m - 1] || '';
+  const yearBE = y + 543;
+  if (withWeekday) {
+    const dt = new Date(y, m - 1, d);
+    const wdFull = THAI_WEEKDAYS_FULL[dt.getDay()] || '';
+    return `${wdFull}ที่ ${d} ${monthFull} ${yearBE}`;
+  }
+  return `${d} ${monthFull} ${yearBE}`;
+}
+
+// รูปแบบระยะเวลาภาษาไทยเต็ม ไม่ใช้คำย่อ ชม./น.
+function formatWordDurationFull(mins) {
+  if (mins === null || mins === undefined || isNaN(mins) || mins <= 0) return '';
+  const m = Math.round(mins);
+  if (m < 60) return `${m} นาที`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h} ชั่วโมง ${rem} นาที (${m} นาที)` : `${h} ชั่วโมง (${m} นาที)`;
 }
 
 function docxRun(text, opts = {}) {
   const font = opts.font || 'TH SarabunPSK';
   const sz = Math.round((opts.sizePt || 16) * 2);
   const parts = [
-    `<w:rFonts w:ascii="${xmlEsc(font)}" w:hAnsi="${xmlEsc(font)}" w:cs="${xmlEsc(font)}" w:eastAsia="${xmlEsc(font)}"/>`,
-    `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`
+    `<w:rFonts w:ascii="${xmlEsc(font)}" w:hAnsi="${xmlEsc(font)}" w:cs="${xmlEsc(font)}" w:eastAsia="${xmlEsc(font)}" w:hint="cs"/>`
   ];
   if (opts.bold) parts.push('<w:b/><w:bCs/>');
   if (opts.italic) parts.push('<w:i/><w:iCs/>');
+  if (opts.noProof !== false) parts.push('<w:noProof/>');
   if (opts.color) parts.push(`<w:color w:val="${String(opts.color).replace('#', '')}"/>`);
-  const lines = String(text ?? '').split('\n');
+  parts.push(`<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>`);
+  parts.push('<w:lang w:val="th-TH" w:eastAsia="th-TH" w:bidi="th-TH"/>');
+  const rawStr = String(text ?? '');
+  const processed = opts.zwsp ? insertThaiZwsp(rawStr) : rawStr;
+  const lines = processed.split('\n');
   const inner = lines.map((ln, idx) => `${idx > 0 ? '<w:br/>' : ''}<w:t xml:space="preserve">${xmlEsc(ln)}</w:t>`).join('');
   return `<w:r><w:rPr>${parts.join('')}</w:rPr>${inner}</w:r>`;
 }
@@ -380,7 +436,12 @@ function buildStoreZipUint8(files) {
   return out;
 }
 
-async function buildDocxBlob(bodyXml, images = [], pageMarginTwips = 1080) {
+async function buildDocxBlob(bodyXml, images = [], pageOpts = 1080) {
+  const opts = typeof pageOpts === 'number'
+    ? { top: pageOpts, right: pageOpts, bottom: pageOpts, left: pageOpts, pageNumber: true, lineSpacing: 240 }
+    : { top: 1417, right: 1134, bottom: 1134, left: 1701, pageNumber: true, lineSpacing: 240, ...(pageOpts || {}) };
+  const hasFooter = opts.pageNumber !== false;
+
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
   <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
@@ -388,6 +449,8 @@ async function buildDocxBlob(bodyXml, images = [], pageMarginTwips = 1080) {
   <Default Extension="png" ContentType="image/png"/>
   <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
   <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>
+${hasFooter ? '  <Override PartName="/word/footer1.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>' : ''}
 </Types>`;
 
   const rootRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -402,6 +465,8 @@ async function buildDocxBlob(bodyXml, images = [], pageMarginTwips = 1080) {
   const docRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+${hasFooter ? '  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/footer" Target="footer1.xml"/>' : ''}
 ${imgRels}
 </Relationships>`;
 
@@ -410,15 +475,16 @@ ${imgRels}
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK" w:eastAsia="TH SarabunPSK"/>
+        <w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK" w:eastAsia="TH SarabunPSK" w:hint="cs"/>
+        <w:noProof/>
         <w:sz w:val="32"/>
         <w:szCs w:val="32"/>
-        <w:lang w:val="en-US" w:bidi="th-TH"/>
+        <w:lang w:val="th-TH" w:eastAsia="th-TH" w:bidi="th-TH"/>
       </w:rPr>
     </w:rPrDefault>
     <w:pPrDefault>
       <w:pPr>
-        <w:spacing w:after="60" w:line="252" w:lineRule="auto"/>
+        <w:spacing w:after="60" w:line="${opts.lineSpacing || 240}" w:lineRule="auto"/>
       </w:pPr>
     </w:pPrDefault>
   </w:docDefaults>
@@ -428,13 +494,39 @@ ${imgRels}
   </w:style>
 </w:styles>`;
 
+  const settingsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:proofState w:spelling="clean" w:grammar="clean"/>
+  <w:hideSpellingErrors/>
+  <w:hideGrammaticalErrors/>
+  <w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat>
+  <w:themeFontLang w:val="th-TH" w:eastAsia="th-TH" w:bidi="th-TH"/>
+</w:settings>`;
+
+  const footerRPr = '<w:rPr><w:rFonts w:ascii="TH SarabunPSK" w:hAnsi="TH SarabunPSK" w:cs="TH SarabunPSK" w:eastAsia="TH SarabunPSK" w:hint="cs"/><w:noProof/><w:color w:val="475569"/><w:sz w:val="28"/><w:szCs w:val="28"/><w:lang w:val="th-TH" w:eastAsia="th-TH" w:bidi="th-TH"/></w:rPr>';
+  const footerXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:ftr xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:p>
+    <w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="0"/></w:pPr>
+    <w:r>${footerRPr}<w:t xml:space="preserve">หน้า </w:t></w:r>
+    <w:r>${footerRPr}<w:fldChar w:fldCharType="begin"/></w:r>
+    <w:r>${footerRPr}<w:instrText xml:space="preserve"> PAGE </w:instrText></w:r>
+    <w:r>${footerRPr}<w:fldChar w:fldCharType="separate"/></w:r>
+    <w:r>${footerRPr}<w:t>1</w:t></w:r>
+    <w:r>${footerRPr}<w:fldChar w:fldCharType="end"/></w:r>
+  </w:p>
+</w:ftr>`;
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">
   <w:body>
     ${bodyXml}
     <w:sectPr>
+      ${hasFooter ? '<w:footerReference w:type="default" r:id="rId3"/>' : ''}
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="${pageMarginTwips}" w:right="${pageMarginTwips}" w:bottom="${pageMarginTwips}" w:left="${pageMarginTwips}" w:header="720" w:footer="720" w:gutter="0"/>
+      <w:pgMar w:top="${opts.top}" w:right="${opts.right}" w:bottom="${opts.bottom}" w:left="${opts.left}" w:header="720" w:footer="567" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
@@ -447,6 +539,8 @@ ${imgRels}
     zip.file('word/document.xml', documentXml);
     zip.file('word/_rels/document.xml.rels', docRels);
     zip.file('word/styles.xml', stylesXml);
+    zip.file('word/settings.xml', settingsXml);
+    if (hasFooter) zip.file('word/footer1.xml', footerXml);
     images.forEach(img => {
       zip.file(`word/media/${img.filename}`, img.bytes);
     });
@@ -459,6 +553,8 @@ ${imgRels}
     { name: 'word/document.xml', data: documentXml },
     { name: 'word/_rels/document.xml.rels', data: docRels },
     { name: 'word/styles.xml', data: stylesXml },
+    { name: 'word/settings.xml', data: settingsXml },
+    ...(hasFooter ? [{ name: 'word/footer1.xml', data: footerXml }] : []),
     ...images.map(img => ({ name: `word/media/${img.filename}`, data: img.bytes }))
   ];
   return new Blob([buildStoreZipUint8(entries)], { type: mime });
@@ -4852,8 +4948,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const an = this.computeFilteredPathogenAnalytics();
     const cfg = this.app.getCfg();
     const schoolName = cfg.schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
-    const defaultTermLine = `ภาคเรียนที่ ${cfg.term || '2'}/${cfg.academicYear || '2569'}`;
-    const rangeLine = `ช่วงวันที่ ${formatThaiDate(an.start)} – ${formatThaiDate(an.end)}`;
+    const defaultTermLine = `ภาคเรียนที่ ${cfg.term || '2'} ปีการศึกษา ${cfg.academicYear || '2569'}`;
+    const rangeLine = `ตั้งแต่วันที่ ${formatWordFullThaiDate(an.start)} ถึงวันที่ ${formatWordFullThaiDate(an.end)}`;
 
     this._pathogenWordDraft = {
       titleLine1: `สรุปรายงานสถานการณ์โรคระบบทางเดินหายใจ ${schoolName}`,
@@ -5041,47 +5137,57 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         const bodyParts = [];
         // หัวเรื่องกึ่งกลาง 2 บรรทัด
         bodyParts.push(docxPara(docxRun(d.titleLine1 || `สรุปรายงานสถานการณ์โรคระบบทางเดินหายใจ ${schoolName}`, { bold: true, sizePt: 18 }), { align: 'center', before: 0, after: 40 }));
-        bodyParts.push(docxPara(docxRun(d.titleLine2 || `ภาคเรียนที่ ${cfg.term || '2'}/${cfg.academicYear || '2569'}`, { bold: true, sizePt: 18 }), { align: 'center', before: 0, after: 180 }));
+        bodyParts.push(docxPara(docxRun(d.titleLine2 || `ภาคเรียนที่ ${cfg.term || '2'} ปีการศึกษา ${cfg.academicYear || '2569'}`, { bold: true, sizePt: 18 }), { align: 'center', before: 0, after: 180 }));
 
-        // ยอดติดเชื้อรวม
-        bodyParts.push(docxPara(docxRun(`ยอดการติดเชื้อใน${schoolName} จำนวน ${grandTotal} คน`, { bold: true, sizePt: 16 }), { before: 40, after: 60 }));
+        // ยอดติดเชื้อรวม (ข้ามเมื่อเป็น 0)
+        if (grandTotal > 0) {
+          bodyParts.push(docxPara(docxRun(`ยอดการติดเชื้อใน${schoolName} จำนวน ${grandTotal} คน`, { bold: true, sizePt: 16 }), { before: 40, after: 60 }));
+        }
 
-        // ตารางสรุปครู / นักเรียน (ไร้เส้นขอบ จัดแนวตรงกัน)
-        const roleSumRows = [
-          docxRow([
+        // ตารางสรุปครู / นักเรียน (ข้ามรายการที่เป็น 0)
+        const roleSumRows = [];
+        if (teacherCount > 0) {
+          roleSumRows.push(docxRow([
             docxCell(docxPara(docxRun('ครู', { sizePt: 16 }), { before: 0, after: 0 }), { width: 1700, padTop: 20, padBottom: 20 }),
             docxCell(docxPara(docxRun(String(teacherCount), { sizePt: 16 }), { align: 'right', before: 0, after: 0 }), { width: 900, padTop: 20, padBottom: 20 }),
             docxCell(docxPara(docxRun('คน', { sizePt: 16 }), { before: 0, after: 0 }), { width: 1200, padTop: 20, padBottom: 20 })
-          ]),
-          docxRow([
+          ]));
+        }
+        if (studentCount > 0) {
+          roleSumRows.push(docxRow([
             docxCell(docxPara(docxRun('นักเรียน', { sizePt: 16 }), { before: 0, after: 0 }), { width: 1700, padTop: 20, padBottom: 20 }),
             docxCell(docxPara(docxRun(String(studentCount), { sizePt: 16 }), { align: 'right', before: 0, after: 0 }), { width: 900, padTop: 20, padBottom: 20 }),
             docxCell(docxPara(docxRun('คน', { sizePt: 16 }), { before: 0, after: 0 }), { width: 1200, padTop: 20, padBottom: 20 })
-          ])
-        ];
-        bodyParts.push(docxTable(roleSumRows, [1700, 900, 1200], { bordered: false, indent: 600 }));
+          ]));
+        }
+        if (roleSumRows.length) {
+          bodyParts.push(docxTable(roleSumRows, [1700, 900, 1200], { bordered: false, indent: 600 }));
+        }
 
-        // ตารางยอดรายหอนอน 2 แถว (ชาย 1-4 / หญิง 1, หญิง 2, ไป-กลับ)
-        const dormSumRows = [
-          docxRow([
-            docxCell(docxPara(docxRun(`ชาย 1 : ${dMap['ชาย 1'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun(`ชาย 2 : ${dMap['ชาย 2'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun(`ชาย 3 : ${dMap['ชาย 3'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun(`ชาย 4 : ${dMap['ชาย 4'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 })
-          ]),
-          docxRow([
-            docxCell(docxPara(docxRun(`หญิง 1 : ${dMap['หญิง 1'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun(`หญิง 2 : ${dMap['หญิง 2'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun(`ไป-กลับ : ${dMap['ไป-กลับ'] || 0}`, { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 }),
-            docxCell(docxPara(docxRun('', { sizePt: 16 }), { before: 0, after: 0 }), { width: 2200, padTop: 20, padBottom: 20 })
-          ])
-        ];
-        bodyParts.push(docxTable(dormSumRows, [2200, 2200, 2200, 2200], { bordered: false, indent: 600 }));
-        bodyParts.push(docxPara('', { before: 0, after: 40 }));
+        // ตารางยอดรายหอนอน (แสดงเฉพาะหอนอน / กลุ่มที่มียอดมากกว่า 0)
+        const nonZeroDorms = ['ชาย 1', 'ชาย 2', 'ชาย 3', 'ชาย 4', 'หญิง 1', 'หญิง 2', 'ไป-กลับ']
+          .map(label => ({ label, count: dMap[label] || 0 }))
+          .filter(x => x.count > 0);
+        if (nonZeroDorms.length) {
+          const dormSumRows = [];
+          for (let i = 0; i < nonZeroDorms.length; i += 4) {
+            const slice = nonZeroDorms.slice(i, i + 4);
+            while (slice.length < 4) slice.push(null);
+            dormSumRows.push(docxRow(slice.map(item =>
+              docxCell(
+                docxPara(docxRun(item ? `${item.label} : ${item.count}` : '', { sizePt: 16 }), { before: 0, after: 0 }),
+                { width: 2200, padTop: 20, padBottom: 20 }
+              )
+            )));
+          }
+          bodyParts.push(docxTable(dormSumRows, [2200, 2200, 2200, 2200], { bordered: false, indent: 600 }));
+          bodyParts.push(docxPara('', { before: 0, after: 40 }));
+        }
 
-        // ตารางสรุปแยกโรคเดี่ยวและโรคพบร่วม (จัดแนวคอลัมน์ตรงกันเป๊ะ)
-        if (orderedGroups.length) {
-          const disSumRows = orderedGroups.map(g => docxRow([
+        // ตารางสรุปแยกโรคเดี่ยวและโรคพบร่วม (เฉพาะโรคที่จำนวน > 0)
+        const nonZeroGroups = orderedGroups.filter(g => g.rows.length > 0);
+        if (nonZeroGroups.length) {
+          const disSumRows = nonZeroGroups.map(g => docxRow([
             docxCell(docxPara(docxRun(g.label, { bold: g.label.includes('ไข้หวัดใหญ่'), sizePt: 16 }), { before: 0, after: 0 }), { width: 4700, padTop: 25, padBottom: 25, padLeft: 0 }),
             docxCell(docxPara(docxRun('จำนวน', { sizePt: 16 }), { align: 'left', before: 0, after: 0 }), { width: 1400, padTop: 25, padBottom: 25 }),
             docxCell(docxPara(docxRun(String(g.rows.length), { sizePt: 16 }), { align: 'right', before: 0, after: 0 }), { width: 900, padTop: 25, padBottom: 25 }),
@@ -5089,13 +5195,13 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           ]));
           bodyParts.push(docxTable(disSumRows, [4700, 1400, 900, 1200], { bordered: false }));
         } else {
-          bodyParts.push(docxPara(docxRun('ไม่พบรายการผู้ติดเชื้อในช่วงเวลาที่เลือก', { sizePt: 16 }), { before: 40, after: 100 }));
+          bodyParts.push(docxPara(docxRun('ไม่พบรายการผู้ติดเชื้อในช่วงเวลาที่เลือก', { sizePt: 16, zwsp: true }), { align: 'thaiDistribute', before: 40, after: 100 }));
         }
 
         bodyParts.push(docxPara('', { before: 60, after: 60 }));
 
-        // ตารางรายชื่อ 6 คอลัมน์ (ผสานเซลล์แนวตั้ง โรค + วันที่ พร้อมสีประจำหอนอน)
-        const colW = [1950, 1150, 3100, 1000, 1100, 1446]; // รวม 9,746 twips (เต็มหน้า A4)
+        // ตารางรายชื่อ 6 คอลัมน์ (ผสานเซลล์แนวตั้ง โรค + วันที่เต็มไม่ใช้คำย่อ พร้อมสีประจำหอนอน)
+        const colW = [1800, 1750, 2750, 950, 1050, 1446]; // รวม 9,746 twips (เต็มหน้า A4 ขอบ 1.9 ซม.)
         const tableRows = [
           docxRow([
             docxCell(docxPara(docxRun('โรค', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[0], fill: 'D9D9D9', vAlign: 'center' }),
@@ -5107,7 +5213,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           ], { header: true })
         ];
 
-        orderedGroups.forEach((g, gIdx) => {
+        nonZeroGroups.forEach((g, gIdx) => {
           const pal = getWordDiseasePalette(g.label, gIdx);
           const sortedRows = [...g.rows].sort((a, b) =>
             String(a.date || '').localeCompare(String(b.date || '')) ||
@@ -5128,7 +5234,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
               ),
               docxCell(
                 isFirstOfDate
-                  ? docxPara(docxRun(formatShortThaiDateWord(row.date), { sizePt: 14.5 }), { align: 'center', before: 0, after: 0 })
+                  ? docxPara(docxRun(formatWordFullThaiDate(row.date, false), { sizePt: 14.5 }), { align: 'center', before: 0, after: 0 })
                   : '',
                 { width: colW[1], fill: pal.rowFill, vAlign: 'top', vMerge: isFirstOfDate ? 'restart' : 'continue' }
               ),
@@ -5145,7 +5251,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
                 { width: colW[4], fill: dStyle.fill, vAlign: 'center' }
               ),
               docxCell(
-                docxPara(docxRun(row.note || '', { sizePt: 14 }), { align: 'left', before: 0, after: 0 }),
+                docxPara(docxRun(row.note || '', { sizePt: 14, zwsp: true }), { align: 'left', before: 0, after: 0 }),
                 { width: colW[5], fill: pal.rowFill, vAlign: 'center' }
               )
             ]));
@@ -5160,7 +5266,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
         bodyParts.push(docxTable(tableRows, colW, { bordered: true, borderColor: '1F2937', borderSz: 6 }));
 
-        const blob = await buildDocxBlob(bodyParts.join('\n'), [], 1080);
+        const blob = await buildDocxBlob(bodyParts.join('\n'), [], { top: 1080, right: 1080, bottom: 1080, left: 1080, pageNumber: true, lineSpacing: 240 });
         this.app.closeSheet(true);
         await saveDocxBlob(blob, `รายงานสถานการณ์โรคเฝ้าระวัง_${an.start}_${an.end}.docx`, (m, t) => this.app.toast(m, t));
       } catch (err) {
@@ -5886,6 +5992,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       holidayVisits,
       holidaysWithData,
       totalCalendarHolidays,
+      peakDayISO,
+      peakDayCount,
       peakDayLabel,
       topStudentsList,
       monthlySeries,
@@ -6947,7 +7055,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       : `ประจำ${range.label}`;
 
     this._sarWordDraft = {
-      reportTitle: 'รายงานสถิติการให้บริการงานส่งเสริมสุขภาพและเรือนพยาบาล',
+      reportTitle: 'รายงานสถิติการให้บริการงานส่งเสริมสุขภาพ',
       periodLabel: periodPrefix,
       includeCharts: true,
       includeTopStudents: true,
@@ -6962,7 +7070,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const d = this._sarWordDraft;
     if (!d) return;
     const agg = this.aggregateStatsForPeriod();
-    const symCount = Object.keys(agg.symCnt || {}).length;
+    const symCount = Object.values(agg.symCnt || {}).filter(v => v > 0).length;
 
     this.app.openSheet(`
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
@@ -7001,16 +7109,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             <input type="checkbox" ${d.includeCharts ? 'checked' : ''} onchange="window.ROLE_NURSE._sarWordDraft.includeCharts=this.checked;" class="w-4 h-4 accent-[#203A3C]" />
           </label>
           <label class="flex items-center justify-between gap-2 cursor-pointer">
-            <span class="font-semibold text-ink">แสดงรายชื่อนักเรียนที่ใช้บริการบ่อย (Top 3)</span>
+            <span class="font-semibold text-ink">แสดงรายชื่อนักเรียนที่ใช้บริการบ่อย (3 อันดับแรก)</span>
             <input type="checkbox" ${d.includeTopStudents ? 'checked' : ''} onchange="window.ROLE_NURSE._sarWordDraft.includeTopStudents=this.checked;" class="w-4 h-4 accent-[#203A3C]" />
           </label>
         </div>
 
         <div class="p-3 rounded-2xl bg-[#E6F1F4] text-[11.5px] text-ink space-y-1">
-          <p class="font-bold">หัวข้อในรายงานภาษาสุภาพทางการ (.docx):</p>
-          <p>• ความเรียงสรุปภาพรวมอัตโนมัติ + ตารางตัวเลขหลัก + แผนภูมิฝังความคมชัด 2x</p>
-          <p>• ตารางจำแนกรายหอนอน, การดูแลและส่งต่อ, ช่วงเวลาเคสหนาแน่น</p>
-          <p>• ตารางกลุ่มอาการ <b>ครบทุกกลุ่ม (${symCount} กลุ่ม ไม่ตัดทอน)</b> + สรุปโรคติดต่อ + กรอบลงนามผู้บริหาร</p>
+          <p class="font-bold">รูปแบบเอกสารราชการ (.docx มาตรฐานสารบรรณ):</p>
+          <p>• ฟอนต์ TH SarabunPSK 16 พอยต์ · ขอบซ้าย 3 ซม. พร้อมเลขหน้าอัตโนมัติ · ตัดคำไทยเต็มบรรทัดแบบกระจายไทย</p>
+          <p>• ใช้ภาษาทางการเต็มรูป (ไม่ใช้คำย่อ) ใช้คำว่าร้อยละแทนเครื่องหมาย % และข้ามสถิติที่เป็น 0 อัตโนมัติ</p>
+          <p>• แสดงตารางกลุ่มอาการ <b>ครบทุกกลุ่มที่มีข้อมูล (${symCount} กลุ่ม)</b> + แผนภูมิ 2x + กรอบลงนาม</p>
         </div>
       </div>
 
@@ -7069,73 +7177,76 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const uiBuckets = this.getSarChartBuckets(false);
     const images = [];
 
-    // ภาพที่ 1: กราฟแท่งรายหอนอน 2x (1160 x 430)
-    const dormVals = uiBuckets.map(b => agg.dormCnt[b.id] || 0);
-    const dormLabelPlugin = {
-      id: 'plpWordDormLabels',
-      afterDatasetsDraw(chart) {
-        const { ctx: c } = chart;
-        const meta = chart.getDatasetMeta(0);
-        if (!meta?.data) return;
-        c.save();
-        c.font = '700 22px Sarabun, sans-serif';
-        c.fillStyle = '#203A3C';
-        c.textAlign = 'center';
-        c.textBaseline = 'bottom';
-        meta.data.forEach((bar, i) => {
-          const v = dormVals[i] || 0;
-          if (v > 0) c.fillText(String(v), bar.x, bar.y - 10);
-        });
-        c.restore();
-      }
-    };
-
-    const img1Bytes = await this.renderOffscreenChartPngBytes({
-      type: 'bar',
-      data: {
-        labels: uiBuckets.map(b => b.label),
-        datasets: [{
-          data: dormVals,
-          backgroundColor: uiBuckets.map(b => b.color),
-          borderRadius: { topLeft: 14, topRight: 14, bottomLeft: 0, bottomRight: 0 },
-          borderSkipped: 'bottom',
-          maxBarThickness: 78
-        }]
-      },
-      options: {
-        layout: { padding: { top: 44, right: 24, left: 16, bottom: 12 } },
-        plugins: { legend: { display: false } },
-        scales: {
-          x: {
-            grid: { display: false },
-            border: { color: '#CBD5E1' },
-            ticks: { color: '#1E293B', font: { size: 22, weight: '700', family: 'Sarabun, sans-serif' } }
-          },
-          y: {
-            beginAtZero: true,
-            grace: '18%',
-            border: { display: false },
-            grid: { color: '#E2E8F0', borderDash: [6, 6] },
-            ticks: { stepSize: 1, precision: 0, color: '#475569', font: { size: 19, family: 'Sarabun, sans-serif' } }
-          }
+    // ภาพที่ 1: กราฟแท่งรายหอนอน 2x (ข้ามหอนอนที่มียอดเป็น 0)
+    const activeDormBuckets = uiBuckets.filter(b => (agg.dormCnt[b.id] || 0) > 0);
+    if (activeDormBuckets.length) {
+      const dormVals = activeDormBuckets.map(b => agg.dormCnt[b.id] || 0);
+      const dormLabelPlugin = {
+        id: 'plpWordDormLabels',
+        afterDatasetsDraw(chart) {
+          const { ctx: c } = chart;
+          const meta = chart.getDatasetMeta(0);
+          if (!meta?.data) return;
+          c.save();
+          c.font = '700 22px Sarabun, sans-serif';
+          c.fillStyle = '#203A3C';
+          c.textAlign = 'center';
+          c.textBaseline = 'bottom';
+          meta.data.forEach((bar, i) => {
+            const v = dormVals[i] || 0;
+            if (v > 0) c.fillText(String(v), bar.x, bar.y - 10);
+          });
+          c.restore();
         }
-      },
-      plugins: [dormLabelPlugin]
-    }, 1160, 430);
+      };
 
-    if (img1Bytes) {
-      images.push({
-        rId: 'rId10',
-        docPrId: 101,
-        filename: 'chart_dorm.png',
-        bytes: img1Bytes,
-        cxEmu: 5760000,
-        cyEmu: Math.round(5760000 * 430 / 1160),
-        caption: 'แผนภูมิที่ 1 จำนวนครั้งการรับบริการที่เรือนพยาบาลจำแนกตามหอนอนและนักเรียนไป-กลับ'
-      });
+      const img1Bytes = await this.renderOffscreenChartPngBytes({
+        type: 'bar',
+        data: {
+          labels: activeDormBuckets.map(b => b.label),
+          datasets: [{
+            data: dormVals,
+            backgroundColor: activeDormBuckets.map(b => b.color),
+            borderRadius: { topLeft: 14, topRight: 14, bottomLeft: 0, bottomRight: 0 },
+            borderSkipped: 'bottom',
+            maxBarThickness: 78
+          }]
+        },
+        options: {
+          layout: { padding: { top: 44, right: 24, left: 16, bottom: 12 } },
+          plugins: { legend: { display: false } },
+          scales: {
+            x: {
+              grid: { display: false },
+              border: { color: '#CBD5E1' },
+              ticks: { color: '#1E293B', font: { size: 22, weight: '700', family: 'Sarabun, sans-serif' } }
+            },
+            y: {
+              beginAtZero: true,
+              grace: '18%',
+              border: { display: false },
+              grid: { color: '#E2E8F0', borderDash: [6, 6] },
+              ticks: { stepSize: 1, precision: 0, color: '#475569', font: { size: 19, family: 'Sarabun, sans-serif' } }
+            }
+          }
+        },
+        plugins: [dormLabelPlugin]
+      }, 1160, 430);
+
+      if (img1Bytes) {
+        images.push({
+          rId: 'rId10',
+          docPrId: 101,
+          filename: 'chart_dorm.png',
+          bytes: img1Bytes,
+          cxEmu: 5760000,
+          cyEmu: Math.round(5760000 * 430 / 1160),
+          caption: 'แผนภูมิที่ 1 จำนวนครั้งการรับบริการงานส่งเสริมสุขภาพจำแนกตามหอนอนและนักเรียนไป-กลับ'
+        });
+      }
     }
 
-    // ภาพที่ 2: กราฟรายวัน / รายเดือนจำแนกตามหอ + เส้นประค่าเฉลี่ย + ▲ Max / ▼ Min (1160 x 470)
+    // ภาพที่ 2: กราฟรายวัน / รายเดือนจำแนกตามหอ (ข้ามวัน/เดือนที่เป็น 0 + ใช้ชื่อเดือนเต็มไม่ใช้คำย่อ)
     let labels = [];
     const seriesByBucket = {};
     if (isMonth) {
@@ -7143,146 +7254,159 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const [yy, mm] = mk.split('-').map(Number);
       const daysInMonth = new Date(yy, mm, 0).getDate();
       const dailyStack = agg.singleDoc?.dailyStack || {};
-      labels = Array.from({ length: daysInMonth }, (_, i) => String(i + 1));
+      const keptDays = [];
+      for (let i = 0; i < daysInMonth; i++) {
+        const daySum = uiBuckets.reduce((acc, b) => acc + (Number(dailyStack[b.id]?.[i]) || 0), 0);
+        if (daySum > 0) keptDays.push(i);
+      }
+      labels = keptDays.map(i => String(i + 1));
       uiBuckets.forEach(b => {
-        seriesByBucket[b.id] = Array.from({ length: daysInMonth }, (_, i) => Number(dailyStack[b.id]?.[i]) || 0);
+        seriesByBucket[b.id] = keptDays.map(i => Number(dailyStack[b.id]?.[i]) || 0);
       });
     } else {
-      labels = agg.monthlySeries.map(m => m.label);
+      const keptMonths = agg.monthlySeries.filter(m =>
+        uiBuckets.reduce((acc, b) => acc + (Number(m.counts[b.id]) || 0), 0) > 0
+      );
+      labels = keptMonths.map(m => {
+        const [, mm] = String(m.ym || '').split('-').map(Number);
+        return THAI_MONTHS_FULL[(mm || 1) - 1] || m.label;
+      });
       uiBuckets.forEach(b => {
-        seriesByBucket[b.id] = agg.monthlySeries.map(m => Number(m.counts[b.id]) || 0);
+        seriesByBucket[b.id] = keptMonths.map(m => Number(m.counts[b.id]) || 0);
       });
     }
 
-    const totals = labels.map((_, idx) => uiBuckets.reduce((acc, b) => acc + (seriesByBucket[b.id]?.[idx] || 0), 0));
-    const posTotals = totals.filter(v => v > 0);
-    const meanVal = posTotals.length ? posTotals.reduce((a, v) => a + v, 0) / posTotals.length : 0;
-    const maxVal = posTotals.length ? Math.max(...posTotals) : 0;
-    const minVal = posTotals.length ? Math.min(...posTotals) : 0;
-    const showMin = posTotals.length > 1 && minVal < maxVal;
+    if (labels.length) {
+      const totals = labels.map((_, idx) => uiBuckets.reduce((acc, b) => acc + (seriesByBucket[b.id]?.[idx] || 0), 0));
+      const posTotals = totals.filter(v => v > 0);
+      const meanVal = posTotals.length ? posTotals.reduce((a, v) => a + v, 0) / posTotals.length : 0;
+      const maxVal = posTotals.length ? Math.max(...posTotals) : 0;
+      const minVal = posTotals.length ? Math.min(...posTotals) : 0;
+      const showMin = posTotals.length > 1 && minVal < maxVal;
 
-    const dailyWordOverlay = {
-      id: 'plpWordDailyOverlay',
-      afterDatasetsDraw(chart) {
-        const { ctx: c, chartArea, scales } = chart;
-        if (!chartArea || !scales.x || !scales.y) return;
-        if (meanVal > 0) {
-          const yMean = scales.y.getPixelForValue(meanVal);
-          if (yMean >= chartArea.top && yMean <= chartArea.bottom) {
-            c.save();
-            c.beginPath();
-            c.setLineDash([8, 6]);
-            c.strokeStyle = 'rgba(32, 58, 60, 0.55)';
-            c.lineWidth = 2;
-            c.moveTo(chartArea.left, yMean);
-            c.lineTo(chartArea.right, yMean);
-            c.stroke();
-            c.setLineDash([]);
-            const tag = `ค่าเฉลี่ย ${meanVal.toFixed(1)} ครั้ง`;
-            c.font = '700 18px Sarabun, sans-serif';
-            const tw = c.measureText(tag).width + 14;
-            const tx = chartArea.right - tw - 6;
-            const ty = Math.max(chartArea.top + 4, yMean - 28);
-            c.fillStyle = 'rgba(255,255,255,0.94)';
-            c.fillRect(tx, ty, tw, 24);
-            c.fillStyle = '#334155';
-            c.textAlign = 'left';
-            c.textBaseline = 'middle';
-            c.fillText(tag, tx + 7, ty + 12);
-            c.restore();
+      const dailyWordOverlay = {
+        id: 'plpWordDailyOverlay',
+        afterDatasetsDraw(chart) {
+          const { ctx: c, chartArea, scales } = chart;
+          if (!chartArea || !scales.x || !scales.y) return;
+          if (meanVal > 0) {
+            const yMean = scales.y.getPixelForValue(meanVal);
+            if (yMean >= chartArea.top && yMean <= chartArea.bottom) {
+              c.save();
+              c.beginPath();
+              c.setLineDash([8, 6]);
+              c.strokeStyle = 'rgba(32, 58, 60, 0.55)';
+              c.lineWidth = 2;
+              c.moveTo(chartArea.left, yMean);
+              c.lineTo(chartArea.right, yMean);
+              c.stroke();
+              c.setLineDash([]);
+              const tag = `ค่าเฉลี่ย ${meanVal.toFixed(1)} ครั้ง`;
+              c.font = '700 18px Sarabun, sans-serif';
+              const tw = c.measureText(tag).width + 14;
+              const tx = chartArea.right - tw - 6;
+              const ty = Math.max(chartArea.top + 4, yMean - 28);
+              c.fillStyle = 'rgba(255,255,255,0.94)';
+              c.fillRect(tx, ty, tw, 24);
+              c.fillStyle = '#334155';
+              c.textAlign = 'left';
+              c.textBaseline = 'middle';
+              c.fillText(tag, tx + 7, ty + 12);
+              c.restore();
+            }
           }
+          c.save();
+          c.textAlign = 'center';
+          c.textBaseline = 'bottom';
+          totals.forEach((tot, i) => {
+            if (tot <= 0) return;
+            const x = scales.x.getPixelForValue(i);
+            const y = scales.y.getPixelForValue(tot);
+            if (maxVal > 0 && tot === maxVal) {
+              c.font = '700 19px Sarabun, sans-serif';
+              c.fillStyle = '#DC2626';
+              c.fillText(`▲${tot}`, x, y - 6);
+            } else if (showMin && tot === minVal) {
+              c.font = '700 19px Sarabun, sans-serif';
+              c.fillStyle = '#2563EB';
+              c.fillText(`▼${tot}`, x, y - 6);
+            } else {
+              c.font = '600 17px Sarabun, sans-serif';
+              c.fillStyle = '#334155';
+              c.fillText(String(tot), x, y - 5);
+            }
+          });
+          c.restore();
         }
-        c.save();
-        c.textAlign = 'center';
-        c.textBaseline = 'bottom';
-        totals.forEach((tot, i) => {
-          if (tot <= 0) return;
-          const x = scales.x.getPixelForValue(i);
-          const y = scales.y.getPixelForValue(tot);
-          if (maxVal > 0 && tot === maxVal) {
-            c.font = '700 19px Sarabun, sans-serif';
-            c.fillStyle = '#DC2626';
-            c.fillText(`▲${tot}`, x, y - 6);
-          } else if (showMin && tot === minVal) {
-            c.font = '700 19px Sarabun, sans-serif';
-            c.fillStyle = '#2563EB';
-            c.fillText(`▼${tot}`, x, y - 6);
-          } else {
-            c.font = '600 17px Sarabun, sans-serif';
-            c.fillStyle = '#334155';
-            c.fillText(String(tot), x, y - 5);
-          }
-        });
-        c.restore();
-      }
-    };
+      };
 
-    const img2Bytes = await this.renderOffscreenChartPngBytes({
-      type: 'bar',
-      data: {
-        labels,
-        datasets: uiBuckets.map(b => ({
-          label: b.label,
-          data: seriesByBucket[b.id] || [],
-          backgroundColor: b.color,
-          borderColor: '#FFFFFF',
-          borderWidth: 1.5,
-          borderRadius: 4,
-          maxBarThickness: isMonth ? 30 : 62
-        })).filter(ds => ds.data.some(v => v > 0))
-      },
-      options: {
-        layout: { padding: { top: 44, right: 20, left: 12, bottom: 8 } },
-        plugins: {
-          legend: {
-            position: 'bottom',
-            labels: {
-              usePointStyle: true,
-              pointStyle: 'circle',
-              boxWidth: 14,
-              padding: 18,
-              color: '#1E293B',
-              font: { size: 19, weight: '600', family: 'Sarabun, sans-serif' }
+      const img2Bytes = await this.renderOffscreenChartPngBytes({
+        type: 'bar',
+        data: {
+          labels,
+          datasets: uiBuckets.map(b => ({
+            label: b.label,
+            data: seriesByBucket[b.id] || [],
+            backgroundColor: b.color,
+            borderColor: '#FFFFFF',
+            borderWidth: 1.5,
+            borderRadius: 4,
+            maxBarThickness: isMonth ? 34 : 62
+          })).filter(ds => ds.data.some(v => v > 0))
+        },
+        options: {
+          layout: { padding: { top: 44, right: 20, left: 12, bottom: 8 } },
+          plugins: {
+            legend: {
+              position: 'bottom',
+              labels: {
+                usePointStyle: true,
+                pointStyle: 'circle',
+                boxWidth: 14,
+                padding: 18,
+                color: '#1E293B',
+                font: { size: 19, weight: '600', family: 'Sarabun, sans-serif' }
+              }
+            }
+          },
+          scales: {
+            x: {
+              stacked: true,
+              grid: { display: false },
+              border: { color: '#CBD5E1' },
+              ticks: {
+                color: '#334155',
+                font: { size: isMonth ? 17 : (labels.length > 8 ? 15 : 19), weight: '600', family: 'Sarabun, sans-serif' },
+                maxRotation: 0,
+                minRotation: 0
+              }
+            },
+            y: {
+              stacked: true,
+              beginAtZero: true,
+              grace: '18%',
+              border: { display: false },
+              grid: { color: '#E2E8F0', borderDash: [6, 6] },
+              ticks: { stepSize: 1, precision: 0, color: '#475569', font: { size: 18, family: 'Sarabun, sans-serif' } }
             }
           }
         },
-        scales: {
-          x: {
-            stacked: true,
-            grid: { display: false },
-            border: { color: '#CBD5E1' },
-            ticks: {
-              color: '#334155',
-              font: { size: isMonth ? 17 : 20, weight: '600', family: 'Sarabun, sans-serif' },
-              maxRotation: 0,
-              minRotation: 0
-            }
-          },
-          y: {
-            stacked: true,
-            beginAtZero: true,
-            grace: '18%',
-            border: { display: false },
-            grid: { color: '#E2E8F0', borderDash: [6, 6] },
-            ticks: { stepSize: 1, precision: 0, color: '#475569', font: { size: 18, family: 'Sarabun, sans-serif' } }
-          }
-        }
-      },
-      plugins: [dailyWordOverlay]
-    }, 1160, 470);
+        plugins: [dailyWordOverlay]
+      }, 1160, 470);
 
-    if (img2Bytes) {
-      images.push({
-        rId: 'rId11',
-        docPrId: 102,
-        filename: 'chart_daily.png',
-        bytes: img2Bytes,
-        cxEmu: 5760000,
-        cyEmu: Math.round(5760000 * 470 / 1160),
-        caption: isMonth
-          ? 'แผนภูมิที่ 2 แนวโน้มจำนวนผู้รับบริการรายวันจำแนกตามหอนอน พร้อมค่าเฉลี่ย (เส้นประ) และวันสูงสุด/ต่ำสุด'
-          : 'แผนภูมิที่ 2 แนวโน้มจำนวนผู้รับบริการรายเดือนจำแนกตามหอนอน พร้อมค่าเฉลี่ย (เส้นประ) และเดือนสูงสุด/ต่ำสุด'
-      });
+      if (img2Bytes) {
+        images.push({
+          rId: 'rId11',
+          docPrId: 102,
+          filename: 'chart_daily.png',
+          bytes: img2Bytes,
+          cxEmu: 5760000,
+          cyEmu: Math.round(5760000 * 470 / 1160),
+          caption: isMonth
+            ? `แผนภูมิที่ ${images.length + 1} แนวโน้มจำนวนผู้รับบริการรายวันจำแนกตามหอนอน พร้อมค่าเฉลี่ย (เส้นประ) และวันที่มีจำนวนสูงสุดและต่ำสุด`
+            : `แผนภูมิที่ ${images.length + 1} แนวโน้มจำนวนผู้รับบริการรายเดือนจำแนกตามหอนอน พร้อมค่าเฉลี่ย (เส้นประ) และเดือนที่มีจำนวนสูงสุดและต่ำสุด`
+        });
+      }
     }
 
     return images;
@@ -7299,27 +7423,33 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     const run = async () => {
       this.exportingWord = true;
-      this.app.showLoadingOverlay?.('กำลังสร้างรายงาน Word ทางการ (.docx)', 'กำลังจัดรูปแบบตารางและแผนภูมิความคมชัดสูง...');
+      this.app.showLoadingOverlay?.('กำลังสร้างรายงาน Word ทางการ (.docx)', 'กำลังจัดรูปแบบสารบรรณและแผนภูมิความคมชัดสูง...');
       try {
         const totalV = agg.totalVisits || 0;
-        const pctStr = (v, base = totalV) => base > 0 ? `${((v / base) * 100).toFixed(1)}%` : '0.0%';
+        const pctNum = (v, base = totalV) => base > 0 ? ((v / base) * 100).toFixed(1) : '0.0';
 
         const avgWorkOpen = agg.workDaysWithData ? (agg.workDayVisits / agg.workDaysWithData).toFixed(2) : '0.00';
         const avgHolOpen = agg.holidaysWithData ? (agg.holidayVisits / agg.holidaysWithData).toFixed(2) : '0.00';
         const avgWorkAll = agg.totalCalendarWorkdays ? (agg.workDayVisits / agg.totalCalendarWorkdays).toFixed(2) : '0.00';
         const avgHolAll = agg.totalCalendarHolidays ? (agg.holidayVisits / agg.totalCalendarHolidays).toFixed(2) : '0.00';
+        const peakDayWordLabel = (agg.peakDayISO && agg.peakDayCount > 0)
+          ? `${formatWordFullThaiDate(agg.peakDayISO, false)} (${agg.peakDayCount} ครั้ง)`
+          : '';
 
-        // ข้อมูลหอนอนและกลุ่มอาการครบทั้งหมด (ไม่ตัดทอน!)
+        // กรองเฉพาะรายการที่ค่า > 0 ทุกหมวด (ข้ามสถิติที่เป็น 0)
         const dormRowsData = [
           ...DORMS.map(dm => ({ id: dm.id, label: `หอ${dm.full}`, count: agg.dormCnt[dm.id] || 0 })),
           { id: 'day', label: 'นักเรียนไป-กลับ', count: agg.dormCnt.day || 0 }
-        ];
+        ].filter(r => r.count > 0);
         const topDorm = [...dormRowsData].sort((a, b) => b.count - a.count)[0];
-        const allSymRows = Object.entries(agg.symCnt || {}).sort((a, b) => b[1] - a[1]);
+
+        const allSymRows = Object.entries(agg.symCnt || {})
+          .filter(([, cnt]) => cnt > 0)
+          .sort((a, b) => b[1] - a[1]);
         const totalSymMentions = allSymRows.reduce((acc, [, v]) => acc + v, 0);
         const topSym = allSymRows[0];
 
-        // โรคติดต่อในโรงเรียนในช่วงเวลาที่เลือก (แยกโรคเดี่ยว vs โรคพบร่วม)
+        // โรคติดต่อในโรงเรียนในช่วงเวลาที่เลือก (แยกโรคเดี่ยว vs โรคพบร่วม, เฉพาะ > 0)
         const periodPathogenEvents = this.getNormalizedPathogenEvents()
           .filter(ev => !ev.preEntry && ev.date >= range.start && ev.date <= range.end);
         const pComboMap = {};
@@ -7329,74 +7459,120 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           if (!pComboMap[lbl]) pComboMap[lbl] = { label: lbl, isCombo: canon.length > 1, count: 0 };
           pComboMap[lbl].count += 1;
         });
-        const pSingleList = Object.values(pComboMap).filter(x => !x.isCombo).sort((a, b) => b.count - a.count);
-        const pComboList = Object.values(pComboMap).filter(x => x.isCombo).sort((a, b) => b.count - a.count);
+        const pSingleList = Object.values(pComboMap).filter(x => !x.isCombo && x.count > 0).sort((a, b) => b.count - a.count);
+        const pComboList = Object.values(pComboMap).filter(x => x.isCombo && x.count > 0).sort((a, b) => b.count - a.count);
 
-        const images = d.includeCharts ? await this.buildSarWordChartImages(agg, isMonth) : [];
+        const images = (d.includeCharts && totalV > 0) ? await this.buildSarWordChartImages(agg, isMonth) : [];
 
+        // ความกว้างเนื้อหาหน้า A4 แบบ Preset สารบรรณ (ขอบซ้าย 3.0 ซม. + ขวา 2.0 ซม. = 9,071 twips)
         const secTitle = (txt) => docxPara(
           docxRun(txt, { bold: true, sizePt: 16, color: '152729' }),
           { before: 180, after: 80, keepNext: true, borderBottom: 'CBD5E1', borderBottomSz: 6 }
         );
         const thCell = (txt, w, align = 'center') => docxCell(
-          docxPara(docxRun(txt, { bold: true, sizePt: 14.5, color: '152729' }), { align, before: 0, after: 0 }),
+          docxPara(docxRun(txt, { bold: true, sizePt: 15, color: '152729' }), { align, before: 0, after: 0 }),
           { width: w, fill: 'E6F1F4', vAlign: 'center' }
         );
         const tdCell = (txt, w, align = 'left', bold = false, fill = '') => docxCell(
-          docxPara(docxRun(txt, { bold, sizePt: 14.5, color: '1F2937' }), { align, before: 0, after: 0 }),
+          docxPara(docxRun(txt, { bold, sizePt: 15, color: '1F2937' }), { align, before: 0, after: 0 }),
           { width: w, fill: fill || undefined, vAlign: 'center' }
         );
 
         const bodyParts = [];
 
-        // ส่วนหัวเอกสารทางการ
-        bodyParts.push(docxPara(docxRun(d.reportTitle || 'รายงานสถิติการให้บริการงานส่งเสริมสุขภาพและเรือนพยาบาล', { bold: true, sizePt: 18, color: '152729' }), { align: 'center', before: 0, after: 30 }));
-        bodyParts.push(docxPara(docxRun(schoolName, { bold: true, sizePt: 16.5, color: '152729' }), { align: 'center', before: 0, after: 30 }));
-        bodyParts.push(docxPara(docxRun(`${d.periodLabel || range.label} (ตั้งแต่วันที่ ${this.formatFormalThaiDate(range.start)} ถึงวันที่ ${this.formatFormalThaiDate(range.end)})`, { sizePt: 15, color: '334155' }), { align: 'center', before: 0, after: 160, borderBottom: '203A3C', borderBottomSz: 12 }));
+        // ส่วนหัวเอกสารทางการ (ไม่ใช้คำย่อ)
+        bodyParts.push(docxPara(docxRun(d.reportTitle || 'รายงานสถิติการให้บริการงานส่งเสริมสุขภาพ', { bold: true, sizePt: 18, color: '152729' }), { align: 'center', before: 0, after: 30 }));
+        bodyParts.push(docxPara(docxRun(schoolName, { bold: true, sizePt: 17, color: '152729' }), { align: 'center', before: 0, after: 30 }));
+        bodyParts.push(docxPara(docxRun(`${d.periodLabel || range.label} (ตั้งแต่${formatWordFullThaiDate(range.start, true)} ถึง${formatWordFullThaiDate(range.end, true)})`, { sizePt: 16, color: '334155' }), { align: 'center', before: 0, after: 160, borderBottom: '203A3C', borderBottomSz: 12 }));
 
-        // 1. สรุปภาพรวม (ความเรียงภาษาสุภาพทางการอัตโนมัติ)
-        bodyParts.push(secTitle('1. สรุปภาพรวมการให้บริการ'));
+        // 1. สรุปภาพรวม (ความเรียงภาษาสุภาพทางการ · ตัดคำไทย U+200B · จัดกระจายไทย · ย่อหน้า 1.25 ซม.)
+        let secNum = 1;
+        bodyParts.push(secTitle(`${secNum}. สรุปภาพรวมการให้บริการ`));
+        secNum++;
 
         const periodWord = this.statsGranularity === 'month' ? 'ในรอบเดือนดังกล่าว' : this.statsGranularity === 'term' ? 'ตลอดภาคเรียนดังกล่าว' : 'ตลอดปีการศึกษาดังกล่าว';
-        const p1Text = totalV > 0
-          ? `งานส่งเสริมสุขภาพและเรือนพยาบาล ${schoolName} ได้ดำเนินการดูแลสุขภาพ ปฐมพยาบาล และติดตามอาการเจ็บป่วยของนักเรียน${periodWord} มีนักเรียนเข้ารับบริการรวมทั้งสิ้น ${totalV.toLocaleString()} ครั้ง (${isMonth ? 'คิดเป็นรายบุคคลจำนวน' : 'ยอดสะสมรายบุคคลจำนวน'} ${agg.uniqueCount.toLocaleString()} คน) แบ่งเป็นการรับบริการในวันทำการจำนวน ${agg.workDayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgWorkOpen} ครั้งต่อวันเปิดทำการ) และในวันหยุดจำนวน ${agg.holidayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgHolOpen} ครั้งต่อวันที่มีผู้รับบริการ) โดยมีวันที่มีผู้มารับบริการสูงสุด คือ ${agg.peakDayLabel}`
-          : `งานส่งเสริมสุขภาพและเรือนพยาบาล ${schoolName} ไม่มีรายการบันทึกการเข้ารับบริการของนักเรียนในช่วงเวลาที่เลือก`;
-
-        bodyParts.push(docxPara(docxRun(p1Text, { sizePt: 15.5 }), { align: 'both', firstLine: 720, before: 40, after: 80 }));
 
         if (totalV > 0) {
-          const topDormTxt = topDorm && topDorm.count > 0
-            ? `กลุ่มที่เข้ารับบริการมากที่สุด ได้แก่ ${topDorm.label} จำนวน ${topDorm.count.toLocaleString()} ครั้ง (${pctStr(topDorm.count)})`
+          const uniquePart = agg.uniqueCount > 0
+            ? ` (${isMonth ? 'คิดเป็นรายบุคคลจำนวน' : 'ยอดสะสมรายบุคคลจำนวน'} ${agg.uniqueCount.toLocaleString()} คน)`
             : '';
-          const topSymTxt = topSym
-            ? `อาการที่พบมากเป็นอันดับแรก คือ ${topSym[0]} จำนวน ${topSym[1].toLocaleString()} ครั้ง`
-            : '';
-          const referTxt = agg.refStats.refer > 0
-            ? `มีการส่งต่อนักเรียนไปรับการรักษา ณ สถานพยาบาลภายนอกจำนวน ${agg.refStats.refer.toLocaleString()} ครั้ง${agg.refStats.referDurationCount ? ` (ใช้ระยะเวลาดำเนินการเฉลี่ย ${formatDurationThai(agg.refAvgMins)})` : ''}`
-            : 'ไม่มีรายการส่งต่อนักเรียนไปรับการรักษา ณ สถานพยาบาลภายนอก';
-          const p2Sentence = [topDormTxt, topSymTxt, referTxt].filter(Boolean).join(' สำหรับ') + ' ทั้งนี้ กลุ่มงานส่งเสริมสุขภาพได้บันทึกและติดตามอาการอย่างใกล้ชิดตามมาตรฐานความปลอดภัยของสถานศึกษา';
-          bodyParts.push(docxPara(docxRun(p2Sentence, { sizePt: 15.5 }), { align: 'both', firstLine: 720, before: 0, after: 100 }));
+          let daySplitPart = '';
+          if (agg.workDayVisits > 0 && agg.holidayVisits > 0) {
+            daySplitPart = ` แบ่งเป็นการรับบริการในวันทำการจำนวน ${agg.workDayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgWorkOpen} ครั้งต่อวันเปิดทำการ) และในวันหยุดจำนวน ${agg.holidayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgHolOpen} ครั้งต่อวันที่มีผู้รับบริการ)`;
+          } else if (agg.workDayVisits > 0) {
+            daySplitPart = ` เป็นการรับบริการในวันทำการจำนวน ${agg.workDayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgWorkOpen} ครั้งต่อวันเปิดทำการ)`;
+          } else if (agg.holidayVisits > 0) {
+            daySplitPart = ` เป็นการรับบริการในวันหยุดจำนวน ${agg.holidayVisits.toLocaleString()} ครั้ง (เฉลี่ย ${avgHolOpen} ครั้งต่อวันที่มีผู้รับบริการ)`;
+          }
+          const peakPart = peakDayWordLabel ? ` โดยมีวันที่มีผู้มารับบริการสูงสุด คือ วันที่ ${peakDayWordLabel}` : '';
+          const p1Text = `งานส่งเสริมสุขภาพ ${schoolName} ได้ดำเนินการดูแลสุขภาพ ปฐมพยาบาล และติดตามอาการเจ็บป่วยของนักเรียน${periodWord} มีนักเรียนเข้ารับบริการรวมทั้งสิ้น ${totalV.toLocaleString()} ครั้ง${uniquePart}${daySplitPart}${peakPart}`;
+          bodyParts.push(docxPara(docxRun(p1Text, { sizePt: 16, zwsp: true }), { align: 'thaiDistribute', firstLine: 709, before: 40, after: 80 }));
+
+          const p2Clauses = [];
+          if (topDorm && topDorm.count > 0) {
+            p2Clauses.push(`กลุ่มที่เข้ารับบริการมากที่สุด ได้แก่ ${topDorm.label} จำนวน ${topDorm.count.toLocaleString()} ครั้ง (ร้อยละ ${pctNum(topDorm.count)})`);
+          }
+          if (topSym && topSym[1] > 0) {
+            p2Clauses.push(`อาการที่พบมากเป็นอันดับแรก คือ ${topSym[0]} จำนวน ${topSym[1].toLocaleString()} ครั้ง (ร้อยละ ${pctNum(topSym[1], totalSymMentions)})`);
+          }
+          if (agg.refStats.refer > 0) {
+            const durFull = agg.refStats.referDurationCount ? formatWordDurationFull(agg.refAvgMins) : '';
+            p2Clauses.push(`มีการส่งต่อนักเรียนไปรับการรักษา ณ สถานพยาบาลภายนอกจำนวน ${agg.refStats.refer.toLocaleString()} ครั้ง${durFull ? ` (ใช้ระยะเวลาดำเนินการเฉลี่ย ${durFull})` : ''}`);
+          }
+          const p2Lead = p2Clauses.length ? p2Clauses.join(' สำหรับ') + ' ' : '';
+          const p2Text = `${p2Lead}ทั้งนี้ งานส่งเสริมสุขภาพได้บันทึกและติดตามอาการของนักเรียนอย่างใกล้ชิดตามมาตรฐานความปลอดภัยของสถานศึกษา`;
+          bodyParts.push(docxPara(docxRun(p2Text, { sizePt: 16, zwsp: true }), { align: 'thaiDistribute', firstLine: 709, before: 0, after: 100 }));
+        } else {
+          const pEmpty = `งานส่งเสริมสุขภาพ ${schoolName} ไม่มีรายการบันทึกการเข้ารับบริการของนักเรียนในช่วงเวลาดังกล่าว`;
+          bodyParts.push(docxPara(docxRun(pEmpty, { sizePt: 16, zwsp: true }), { align: 'thaiDistribute', firstLine: 709, before: 40, after: 100 }));
         }
 
-        // ตารางสรุปตัวเลขหลัก
-        const kpiW = [5400, 2100, 2246];
-        const kpiRows = [
-          docxRow([thCell('รายการตัวชี้วัดสำคัญ', kpiW[0], 'left'), thCell('จำนวน / ค่าเฉลี่ย', kpiW[1]), thCell('หมายเหตุ', kpiW[2])], { header: true }),
-          docxRow([tdCell(isMonth ? 'นักเรียนที่มารับบริการ (รายบุคคล)' : 'ยอดสะสมนักเรียนที่มารับบริการ (รายบุคคล)', kpiW[0]), tdCell(`${agg.uniqueCount.toLocaleString()} คน`, kpiW[1], 'right', true), tdCell('-', kpiW[2], 'center')]),
-          docxRow([tdCell('จำนวนครั้งการรับบริการทั้งหมด', kpiW[0]), tdCell(`${totalV.toLocaleString()} ครั้ง`, kpiW[1], 'right', true), tdCell('รวมทุกช่วงเวลา', kpiW[2], 'center')], {}),
-          docxRow([tdCell(`การรับบริการในวันทำการ (มีผู้รับบริการ ${agg.workDaysWithData} วัน)`, kpiW[0]), tdCell(`${agg.workDayVisits.toLocaleString()} ครั้ง`, kpiW[1], 'right', true), tdCell(`เฉลี่ยวันเปิด ${avgWorkOpen} / ทุกวัน ${avgWorkAll}`, kpiW[2], 'center')]),
-          docxRow([tdCell(`การรับบริการในวันหยุด (มีผู้รับบริการ ${agg.holidaysWithData} วัน)`, kpiW[0]), tdCell(`${agg.holidayVisits.toLocaleString()} ครั้ง`, kpiW[1], 'right', true), tdCell(`เฉลี่ยวันเปิด ${avgHolOpen} / ทุกวัน ${avgHolAll}`, kpiW[2], 'center')]),
-          docxRow([tdCell('วันที่รับบริการสูงสุด', kpiW[0]), tdCell(agg.peakDayLabel, kpiW[1] + kpiW[2], 'right', true)], {})
-        ];
-        // Fix last row gridSpan cleanly
-        kpiRows[kpiRows.length - 1] = docxRow([
-          tdCell('วันที่รับบริการสูงสุด', kpiW[0]),
-          docxCell(docxPara(docxRun(agg.peakDayLabel, { bold: true, sizePt: 14.5, color: '1F5C87' }), { align: 'right', before: 0, after: 0 }), { width: kpiW[1] + kpiW[2], gridSpan: 2, vAlign: 'center' })
-        ]);
-        bodyParts.push(docxTable(kpiRows, kpiW, { bordered: true, borderColor: 'CBD5E1' }));
+        // ตารางสรุปตัวเลขหลัก (แสดงเฉพาะแถวที่ค่า > 0)
+        const kpiW = [4971, 1950, 2150];
+        const kpiDataRows = [];
+        if (agg.uniqueCount > 0) {
+          kpiDataRows.push(docxRow([
+            tdCell(isMonth ? 'นักเรียนที่มารับบริการ (รายบุคคล)' : 'ยอดสะสมนักเรียนที่มารับบริการ (รายบุคคล)', kpiW[0]),
+            tdCell(`${agg.uniqueCount.toLocaleString()} คน`, kpiW[1], 'right', true),
+            tdCell('-', kpiW[2], 'center')
+          ]));
+        }
+        if (totalV > 0) {
+          kpiDataRows.push(docxRow([
+            tdCell('จำนวนครั้งการรับบริการทั้งหมด', kpiW[0]),
+            tdCell(`${totalV.toLocaleString()} ครั้ง`, kpiW[1], 'right', true),
+            tdCell('รวมทุกช่วงเวลา', kpiW[2], 'center')
+          ]));
+        }
+        if (agg.workDayVisits > 0) {
+          kpiDataRows.push(docxRow([
+            tdCell(`การรับบริการในวันทำการ (มีผู้รับบริการ ${agg.workDaysWithData} วัน)`, kpiW[0]),
+            tdCell(`${agg.workDayVisits.toLocaleString()} ครั้ง`, kpiW[1], 'right', true),
+            tdCell(`เฉลี่ยวันเปิด ${avgWorkOpen} / ทุกวัน ${avgWorkAll}`, kpiW[2], 'center')
+          ]));
+        }
+        if (agg.holidayVisits > 0) {
+          kpiDataRows.push(docxRow([
+            tdCell(`การรับบริการในวันหยุด (มีผู้รับบริการ ${agg.holidaysWithData} วัน)`, kpiW[0]),
+            tdCell(`${agg.holidayVisits.toLocaleString()} ครั้ง`, kpiW[1], 'right', true),
+            tdCell(`เฉลี่ยวันเปิด ${avgHolOpen} / ทุกวัน ${avgHolAll}`, kpiW[2], 'center')
+          ]));
+        }
+        if (peakDayWordLabel) {
+          kpiDataRows.push(docxRow([
+            tdCell('วันที่รับบริการสูงสุด', kpiW[0]),
+            docxCell(docxPara(docxRun(peakDayWordLabel, { bold: true, sizePt: 15, color: '1F5C87' }), { align: 'right', before: 0, after: 0 }), { width: kpiW[1] + kpiW[2], gridSpan: 2, vAlign: 'center' })
+          ]));
+        }
+        if (kpiDataRows.length) {
+          const kpiRows = [
+            docxRow([thCell('รายการตัวชี้วัดสำคัญ', kpiW[0], 'left'), thCell('จำนวน / ค่าเฉลี่ย', kpiW[1]), thCell('หมายเหตุ', kpiW[2])], { header: true }),
+            ...kpiDataRows
+          ];
+          bodyParts.push(docxTable(kpiRows, kpiW, { bordered: true, borderColor: 'CBD5E1' }));
+        }
 
         // 2. แผนภูมิฝังความคมชัดสูง 2x
-        let secNum = 2;
         if (images.length) {
           bodyParts.push(secTitle(`${secNum}. แผนภูมิแสดงสถิติการให้บริการ`));
           secNum++;
@@ -7405,126 +7581,130 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           });
         }
 
-        // 3. ตารางจำแนกรายหอนอน
-        bodyParts.push(secTitle(`${secNum}. สถิติการรับบริการจำแนกตามหอนอนและนักเรียนไป-กลับ`));
-        secNum++;
-        const dColW = [1000, 4946, 1900, 1900];
-        const dormTblRows = [
-          docxRow([thCell('ลำดับ', dColW[0]), thCell('หอนอน / กลุ่มนักเรียน', dColW[1], 'left'), thCell('จำนวน (ครั้ง)', dColW[2]), thCell('ร้อยละ (%)', dColW[3])], { header: true }),
-          ...dormRowsData.map((r, i) => docxRow([
-            tdCell(String(i + 1), dColW[0], 'center', false, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(r.label, dColW[1], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(r.count.toLocaleString(), dColW[2], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(pctStr(r.count), dColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
-          ])),
-          docxRow([
-            docxCell(docxPara(docxRun('รวมทั้งสิ้น', { bold: true, sizePt: 14.5 }), { align: 'center', before: 0, after: 0 }), { width: dColW[0] + dColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
-            tdCell(totalV.toLocaleString(), dColW[2], 'right', true, 'F1F5F9'),
-            tdCell(totalV > 0 ? '100.0%' : '0.0%', dColW[3], 'right', true, 'F1F5F9')
-          ])
-        ];
-        bodyParts.push(docxTable(dormTblRows, dColW, { bordered: true, borderColor: 'CBD5E1' }));
-
-        // 4. การดูแลและส่งต่อ
-        bodyParts.push(secTitle(`${secNum}. ข้อมูลการดูแลรักษาและการส่งต่อ`));
-        secNum++;
-        const refList = [
-          ['ไป-กลับเรือนพยาบาล (ตรวจรักษาและกลับเข้าชั้นเรียน/หอนอน)', agg.refStats.opd || 0],
-          ['ดูแลอาการที่เรือนนอน (วันหยุด / นอกเวลาราชการ)', agg.refStats.dormCare || 0],
-          ['นอนพักสังเกตอาการ ณ เรือนพยาบาล', agg.refStats.admit || 0],
-          ['ส่งต่อผู้ปกครองรับกลับบ้าน', agg.refStats.home || 0],
-          ['ส่งต่อโรงพยาบาลเพื่อรับการรักษาเพิ่มเติม', agg.refStats.refer || 0]
-        ];
-        const rColW = [5946, 1900, 1900];
-        const refTblRows = [
-          docxRow([thCell('ประเภทการดูแลและส่งต่อ', rColW[0], 'left'), thCell('จำนวน (ครั้ง)', rColW[1]), thCell('ร้อยละ (%)', rColW[2])], { header: true }),
-          ...refList.map(([lbl, v], i) => docxRow([
-            tdCell(lbl, rColW[0], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(v.toLocaleString(), rColW[1], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(pctStr(v), rColW[2], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
-          ]))
-        ];
-        bodyParts.push(docxTable(refTblRows, rColW, { bordered: true, borderColor: 'CBD5E1' }));
-        if (agg.refStats.referDurationCount) {
-          bodyParts.push(docxPara(docxRun(`หมายเหตุ: ระยะเวลาในการส่งต่อโรงพยาบาลเฉลี่ย ${formatDurationThai(agg.refAvgMins)} ต่อครั้ง (ระยะเวลารวมทั้งหมด ${formatDurationThai(agg.refStats.referDurationTotalMins)})`, { sizePt: 14, italic: true, color: '475569' }), { before: 60, after: 80 }));
+        // 3. ตารางจำแนกรายหอนอน (เฉพาะหอที่มีข้อมูล > 0, ลบ % ออกจากเซลล์และหัวคอลัมน์)
+        if (dormRowsData.length) {
+          bodyParts.push(secTitle(`${secNum}. สถิติการรับบริการจำแนกตามหอนอนและนักเรียนไป-กลับ`));
+          secNum++;
+          const dColW = [900, 4871, 1700, 1600];
+          const dormTblRows = [
+            docxRow([thCell('ลำดับ', dColW[0]), thCell('หอนอน / กลุ่มนักเรียน', dColW[1], 'left'), thCell('จำนวน (ครั้ง)', dColW[2]), thCell('ร้อยละ', dColW[3])], { header: true }),
+            ...dormRowsData.map((r, i) => docxRow([
+              tdCell(String(i + 1), dColW[0], 'center', false, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(r.label, dColW[1], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(r.count.toLocaleString(), dColW[2], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(pctNum(r.count), dColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
+            ])),
+            docxRow([
+              docxCell(docxPara(docxRun('รวมทั้งสิ้น', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: dColW[0] + dColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
+              tdCell(totalV.toLocaleString(), dColW[2], 'right', true, 'F1F5F9'),
+              tdCell('100.0', dColW[3], 'right', true, 'F1F5F9')
+            ])
+          ];
+          bodyParts.push(docxTable(dormTblRows, dColW, { bordered: true, borderColor: 'CBD5E1' }));
         }
 
-        // 5. ช่วงเวลาที่เคสหนาแน่น 5 ช่วง
-        bodyParts.push(secTitle(`${secNum}. ช่วงเวลาที่มีผู้มารับบริการหนาแน่น`));
-        secNum++;
-        const peakData = [
-          ['ช่วงเช้า', '06.00 – 09.00 น.', agg.peakHours.morning || 0],
-          ['ช่วงสาย', '09.00 – 12.00 น.', agg.peakHours.lateMorning || 0],
-          ['ช่วงเที่ยง', '12.00 – 14.00 น.', agg.peakHours.noon || 0],
-          ['ช่วงบ่าย', '14.00 – 17.00 น.', agg.peakHours.afternoon || 0],
-          ['นอกเวลาราชการ', 'หลังเวลา 17.00 น.', agg.peakHours.afterHours || 0]
-        ];
-        const peakTotal = peakData.reduce((a, x) => a + x[2], 0) || totalV;
-        const pColW = [2800, 3146, 1900, 1900];
-        const peakTblRows = [
-          docxRow([thCell('ช่วงเวลา', pColW[0], 'left'), thCell('กรอบเวลา', pColW[1]), thCell('จำนวน (ครั้ง)', pColW[2]), thCell('ร้อยละ (%)', pColW[3])], { header: true }),
-          ...peakData.map(([lbl, sub, v], i) => docxRow([
-            tdCell(lbl, pColW[0], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(sub, pColW[1], 'center', false, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(v.toLocaleString(), pColW[2], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
-            tdCell(pctStr(v, peakTotal), pColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
-          ]))
-        ];
-        bodyParts.push(docxTable(peakTblRows, pColW, { bordered: true, borderColor: 'CBD5E1' }));
+        // 4. การดูแลและส่งต่อ (ข้ามรายการที่เป็น 0 และข้ามทั้งหัวข้อหากทุกค่าเป็น 0)
+        const refList = [
+          ['ไป-กลับงานส่งเสริมสุขภาพ (ตรวจรักษาและกลับเข้าชั้นเรียนหรือหอนอน)', agg.refStats.opd || 0],
+          ['ดูแลอาการที่เรือนนอน (วันหยุดหรือนอกเวลาราชการ)', agg.refStats.dormCare || 0],
+          ['นอนพักสังเกตอาการ ณ ห้องพยาบาล', agg.refStats.admit || 0],
+          ['ส่งต่อผู้ปกครองรับกลับบ้าน', agg.refStats.home || 0],
+          ['ส่งต่อโรงพยาบาลเพื่อรับการรักษาเพิ่มเติม', agg.refStats.refer || 0]
+        ].filter(([, v]) => v > 0);
+        if (refList.length) {
+          bodyParts.push(secTitle(`${secNum}. ข้อมูลการดูแลรักษาและการส่งต่อ`));
+          secNum++;
+          const refTotal = refList.reduce((acc, [, v]) => acc + v, 0) || totalV;
+          const rColW = [5771, 1700, 1600];
+          const refTblRows = [
+            docxRow([thCell('ประเภทการดูแลและส่งต่อ', rColW[0], 'left'), thCell('จำนวน (ครั้ง)', rColW[1]), thCell('ร้อยละ', rColW[2])], { header: true }),
+            ...refList.map(([lbl, v], i) => docxRow([
+              tdCell(lbl, rColW[0], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(v.toLocaleString(), rColW[1], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(pctNum(v, refTotal), rColW[2], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
+            ]))
+          ];
+          bodyParts.push(docxTable(refTblRows, rColW, { bordered: true, borderColor: 'CBD5E1' }));
+          if (agg.refStats.referDurationCount > 0 && agg.refStats.referDurationTotalMins > 0) {
+            bodyParts.push(docxPara(docxRun(`หมายเหตุ: ระยะเวลาในการส่งต่อโรงพยาบาลเฉลี่ย ${formatWordDurationFull(agg.refAvgMins)} ต่อครั้ง (ระยะเวลารวมทั้งหมด ${formatWordDurationFull(agg.refStats.referDurationTotalMins)})`, { sizePt: 14.5, italic: true, color: '475569', zwsp: true }), { align: 'thaiDistribute', before: 60, after: 80 }));
+          }
+        }
 
-        // 6. ตารางกลุ่มอาการ (แสดงครบทุกกลุ่มอาการ ไม่ตัดทอน!)
-        bodyParts.push(secTitle(`${secNum}. สถิติจำแนกตามกลุ่มอาการ (แสดงครบทุกกลุ่มอาการจำนวน ${allSymRows.length} กลุ่ม)`));
-        secNum++;
+        // 5. ช่วงเวลาที่เคสหนาแน่น (ไม่ใช้คำย่อ "น." และข้ามช่วงเวลาที่เป็น 0)
+        const peakData = [
+          ['ช่วงเช้า', 'เวลา 06.00 – 09.00 นาฬิกา', agg.peakHours.morning || 0],
+          ['ช่วงสาย', 'เวลา 09.00 – 12.00 นาฬิกา', agg.peakHours.lateMorning || 0],
+          ['ช่วงเที่ยง', 'เวลา 12.00 – 14.00 นาฬิกา', agg.peakHours.noon || 0],
+          ['ช่วงบ่าย', 'เวลา 14.00 – 17.00 นาฬิกา', agg.peakHours.afternoon || 0],
+          ['นอกเวลาราชการ', 'หลังเวลา 17.00 นาฬิกา', agg.peakHours.afterHours || 0]
+        ].filter(([, , v]) => v > 0);
+        if (peakData.length) {
+          bodyParts.push(secTitle(`${secNum}. ช่วงเวลาที่มีผู้มารับบริการหนาแน่น`));
+          secNum++;
+          const peakTotal = peakData.reduce((a, x) => a + x[2], 0) || totalV;
+          const pColW = [2400, 3371, 1700, 1600];
+          const peakTblRows = [
+            docxRow([thCell('ช่วงเวลา', pColW[0], 'left'), thCell('กรอบเวลา', pColW[1]), thCell('จำนวน (ครั้ง)', pColW[2]), thCell('ร้อยละ', pColW[3])], { header: true }),
+            ...peakData.map(([lbl, sub, v], i) => docxRow([
+              tdCell(lbl, pColW[0], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(sub, pColW[1], 'center', false, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(v.toLocaleString(), pColW[2], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
+              tdCell(pctNum(v, peakTotal), pColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
+            ]))
+          ];
+          bodyParts.push(docxTable(peakTblRows, pColW, { bordered: true, borderColor: 'CBD5E1' }));
+        }
+
+        // 6. ตารางกลุ่มอาการ (แสดงครบทุกกลุ่มอาการที่มีข้อมูล > 0 ไม่ตัดทอน)
         if (allSymRows.length) {
-          const sColW = [950, 5396, 1700, 1700];
+          bodyParts.push(secTitle(`${secNum}. สถิติจำแนกตามกลุ่มอาการ (แสดงครบทุกกลุ่มอาการจำนวน ${allSymRows.length} กลุ่ม)`));
+          secNum++;
+          const sColW = [900, 5071, 1600, 1500];
           const symTblRows = [
-            docxRow([thCell('ลำดับ', sColW[0]), thCell('กลุ่มอาการเจ็บป่วย / การรับบริการ', sColW[1], 'left'), thCell('จำนวน (ครั้ง)', sColW[2]), thCell('ร้อยละ (%)', sColW[3])], { header: true }),
+            docxRow([thCell('ลำดับ', sColW[0]), thCell('กลุ่มอาการเจ็บป่วย / การรับบริการ', sColW[1], 'left'), thCell('จำนวน (ครั้ง)', sColW[2]), thCell('ร้อยละ', sColW[3])], { header: true }),
             ...allSymRows.map(([sym, cnt], i) => docxRow([
               tdCell(String(i + 1), sColW[0], 'center', false, i % 2 === 1 ? 'F8FAFC' : ''),
               tdCell(sym, sColW[1], 'left', false, i % 2 === 1 ? 'F8FAFC' : ''),
               tdCell(cnt.toLocaleString(), sColW[2], 'right', true, i % 2 === 1 ? 'F8FAFC' : ''),
-              tdCell(pctStr(cnt, totalSymMentions), sColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
+              tdCell(pctNum(cnt, totalSymMentions), sColW[3], 'right', false, i % 2 === 1 ? 'F8FAFC' : '')
             ])),
             docxRow([
-              docxCell(docxPara(docxRun(`รวมจำนวนการบันทึกกลุ่มอาการทั้งหมด (${allSymRows.length} กลุ่ม)`, { bold: true, sizePt: 14.5 }), { align: 'center', before: 0, after: 0 }), { width: sColW[0] + sColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
+              docxCell(docxPara(docxRun(`รวมจำนวนการบันทึกกลุ่มอาการทั้งหมด (${allSymRows.length} กลุ่ม)`, { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: sColW[0] + sColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
               tdCell(totalSymMentions.toLocaleString(), sColW[2], 'right', true, 'F1F5F9'),
-              tdCell('100.0%', sColW[3], 'right', true, 'F1F5F9')
+              tdCell('100.0', sColW[3], 'right', true, 'F1F5F9')
             ])
           ];
           bodyParts.push(docxTable(symTblRows, sColW, { bordered: true, borderColor: 'CBD5E1' }));
-        } else {
-          bodyParts.push(docxPara(docxRun('ไม่มีข้อมูลกลุ่มอาการในช่วงเวลาที่เลือก', { sizePt: 15, color: '475569' }), { before: 40, after: 80 }));
         }
 
-        // 7. สรุปโรคติดต่อ / โรคเฝ้าระวังในโรงเรียน (แยกเดี่ยว / ร่วม)
-        bodyParts.push(secTitle(`${secNum}. สรุปสถานการณ์โรคติดต่อและโรคเฝ้าระวังในโรงเรียน`));
-        secNum++;
+        // 7. สรุปโรคติดต่อ / โรคเฝ้าระวังในโรงเรียน (ข้ามทั้งหัวข้อหากไม่มีรายงานโรคติดต่อ)
         if (pSingleList.length || pComboList.length) {
-          const pdColW = [2200, 4546, 1500, 1500];
+          bodyParts.push(secTitle(`${secNum}. สรุปสถานการณ์โรคติดต่อและโรคเฝ้าระวังในโรงเรียน`));
+          secNum++;
+          const pdColW = [2100, 4071, 1450, 1450];
           const pTotal = periodPathogenEvents.length || 1;
           const pRows = [
-            docxRow([thCell('ประเภท', pdColW[0]), thCell('ชื่อโรค / ชุดโรคที่พบร่วม', pdColW[1], 'left'), thCell('จำนวน (ราย)', pdColW[2]), thCell('ร้อยละ (%)', pdColW[3])], { header: true }),
-            ...pSingleList.map(x => docxRow([tdCell('โรคที่พบเดี่ยว ๆ', pdColW[0], 'center'), tdCell(x.label, pdColW[1]), tdCell(x.count.toLocaleString(), pdColW[2], 'right', true), tdCell(pctStr(x.count, pTotal), pdColW[3], 'right')])),
-            ...pComboList.map(x => docxRow([tdCell('โรคที่พบร่วม', pdColW[0], 'center', false, 'F5F3FF'), tdCell(x.label, pdColW[1], 'left', false, 'F5F3FF'), tdCell(x.count.toLocaleString(), pdColW[2], 'right', true, 'F5F3FF'), tdCell(pctStr(x.count, pTotal), pdColW[3], 'right', false, 'F5F3FF')])),
+            docxRow([thCell('ประเภท', pdColW[0]), thCell('ชื่อโรค / ชุดโรคที่พบร่วม', pdColW[1], 'left'), thCell('จำนวน (ราย)', pdColW[2]), thCell('ร้อยละ', pdColW[3])], { header: true }),
+            ...pSingleList.map(x => docxRow([tdCell('โรคที่พบเดี่ยว ๆ', pdColW[0], 'center'), tdCell(x.label, pdColW[1]), tdCell(x.count.toLocaleString(), pdColW[2], 'right', true), tdCell(pctNum(x.count, pTotal), pdColW[3], 'right')])),
+            ...pComboList.map(x => docxRow([tdCell('โรคที่พบร่วม', pdColW[0], 'center', false, 'F5F3FF'), tdCell(x.label, pdColW[1], 'left', false, 'F5F3FF'), tdCell(x.count.toLocaleString(), pdColW[2], 'right', true, 'F5F3FF'), tdCell(pctNum(x.count, pTotal), pdColW[3], 'right', false, 'F5F3FF')])),
             docxRow([
-              docxCell(docxPara(docxRun('รวมผู้ป่วยโรคติดต่อในโรงเรียนทั้งสิ้น', { bold: true, sizePt: 14.5 }), { align: 'center', before: 0, after: 0 }), { width: pdColW[0] + pdColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
+              docxCell(docxPara(docxRun('รวมผู้ป่วยโรคติดต่อในโรงเรียนทั้งสิ้น', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: pdColW[0] + pdColW[1], gridSpan: 2, fill: 'F1F5F9', vAlign: 'center' }),
               tdCell(periodPathogenEvents.length.toLocaleString(), pdColW[2], 'right', true, 'F1F5F9'),
-              tdCell('100.0%', pdColW[3], 'right', true, 'F1F5F9')
+              tdCell('100.0', pdColW[3], 'right', true, 'F1F5F9')
             ])
           ];
           bodyParts.push(docxTable(pRows, pdColW, { bordered: true, borderColor: 'CBD5E1' }));
-        } else {
-          bodyParts.push(docxPara(docxRun('ไม่พบรายงานโรคติดต่อหรือโรคเฝ้าระวังภายในโรงเรียนในช่วงเวลาดังกล่าว', { sizePt: 15.5 }), { firstLine: 720, before: 40, after: 80 }));
         }
 
-        // 8. รายชื่อนักเรียนที่ใช้บริการบ่อย (Top 3) — เฉพาะเมื่อเปิดสวิตช์
-        if (d.includeTopStudents && (agg.topStudentsList || []).length) {
+        // 8. รายชื่อนักเรียนที่ใช้บริการบ่อย (3 อันดับแรก — ข้ามคนที่เป็น 0)
+        const nonZeroTopStudents = (agg.topStudentsList || []).filter(s => (s.count || 0) > 0);
+        if (d.includeTopStudents && nonZeroTopStudents.length) {
           bodyParts.push(secTitle(`${secNum}. รายชื่อนักเรียนที่เข้ารับบริการบ่อย (3 อันดับแรก เพื่อการดูแลติดตามใกล้ชิด)`));
           secNum++;
-          const tColW = [1100, 4846, 2100, 1700];
+          const tColW = [950, 4621, 1900, 1600];
           const topRows = [
             docxRow([thCell('อันดับ', tColW[0]), thCell('ชื่อ–สกุลนักเรียน', tColW[1], 'left'), thCell('ชั้นเรียน', tColW[2]), thCell('จำนวน (ครั้ง)', tColW[3])], { header: true }),
-            ...agg.topStudentsList.map((s, idx) => docxRow([
+            ...nonZeroTopStudents.map((s, idx) => docxRow([
               tdCell(String(idx + 1), tColW[0], 'center'),
               tdCell(s.name || '-', tColW[1], 'left'),
               tdCell(s.className || '-', tColW[2], 'center'),
@@ -7534,7 +7714,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           bodyParts.push(docxTable(topRows, tColW, { bordered: true, borderColor: 'CBD5E1' }));
         }
 
-        // กรอบลงนามผู้รายงาน และผู้อำนวยการโรงเรียน
+        // กรอบลงนามผู้รายงาน และผู้อำนวยการโรงเรียน (ความกว้างรวม 9,071 twips)
         bodyParts.push(docxPara('', { before: 200, after: 60 }));
         const repNameLine = d.reporterName?.trim() ? `(${d.reporterName.trim()})` : '(............................................................)';
         const dirNameLine = d.directorName?.trim() ? `(${d.directorName.trim()})` : '(............................................................)';
@@ -7542,26 +7722,34 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         const sigRows = [
           docxRow([
             docxCell([
-              docxPara(docxRun('ลงชื่อ .................................................... ผู้รายงาน', { sizePt: 15 }), { align: 'center', before: 40, after: 40 }),
-              docxPara(docxRun(repNameLine, { sizePt: 15 }), { align: 'center', before: 0, after: 40 }),
-              docxPara(docxRun(d.reporterRole || 'ครูพยาบาล / งานส่งเสริมสุขภาพ', { sizePt: 14.5 }), { align: 'center', before: 0, after: 40 }),
-              docxPara(docxRun('วันที่ ......... / ................. / ...............', { sizePt: 14.5 }), { align: 'center', before: 0, after: 40 })
-            ].join(''), { width: 4873, padTop: 120, padBottom: 120 }),
+              docxPara(docxRun('ลงชื่อ .................................................... ผู้รายงาน', { sizePt: 15.5 }), { align: 'center', before: 40, after: 40 }),
+              docxPara(docxRun(repNameLine, { sizePt: 15.5 }), { align: 'center', before: 0, after: 40 }),
+              docxPara(docxRun(d.reporterRole || 'ครูพยาบาล / เจ้าหน้าที่งานส่งเสริมสุขภาพ', { sizePt: 15 }), { align: 'center', before: 0, after: 40 }),
+              docxPara(docxRun('วันที่ ......... / ................. / ...............', { sizePt: 15 }), { align: 'center', before: 0, after: 40 })
+            ].join(''), { width: 4535, padTop: 120, padBottom: 120 }),
             docxCell([
-              docxPara(docxRun('ความเห็นผู้อำนวยการสถานศึกษา', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 40 }),
-              docxPara(docxRun('☐ ทราบ    ☐ ดำเนินการต่อไปตามเสนอ', { sizePt: 14.5 }), { align: 'center', before: 0, after: 80 }),
-              docxPara(docxRun('ลงชื่อ ....................................................', { sizePt: 15 }), { align: 'center', before: 20, after: 40 }),
-              docxPara(docxRun(dirNameLine, { sizePt: 15 }), { align: 'center', before: 0, after: 40 }),
-              docxPara(docxRun(`ผู้อำนวยการ${schoolName}`, { sizePt: 14.5 }), { align: 'center', before: 0, after: 40 })
-            ].join(''), { width: 4873, padTop: 120, padBottom: 120 })
+              docxPara(docxRun('ความเห็นผู้อำนวยการสถานศึกษา', { bold: true, sizePt: 15.5 }), { align: 'center', before: 0, after: 40 }),
+              docxPara(docxRun('☐ ทราบ    ☐ ดำเนินการต่อไปตามเสนอ', { sizePt: 15 }), { align: 'center', before: 0, after: 80 }),
+              docxPara(docxRun('ลงชื่อ ....................................................', { sizePt: 15.5 }), { align: 'center', before: 20, after: 40 }),
+              docxPara(docxRun(dirNameLine, { sizePt: 15.5 }), { align: 'center', before: 0, after: 40 }),
+              docxPara(docxRun(`ผู้อำนวยการ${schoolName}`, { sizePt: 15 }), { align: 'center', before: 0, after: 40 })
+            ].join(''), { width: 4536, padTop: 120, padBottom: 120 })
           ])
         ];
-        bodyParts.push(docxTable(sigRows, [4873, 4873], { bordered: false }));
+        bodyParts.push(docxTable(sigRows, [4535, 4536], { bordered: false }));
 
-        const blob = await buildDocxBlob(bodyParts.join('\n'), images, 1080);
+        // Preset สารบรรณ: บน 2.5 ซม. (1417) / ล่าง 2.0 ซม. (1134) / ซ้าย 3.0 ซม. (1701) / ขวา 2.0 ซม. (1134) / เลขหน้าอัตโนมัติ
+        const blob = await buildDocxBlob(bodyParts.join('\n'), images, {
+          top: 1417,
+          bottom: 1134,
+          left: 1701,
+          right: 1134,
+          pageNumber: true,
+          lineSpacing: 240
+        });
         this.app.closeSheet(true);
-        const periodTag = this.statsGranularity === 'month' ? this.getStatsMonthKey() : this.statsGranularity === 'term' ? `เทอม${this.statsTerm}_${this.statsYearBE}` : `ปี${this.statsYearBE}`;
-        await saveDocxBlob(blob, `รายงานสถิติเรือนพยาบาล_${periodTag}.docx`, (m, t) => this.app.toast(m, t));
+        const periodTag = this.statsGranularity === 'month' ? this.getStatsMonthKey() : this.statsGranularity === 'term' ? `ภาคเรียนที่${this.statsTerm}_${this.statsYearBE}` : `ปีการศึกษา${this.statsYearBE}`;
+        await saveDocxBlob(blob, `รายงานสถิติงานส่งเสริมสุขภาพ_${periodTag}.docx`, (m, t) => this.app.toast(m, t));
       } catch (err) {
         console.error('SAR Word export error:', err);
         this.app.toast(`ส่งออกรายงาน Word ไม่สำเร็จ: ${err.message}`, 'error');
