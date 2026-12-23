@@ -1,5 +1,5 @@
 /**
- * js/role-admin.js (v4.9.17 — PLP Waterlily CI × iPhone Settings Admin)
+ * js/role-admin.js (v4.9.18 — Full Web-Configurable Admin & 6-Chapter Handover Manual)
  * หน้างานหลักของผู้ดูแลระบบ (Admin 4 แท็บ):
  * 1) ตั้งค่าเวลา เกณฑ์สุขภาพ โรงพยาบาล กลุ่มอาการ และปฏิทินวันหยุด
  * 2) ตารางเวรหอนอน ปฏิทินรวม เวรประจำวัน 9 ชุด และครูนอนหอแทน
@@ -8,7 +8,7 @@
  */
 import { FB } from './firebase-core.js?v=4.9.14';
 import {
-  DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
+  DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS, DEFAULT_SURVEILLANCE_RULES, getSurveillanceConfig,
   esc, getDorm, getRoleMeta, getUserRoles, userHasRole, isSubDormActive,
   todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
   getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT,
@@ -280,6 +280,49 @@ export const AdminRoleMethods = {
     `;
   },
 
+  getDailyDutyTeamCount() {
+    const raw = this.dailyDutyDraft?.teamCount ?? this.settingsDraft?.dailyDutyTeamCount ?? this.getCfg().dailyDutyTeamCount ?? this.roster?.dailyDuty?.teamCount;
+    const n = parseInt(raw, 10);
+    return (!isNaN(n) && n >= 2 && n <= 15) ? n : 9;
+  },
+
+  getDailyDutyTeamRange() {
+    const cnt = this.getDailyDutyTeamCount();
+    return Array.from({ length: cnt }, (_, i) => i + 1);
+  },
+
+  resolveDailyDutyPreview(dObj, dateISO, hhmm) {
+    const cfg = this.getCfg();
+    const cnt = this.getDailyDutyTeamCount();
+    if (cnt === 9) {
+      return resolveDailyDutyTeam({ dailyDuty: dObj }, dateISO, hhmm, cfg);
+    }
+    const startTime = cfg.dutyStartTime || '06:30';
+    const endTime = cfg.dutyEndTime || '18:00';
+    const ov = dObj?.overrides?.[dateISO];
+    let teamNum = 1;
+    if (ov && Number(ov) >= 1 && Number(ov) <= cnt) {
+      teamNum = Number(ov);
+    } else {
+      const anchor = dObj?.anchorDate || dateISO;
+      const anchorTeam = Math.max(1, Math.min(cnt, parseInt(dObj?.anchorTeam, 10) || 1));
+      const d1 = new Date(`${anchor}T00:00:00`);
+      const d2 = new Date(`${dateISO}T00:00:00`);
+      const diff = Math.round((d2 - d1) / 86400000);
+      teamNum = ((((anchorTeam - 1 + diff) % cnt) + cnt) % cnt) + 1;
+    }
+    return { teamNum, teamLabel: `ชุดที่ ${teamNum}`, startTime, endTime };
+  },
+
+  openAdminSurveillanceSettings() {
+    if (window.ROLE_NURSE && typeof window.ROLE_NURSE.openSurveillanceSettingsSheet === 'function') {
+      window.ROLE_NURSE.app = this;
+      window.ROLE_NURSE.openSurveillanceSettingsSheet();
+    } else {
+      this.toast('ไม่พบโมดูลตั้งค่าโรคเฝ้าระวังค่ะ', 'error');
+    }
+  },
+
   renderAdminSettings(root) {
     this.renderAdminSystem(root);
   },
@@ -292,13 +335,18 @@ export const AdminRoleMethods = {
     const symCnt = (d.symptomsList || DEFAULT_SYMPTOMS).length;
     const holCnt = (d.holidays || []).length;
     const hospCnt = (d.hospitals || []).length;
+    const survCfg = typeof getSurveillanceConfig === 'function' ? getSurveillanceConfig(d) : null;
+    const survRules = Array.isArray(survCfg?.rules) ? survCfg.rules : (Array.isArray(d.surveillanceDiseases) ? d.surveillanceDiseases : (Array.isArray(DEFAULT_SURVEILLANCE_RULES) ? DEFAULT_SURVEILLANCE_RULES : []));
+    const survActiveCnt = survRules.filter(r => r && r.enabled !== false).length;
+    const ddCnt = this.getDailyDutyTeamCount();
 
     const termRows = [
-      { icon: 'school', title: 'โรงเรียนและภาคเรียน', val: `${d.academicYear}/${d.term}`, onClick: "APP.openAdminSettingSheet('school')", kw: 'ชื่อโรงเรียน ปีการศึกษา เทอม ภาคเรียน' },
-      { icon: 'clock', title: 'เวลาปฏิบัติงาน', val: `สาย ${d.lateTime}`, onClick: "APP.openAdminSettingSheet('times')", kw: 'ตัดมาสาย เลิกเรียน ปิดเรือนพยาบาล เปลี่ยนเวรอาทิตย์ เวร 9 ชุด ตัดรอบเช้าเย็น' },
+      { icon: 'school', title: 'โรงเรียน ภาคเรียน & ผู้ลงนาม', val: `${d.academicYear}/${d.term}`, onClick: "APP.openAdminSettingSheet('school')", kw: 'ชื่อโรงเรียน ปีการศึกษา เทอม ภาคเรียน เปิดเทอม ปิดเทอม ผู้อำนวยการ ผอ รอง ผู้ลงนาม' },
+      { icon: 'clock', title: 'เวลาปฏิบัติงาน & ชุดเวร', val: `สาย ${d.lateTime} · ${ddCnt} ชุด`, onClick: "APP.openAdminSettingSheet('times')", kw: 'ตัดมาสาย เลิกเรียน ปิดเรือนพยาบาล เปลี่ยนเวรอาทิตย์ เวร 9 ชุด จำนวนชุดเวร ตัดรอบเช้าเย็น' },
       { icon: 'heart-pulse', title: 'เกณฑ์สุขภาพ & เวลานอน', val: `ไข้ ${d.feverThreshold}°C`, onClick: "APP.openAdminSettingSheet('health')", kw: 'อุณหภูมิ ไข้ atk ระบาด เวลานอน ตื่น' },
       { icon: 'building-2', title: 'โรงพยาบาลปลายทาง', val: `${hospCnt} แห่ง`, onClick: "APP.openAdminSettingSheet('hospitals')", kw: 'รพ ส่งต่อ สถานพยาบาล' },
       { icon: 'stethoscope', title: 'กลุ่มอาการเรือนพยาบาล', val: `${symCnt} กลุ่ม`, onClick: "APP.openAdminSettingSheet('symptoms')", kw: 'อาการป่วย เรือนพยาบาล' },
+      { icon: 'shield-plus', title: 'โรคเฝ้าระวัง & เกณฑ์ระบาด', sub: 'กำหนดรายชื่อโรค เกณฑ์เตือน และมาตรการ', val: `${survActiveCnt} โรค`, onClick: 'APP.openAdminSurveillanceSettings()', kw: 'โรคติดต่อ โรคเฝ้าระวัง ระบาด atk rsv flu covid มาตรการ เกณฑ์เตือน' },
       { icon: 'calendar-off', title: 'ปฏิทินวันหยุด', val: `${holCnt} รายการ`, onClick: "APP.openAdminSettingSheet('holidays')", kw: 'วันหยุดราชการ ปิดเทอม ช่วงวัน interval' }
     ];
 
@@ -469,14 +517,51 @@ export const AdminRoleMethods = {
     `, false, false, false);
   },
 
+  async saveHandoverResources() {
+    if (this.saving) return;
+    const patch = {
+      studentSheetUrl: (document.getElementById('inpResStudentUrl')?.value || '').trim(),
+      staffSheetUrl: (document.getElementById('inpResStaffUrl')?.value || '').trim(),
+      infirmarySheetUrl: (document.getElementById('inpResInfirmaryUrl')?.value || '').trim(),
+      photoDriveUrl: (document.getElementById('inpResPhotoDriveUrl')?.value || '').trim(),
+      githubRepoUrl: (document.getElementById('inpResGithubUrl')?.value || '').trim(),
+      handoverNote: (document.getElementById('inpResHandoverNote')?.value || '').trim()
+    };
+    this.saving = true;
+    this.showSavingPill('กำลังบันทึกลิงก์คลังเอกสาร...');
+    try {
+      await FB.saveDocMerge(['config', 'main'], patch);
+      if (this.settingsDraft) Object.assign(this.settingsDraft, patch);
+      if (this.config) Object.assign(this.config, patch);
+      await FB.logAudit('อัปเดตลิงก์คลังเอกสารสำหรับส่งมอบงานแอดมิน');
+      this.toast('บันทึกลิงก์คลังเอกสารเรียบร้อยแล้วค่ะ', 'success');
+      this.openBridgeAndBackupSheet();
+    } catch (err) {
+      this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
   openBridgeAndBackupSheet() {
     const cfg = this.getCfg();
     const isConnected = Boolean((cfg.gasBridgeUrl || '').trim());
+    const linkRow = (id, label, val, ph) => `
+      <div>
+        <div class="flex items-center justify-between gap-2 mb-1">
+          <label class="text-muted font-medium">${label}</label>
+          ${val ? `<a href="${esc(val)}" target="_blank" rel="noopener noreferrer" class="text-[10.5px] font-bold text-[#3F8897] inline-flex items-center gap-0.5">เปิดลิงก์ <i data-lucide="external-link" class="w-3 h-3"></i></a>` : ''}
+        </div>
+        <input id="${id}" type="url" value="${esc(val || '')}" placeholder="${ph}" class="w-full h-9 bg-white border border-line rounded-xl px-3 text-xs outline-none" />
+      </div>
+    `;
+
     this.openSheet(`
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
         <div class="min-w-0">
-          <h3 class="font-bold text-base text-ink truncate">เชื่อมต่อ GAS Bridge & สำรองตั้งค่า</h3>
-          <p class="text-xs text-muted">จัดการสะพานเชื่อม Google Sheets และไฟล์สำรอง JSON</p>
+          <h3 class="font-bold text-base text-ink truncate">เชื่อมต่อ GAS Bridge & คลังเอกสาร</h3>
+          <p class="text-xs text-muted">สะพานเชื่อมชีต, ลิงก์เอกสารส่งมอบงาน และ Backup JSON</p>
         </div>
         <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
@@ -490,21 +575,38 @@ export const AdminRoleMethods = {
         </div>
 
         <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
-          <p class="font-bold text-ink">ตั้งค่าลิงก์เชื่อมชีต (เปลี่ยนเฉพาะตอนโอนบัญชี)</p>
+          <p class="font-bold text-ink">1. ตั้งค่าสะพานเชื่อมชีต (เปลี่ยนเฉพาะตอนโอนบัญชี)</p>
           <div><label class="text-muted block mb-1">GAS Web App URL</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
           <div><label class="text-muted block mb-1">Bridge Secret</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
           <button type="button" onclick="APP.saveBridgeConnectionOnly()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-[#203A3C] text-white font-bold">บันทึกลิงก์และทดสอบการเชื่อมต่อ</button>
         </div>
 
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
+          <div>
+            <p class="font-bold text-ink">2. ลิงก์คลังเอกสารหลัก (ใช้เปิดด่วน & พิมพ์ลงคู่มือส่งมอบงาน)</p>
+            <p class="text-[11px] text-muted mt-0.5">เก็บลิงก์ชีตและไดรฟ์ไว้ที่นี่ เพื่อให้แอดมินคนใหม่เปิดต่อได้ทันที</p>
+          </div>
+          ${linkRow('inpResStudentUrl', 'Google Sheets: StudentData (ทะเบียนนักเรียน)', cfg.studentSheetUrl, 'https://docs.google.com/spreadsheets/d/...')}
+          ${linkRow('inpResStaffUrl', 'Google Sheets: StaffData (ทะเบียนบุคลากร)', cfg.staffSheetUrl, 'https://docs.google.com/spreadsheets/d/...')}
+          ${linkRow('inpResInfirmaryUrl', 'Google Sheets: ชีตเรือนพยาบาล & PathogenLogs', cfg.infirmarySheetUrl, 'https://docs.google.com/spreadsheets/d/...')}
+          ${linkRow('inpResPhotoDriveUrl', 'Google Drive: โฟลเดอร์รูปถ่ายนักเรียน', cfg.photoDriveUrl, 'https://drive.google.com/drive/folders/...')}
+          ${linkRow('inpResGithubUrl', 'GitHub Repository (ซอร์สโค้ดหน้าเว็บ)', cfg.githubRepoUrl, 'https://github.com/username/repo')}
+          <div>
+            <label class="text-muted font-medium block mb-1">บันทึกช่วยจำสำหรับส่งมอบงาน (เช่น บัญชีกลางโรงเรียน)</label>
+            <input id="inpResHandoverNote" type="text" value="${esc(cfg.handoverNote || '')}" placeholder="เช่น บัญชีกลาง: plp.admin@gmail.com (รหัสเก็บไว้ที่ฝ่ายบริหาร)" class="w-full h-9 bg-white border border-line rounded-xl px-3 text-xs outline-none" />
+          </div>
+          <button type="button" onclick="APP.saveHandoverResources()" class="w-full h-10 rounded-xl bg-[#3F8897] text-white font-bold">บันทึกลิงก์คลังเอกสาร</button>
+        </div>
+
         <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
-          <p class="font-bold text-ink">สำรอง / กู้คืนการตั้งค่าและตารางเวร (.json)</p>
+          <p class="font-bold text-ink">3. สำรอง / กู้คืนการตั้งค่าและตารางเวร (.json)</p>
           <div class="grid grid-cols-2 gap-2">
             <button type="button" onclick="APP.exportConfigBackupJson()" class="h-10 rounded-xl bg-white border border-line text-ink font-bold flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-3.5 h-3.5 text-[#3F8897]"></i> สำรอง (.json)</button>
             <label class="h-10 rounded-xl bg-white border border-line text-ink font-bold flex items-center justify-center gap-1.5 cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5 text-[#3F8897]"></i> กู้คืน (.json)<input type="file" accept=".json" onchange="APP.restoreConfigBackupJson(this.files[0]);this.value='';" class="hidden" /></label>
           </div>
         </div>
       </div>
-    `, false, false, false);
+    `, false, true, false);
   },
 
   openDangerToolsSheet() {
@@ -548,13 +650,22 @@ export const AdminRoleMethods = {
     let title = '', body = '';
 
     if (sec === 'school') {
-      title = 'ข้อมูลโรงเรียนและภาคเรียน';
+      title = 'โรงเรียน ภาคเรียน & ผู้ลงนาม';
       body = `
-        <p class="p-3 rounded-2xl bg-[#F2F7FD] text-muted leading-relaxed">ข้อความนี้จะแสดงบนหัวแอปและหัวเอกสารรายงานทุกใบ (ภาพ LINE, การ์ดฉุกเฉิน, ตาราง A4) ควรอัปเดตทุกครั้งเมื่อขึ้นภาคเรียนใหม่ค่ะ</p>
+        <p class="p-3 rounded-2xl bg-[#F2F7FD] text-muted leading-relaxed">ข้อมูลนี้จะนำไปแสดงบนหัวแอป, หัวรายงาน LINE/A4, ชื่อผู้ลงนามในรายงาน Word ของพยาบาล และใช้เป็นช่วงวันตั้งต้นตอนสร้างรอบเวรทั้งเทอมค่ะ</p>
         <div><label class="text-muted block mb-1">ชื่อโรงเรียน</label><input type="text" value="${esc(d.schoolName)}" oninput="APP.updateSettingField('schoolName',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /></div>
         <div class="grid grid-cols-2 gap-2.5">
           <div><label class="text-muted block mb-1">ปีการศึกษา</label><input type="text" value="${esc(d.academicYear)}" oninput="APP.updateSettingField('academicYear',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
           <div><label class="text-muted block mb-1">ภาคเรียน</label><select onchange="APP.updateSettingField('term',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none"><option value="1" ${d.term==='1'?'selected':''}>ภาคเรียนที่ 1</option><option value="2" ${d.term==='2'?'selected':''}>ภาคเรียนที่ 2</option></select></div>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div><label class="text-muted block mb-1">วันเปิดภาคเรียน (ตั้งต้นสร้างเวร)</label><input type="date" value="${esc(d.termStartDate || '')}" onchange="APP.updateSettingField('termStartDate',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold outline-none" /></div>
+          <div><label class="text-muted block mb-1">วันปิดภาคเรียน (สิ้นสุดสร้างเวร)</label><input type="date" value="${esc(d.termEndDate || '')}" onchange="APP.updateSettingField('termEndDate',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-2.5 font-semibold outline-none" /></div>
+        </div>
+        <div class="pt-1 border-t border-line/60 space-y-2.5">
+          <p class="font-bold text-ink">ชื่อผู้บริหาร / ผู้ลงนามเอกสารรายงาน</p>
+          <div><label class="text-muted block mb-1">ชื่อผู้อำนวยการโรงเรียน (ดึงอัตโนมัติในรายงาน Word)</label><input type="text" value="${esc(d.directorName || '')}" oninput="APP.updateSettingField('directorName',this.value)" placeholder="เช่น นายสมชาย ใจดี (เว้นว่างเพื่อพิมพ์เส้นประ)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /></div>
+          <div><label class="text-muted block mb-1">รองผู้อำนวยการ / หัวหน้ากลุ่มงาน (ถ้ามี)</label><input type="text" value="${esc(d.deputyName || '')}" oninput="APP.updateSettingField('deputyName',this.value)" placeholder="เช่น นางสาวสมหญิง รักเรียน" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /></div>
         </div>
       `;
     } else if (sec === 'times') {
@@ -582,12 +693,13 @@ export const AdminRoleMethods = {
         </div>
         <div class="bg-[#E6F1F4] rounded-2xl p-3 space-y-2">
           <div>
-            <p class="font-bold text-ink">เวลาเวรประจำวันกลางวัน (วน 9 ชุด)</p>
-            <p class="text-[10.5px] text-muted">1 วัน = 1 ชุดเวรกลางวัน (หลังเวลาสิ้นสุดเป็นเวรยามวิกาล/รักษาการณ์)</p>
+            <p class="font-bold text-ink">เวรประจำวันกลางวัน (วนต่อเนื่องทุกวัน)</p>
+            <p class="text-[10.5px] text-muted">1 วัน = 1 ชุดเวรกลางวัน ปรับจำนวนชุดได้อิสระ (ค่าเริ่มต้น 9 ชุด)</p>
           </div>
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-3 gap-2">
             <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">เริ่มเวรเช้า</label><input type="time" value="${d.dutyStartTime || '06:30'}" onchange="APP.updateSettingField('dutyStartTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
             <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">สิ้นสุดเวรเย็น</label><input type="time" value="${d.dutyEndTime || '18:00'}" onchange="APP.updateSettingField('dutyEndTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
+            <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">จำนวนชุด (2–15)</label><input type="number" min="2" max="15" inputmode="numeric" value="${this.getDailyDutyTeamCount()}" oninput="const n=Math.max(2,Math.min(15,parseInt(this.value,10)||9));APP.updateSettingField('dailyDutyTeamCount',n);if(APP.dailyDutyDraft)APP.dailyDutyDraft.teamCount=n;" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
           </div>
         </div>
       `;
@@ -1017,7 +1129,7 @@ export const AdminRoleMethods = {
           <div class="flex-1 bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-3 gap-1">
             <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl transition ${sub==='calendar'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ปฏิทิน</button>
             <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl transition ${sub==='manage'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">เวรหอนอน</button>
-            <button type="button" onclick="APP.rosterSubTab='daily9';APP.render();" class="py-2 rounded-xl transition ${sub==='daily9'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">เวร 9 ชุด</button>
+            <button type="button" onclick="APP.rosterSubTab='daily9';APP.render();" class="py-2 rounded-xl transition ${sub==='daily9'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">เวร ${this.getDailyDutyTeamCount()} ชุด</button>
           </div>
           <button type="button" onclick="APP.openAdminRosterOverflowSheet()" class="w-10 h-10 rounded-2xl bg-white text-ink flex items-center justify-center shrink-0 active:scale-95 transition" title="เครื่องมือตารางเวร">
             <i data-lucide="more-horizontal" class="w-4 h-4"></i>
@@ -1034,25 +1146,30 @@ export const AdminRoleMethods = {
   },
 
   ensureDailyDutyDraftReady() {
+    const cnt = this.getDailyDutyTeamCount();
     if (!this.dailyDutyDraft) {
       const base = this.rosterDraft?.dailyDuty || this.roster?.dailyDuty || createDefaultDailyDutyRoster();
       this.dailyDutyDraft = JSON.parse(JSON.stringify(base));
     }
+    this.dailyDutyDraft.teamCount = cnt;
     if (!this.dailyDutyDraft.teams) this.dailyDutyDraft.teams = createDefaultDailyDutyRoster().teams;
     if (!this.dailyDutyDraft.overrides) this.dailyDutyDraft.overrides = {};
-    for (let i = 1; i <= 9; i++) {
+    for (let i = 1; i <= cnt; i++) {
       if (!Array.isArray(this.dailyDutyDraft.teams[String(i)]) || !this.dailyDutyDraft.teams[String(i)].length) {
         this.dailyDutyDraft.teams[String(i)] = [{ name: '', particle: 'ค่ะ' }];
       }
     }
+    if (Number(this.dailyDutyEditTab) > cnt) this.dailyDutyEditTab = '1';
     return this.dailyDutyDraft;
   },
 
   renderAdminDailyDutyInline(root) {
     const d = this.ensureDailyDutyDraftReady();
+    const teamNums = this.getDailyDutyTeamRange();
+    const cnt = teamNums.length;
     const tStr = String(this.dailyDutyEditTab || '1');
     const members = d.teams[tStr] || [];
-    const previewToday = resolveDailyDutyTeam({ dailyDuty: d }, todayISO(), nowHHMM(), this.getCfg());
+    const previewToday = this.resolveDailyDutyPreview(d, todayISO(), nowHHMM());
     const overrides = Object.entries(d.overrides || {}).sort((a, b) => a[0].localeCompare(b[0]));
 
     root.innerHTML = `
@@ -1060,21 +1177,25 @@ export const AdminRoleMethods = {
         <section class="soft-card p-4 space-y-2.5">
           <div class="flex items-center justify-between gap-2">
             <div>
-              <p class="font-bold text-sm text-ink">วงรอบเวรประจำวัน 9 ชุด (วน 1→9)</p>
+              <p class="font-bold text-sm text-ink tnums">วงรอบเวรประจำวัน ${cnt} ชุด (วน 1→${cnt})</p>
               <p class="text-[11px] text-muted tnums">กลางวัน ${esc(previewToday.startTime)}–${esc(previewToday.endTime)} น. ต่อเนื่องไม่เว้นวันหยุด</p>
             </div>
             <span class="px-2.5 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[11px] shrink-0 tnums">วันนี้ ${esc(previewToday.teamLabel)}</span>
           </div>
-          <div class="grid grid-cols-2 gap-2 pt-1">
+          <div class="grid grid-cols-3 gap-2 pt-1">
             <div>
               <label class="text-[11px] text-muted block mb-1">วันที่ตั้งต้น</label>
-              <input type="date" value="${esc(d.anchorDate)}" onchange="APP.dailyDutyDraft.anchorDate=this.value;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-bold outline-none" />
+              <input type="date" value="${esc(d.anchorDate)}" onchange="APP.dailyDutyDraft.anchorDate=this.value;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2 font-bold outline-none" />
             </div>
             <div>
-              <label class="text-[11px] text-muted block mb-1">ชุดเวรของวันนั้น</label>
-              <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-bold outline-none">
-                ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
+              <label class="text-[11px] text-muted block mb-1">ชุดของวันนั้น</label>
+              <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2 font-bold outline-none">
+                ${teamNums.map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
               </select>
+            </div>
+            <div>
+              <label class="text-[11px] text-muted block mb-1">จำนวนชุด (2–15)</label>
+              <input type="number" min="2" max="15" inputmode="numeric" value="${cnt}" onchange="const n=Math.max(2,Math.min(15,parseInt(this.value,10)||9));APP.dailyDutyDraft.teamCount=n;if(APP.settingsDraft)APP.settingsDraft.dailyDutyTeamCount=n;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-bold text-center outline-none tnums" />
             </div>
           </div>
         </section>
@@ -1084,11 +1205,11 @@ export const AdminRoleMethods = {
             <p class="font-bold text-sm text-ink">รายชื่อครูเวรแต่ละชุด</p>
             <button type="button" onclick="APP.dailyDutyDraft.teams['${tStr}'].push({name:'',particle:'ค่ะ'});APP.render();" class="px-3 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[11px]">+ เพิ่มคน</button>
           </div>
-          <div class="grid grid-cols-9 gap-1">
-            ${[1,2,3,4,5,6,7,8,9].map(n => {
+          <div class="flex flex-wrap gap-1.5">
+            ${teamNums.map(n => {
               const on = String(n) === tStr;
-              const cnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
-              return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.render();" class="py-1.5 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${cnt}</span></button>`;
+              const memCnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
+              return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.render();" class="min-w-[40px] flex-1 py-1.5 px-1 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${memCnt}</span></button>`;
             }).join('')}
           </div>
           <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
@@ -1107,7 +1228,7 @@ export const AdminRoleMethods = {
           <p class="font-bold text-sm text-ink">สลับชุดเวรเฉพาะวัน (กรณีพิเศษ)</p>
           <div class="flex gap-1.5">
             <input id="ddInlineOverrideDate" type="date" value="${todayISO()}" class="flex-1 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold outline-none" />
-            <select id="ddInlineOverrideTeam" class="h-9 bg-[#F2F7FD] rounded-xl px-2 font-bold outline-none">${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
+            <select id="ddInlineOverrideTeam" class="h-9 bg-[#F2F7FD] rounded-xl px-2 font-bold outline-none">${teamNums.map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
             <button type="button" onclick="const dt=document.getElementById('ddInlineOverrideDate')?.value;const tm=parseInt(document.getElementById('ddInlineOverrideTeam')?.value,10);if(dt&&!isNaN(tm)){APP.dailyDutyDraft.overrides[dt]=tm;APP.render();}" class="px-3 h-9 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold">เพิ่ม</button>
           </div>
           ${overrides.length ? `
@@ -1122,7 +1243,7 @@ export const AdminRoleMethods = {
           ` : '<p class="text-[11px] text-muted">ยังไม่มีรายการสลับชุดเฉพาะวัน</p>'}
         </section>
 
-        <button type="button" onclick="APP.saveDailyDutyRoster(this)" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm active:scale-[0.98] transition">บันทึกเวรประจำวัน 9 ชุด</button>
+        <button type="button" onclick="APP.saveDailyDutyRoster(this)" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm active:scale-[0.98] transition">บันทึกเวรประจำวัน ${cnt} ชุด</button>
       </div>
     `;
   },
@@ -1221,8 +1342,8 @@ export const AdminRoleMethods = {
         ${isGen ? `
           <p class="text-muted leading-relaxed">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร <span class="tnums">${esc(cut)}</span> น.)</p>
           <div class="grid grid-cols-2 gap-2">
-            <div class="plp-field"><label class="plp-label">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="plp-input !min-h-[40px]" /></div>
-            <div class="plp-field"><label class="plp-label">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="plp-input !min-h-[40px]" /></div>
+            <div class="plp-field"><label class="plp-label">อาทิตย์แรก</label><input id="genStartSun" type="date" value="${esc(this.settingsDraft?.termStartDate || this.getCfg().termStartDate || todayISO())}" class="plp-input !min-h-[40px]" /></div>
+            <div class="plp-field"><label class="plp-label">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="${esc(this.settingsDraft?.termEndDate || this.getCfg().termEndDate || addDaysISO(todayISO(), 120))}" class="plp-input !min-h-[40px]" /></div>
             <div class="plp-field"><label class="plp-label">ชุดเริ่มต้น</label><select id="genFirstTeam" class="plp-select !min-h-[40px]">${teamKeys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
             <div class="plp-field"><label class="plp-label">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" inputmode="numeric" value="2" class="plp-input !min-h-[40px] tnums" /></div>
           </div>
@@ -1348,7 +1469,7 @@ export const AdminRoleMethods = {
             <div>
               <label class="text-[11px] text-muted block mb-1">ชุดเวรของวันนั้น</label>
               <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.sheetDirty=true;APP.renderDailyDutyRosterSheet();" class="w-full h-10 bg-white rounded-xl px-2.5 font-bold outline-none">
-                ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
+                ${this.getDailyDutyTeamRange().map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
               </select>
             </div>
           </div>
@@ -1360,7 +1481,7 @@ export const AdminRoleMethods = {
             <button type="button" onclick="APP.addDailyDutyMember('${tStr}')" class="px-2.5 py-1 rounded-full bg-[#203A3C] text-white font-bold text-[11px]">+ เพิ่มคน</button>
           </div>
           <div class="grid grid-cols-9 gap-1">
-            ${[1,2,3,4,5,6,7,8,9].map(n => {
+            ${this.getDailyDutyTeamRange().map(n => {
               const on = String(n) === tStr;
               const cnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
               return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.renderDailyDutyRosterSheet();" class="py-1.5 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${cnt}</span></button>`;
@@ -1382,7 +1503,7 @@ export const AdminRoleMethods = {
           <p class="font-bold text-amber-950">3. สลับชุดเวรเฉพาะวัน (กรณีพิเศษ)</p>
           <div class="flex gap-1.5">
             <input id="ddOverrideDate" type="date" value="${todayISO()}" class="flex-1 h-9 bg-white rounded-xl px-2 font-semibold outline-none" />
-            <select id="ddOverrideTeam" class="h-9 bg-white rounded-xl px-2 font-bold outline-none">${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
+            <select id="ddOverrideTeam" class="h-9 bg-white rounded-xl px-2 font-bold outline-none">${this.getDailyDutyTeamRange().map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
             <button type="button" onclick="APP.addDailyDutyOverride()" class="px-3 h-9 rounded-xl bg-amber-600 text-white font-bold">เพิ่ม</button>
           </div>
           ${overrides.length ? `
@@ -1407,12 +1528,15 @@ export const AdminRoleMethods = {
   async saveDailyDutyRoster(btnEl) {
     if (!this.dailyDutyDraft) return;
     const run = async () => {
+      const cnt = this.getDailyDutyTeamCount();
       if (!this.rosterDraft) this.rosterDraft = createDefaultRoster();
+      this.dailyDutyDraft.teamCount = cnt;
       this.rosterDraft.dailyDuty = JSON.parse(JSON.stringify(this.dailyDutyDraft));
       await FB.saveDocMerge(['config', 'roster'], { dailyDuty: this.rosterDraft.dailyDuty });
-      await FB.logAudit(`บันทึกตารางเวรประจำวัน 9 ชุด (ตั้งต้น ${formatThaiDate(this.dailyDutyDraft.anchorDate)} = ชุดที่ ${this.dailyDutyDraft.anchorTeam})`);
+      await FB.saveDocMerge(['config', 'main'], { dailyDutyTeamCount: cnt });
+      await FB.logAudit(`บันทึกตารางเวรประจำวัน ${cnt} ชุด (ตั้งต้น ${formatThaiDate(this.dailyDutyDraft.anchorDate)} = ชุดที่ ${this.dailyDutyDraft.anchorTeam})`);
       this.closeSheet(true);
-      this.toast('บันทึกเวรประจำวัน 9 ชุดเรียบร้อยแล้วค่ะ', 'success');
+      this.toast(`บันทึกเวรประจำวัน ${cnt} ชุดเรียบร้อยแล้วค่ะ`, 'success');
       this.render();
     };
     if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังบันทึก...');
@@ -2012,7 +2136,7 @@ export const AdminRoleMethods = {
           .filter(u => u.dormId === dm.id && (getUserRoles(u).includes('dorm') || u.dormTeam))
           .sort((a, b) => String(a.dormTeam || '99').localeCompare(String(b.dormTeam || '99'), undefined, { numeric: true }))
       })),
-      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({
+      ...this.getDailyDutyTeamRange().map(n => ({
         key: `wduty_${n}`,
         label: `เวรประจำวัน · ชุดที่ ${n}`,
         color: '#3F8897',
@@ -2091,7 +2215,7 @@ export const AdminRoleMethods = {
                         ${hasDuty ? `
                           <select onchange="APP.updateBatchField('${esc(bd.key)}','dailyDutyTeam',this.value)" class="h-8 bg-[#EBF1F6] rounded-xl px-1.5 text-[11px] font-bold outline-none">
                             <option value="">เวรประจำวัน</option>
-                            ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${String(bd.dailyDutyTeam)===String(n)?'selected':''}>เวรชุด ${n}</option>`).join('')}
+                            ${this.getDailyDutyTeamRange().map(n => `<option value="${n}" ${String(bd.dailyDutyTeam)===String(n)?'selected':''}>เวรชุด ${n}</option>`).join('')}
                           </select>
                         ` : '<div></div>'}
                         ${hasHr ? `<input type="text" value="${esc(bd.className)}" oninput="APP.updateBatchField('${esc(bd.key)}','className',this.value)" placeholder="ห้องเรียน" class="h-8 bg-[#EBF1F6] rounded-xl px-2 text-[11px] font-bold outline-none" />` : '<div></div>'}
@@ -2258,10 +2382,10 @@ export const AdminRoleMethods = {
 
         ${hasDuty ? `
           <div class="p-3 rounded-2xl bg-orange-50/70 border border-orange-200">
-            <label class="font-semibold text-orange-950 block mb-1">ชุดเวรประจำวัน (ชุดที่ 1–9)</label>
+            <label class="font-semibold text-orange-950 block mb-1">ชุดเวรประจำวัน (ชุดที่ 1–${this.getDailyDutyTeamCount()})</label>
             <select onchange="APP.staffFormDraft.dailyDutyTeam=this.value;" class="w-full h-10 bg-white border border-orange-200 rounded-xl px-3 text-sm font-bold outline-none">
               <option value="">-- ยังไม่กำหนดชุดเวรประจำวัน --</option>
-              ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${String(d.dailyDutyTeam)===String(n)?'selected':''}>เวรประจำวัน ชุดที่ ${n}</option>`).join('')}
+              ${this.getDailyDutyTeamRange().map(n => `<option value="${n}" ${String(d.dailyDutyTeam)===String(n)?'selected':''}>เวรประจำวัน ชุดที่ ${n}</option>`).join('')}
             </select>
           </div>
         ` : ''}
@@ -2556,46 +2680,241 @@ export const AdminRoleMethods = {
     const lastSync = this.syncMeta?.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : '-';
     const sum = this.syncMeta?.summary || {};
     const appUrl = window.location.origin + window.location.pathname;
+    const ddCnt = this.getDailyDutyTeamCount();
+    const termSpan = (cfg.termStartDate || cfg.termEndDate)
+      ? `${cfg.termStartDate ? formatThaiDate(cfg.termStartDate) : '-'} – ${cfg.termEndDate ? formatThaiDate(cfg.termEndDate) : '-'}`
+      : 'ยังไม่ได้กำหนดช่วงวันในตั้งค่า';
+
+    const linkOrDash = (url) => url
+      ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" class="underline text-[#3F8897] break-all">${esc(url)}</a>`
+      : '<span class="text-slate-400">ยังไม่ได้ระบุ (เพิ่มได้ที่แท็บ ระบบ → เชื่อมต่อ GAS Bridge & คลังเอกสาร)</span>';
 
     return `
       <div class="space-y-4 text-xs text-ink leading-relaxed">
-        <div class="manual-break p-4 rounded-2xl border border-slate-300 bg-slate-50 space-y-1">
-          <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.9.14)</p>
-          <h1 class="font-display font-bold text-lg text-ink">PLP Care — ระบบดูแลนักเรียน</h1>
-          <p class="text-slate-700">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
-          <p class="text-[11px] text-slate-500">จัดพิมพ์เมื่อ: ${formatThaiDate(todayISO(), true)} · ผู้ดูแลระบบปัจจุบัน: ${esc(adminNames)}</p>
+        <!-- ส่วนหัวเอกสาร -->
+        <div class="manual-break p-4 rounded-2xl border border-[#C3DCE2] bg-[#E6F1F4]/60 space-y-1.5">
+          <p class="text-[11px] font-bold text-[#3F8897]">คู่มือดูแลระบบและส่งมอบงานผู้ดูแลระบบ (Admin Operations & Handover Manual · v4.9.18)</p>
+          <h1 class="font-display font-bold text-lg text-[#203A3C]">PLP Care — ระบบดูแลนักเรียน</h1>
+          <p class="text-ink font-semibold">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 pt-1 text-[11px] text-muted">
+            <p>• <b>ช่วงภาคเรียน:</b> ${esc(termSpan)}</p>
+            <p>• <b>ผู้อำนวยการ:</b> ${esc(cfg.directorName || 'ยังไม่ได้ระบุ')}</p>
+            <p>• <b>ผู้ดูแลระบบปัจจุบัน:</b> ${esc(adminNames)}</p>
+            <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (${sum.total || 0} คน)</p>
+            <p>• <b>จัดพิมพ์เมื่อ:</b> ${formatThaiDate(todayISO(), true)}</p>
+          </div>
         </div>
 
-        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
-          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">1. แผนผังระบบและที่อยู่ทรัพยากรหลัก (System Map)</h2>
-          <p>ระบบนี้ทำงานแบบ <b>ไม่เสียค่าใช้จ่ายรายเดือน (No-Cost Architecture)</b> โดยเชื่อม 4 ส่วนเข้าด้วยกัน:</p>
-          <div class="grid grid-cols-1 gap-1.5 bg-canvas p-3 rounded-xl border border-line">
-            <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>, <code>css/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
-            <p>• <b>2) ฐานข้อมูลและล็อกอิน (Firebase):</b> จัดการการล็อกอิน Google และเก็บข้อมูลประจำวัน — Project ID: <b>${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</b></p>
-            <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code>, <code>StaffData</code> และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code>)</p>
-            <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs v4.5.2):</b> สะพานรับ–ส่งข้อมูล — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
-            <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (นักเรียนทั้งหมด ${sum.total || 0} คน)</p>
+        <!-- บทที่ 1: รู้จักระบบ 4 เสาหลัก -->
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2.5">
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 1: รู้จักระบบ "4 เสาหลัก" (เข้าใจได้ใน 3 นาที ไม่ต้องรู้โค้ด)</h2>
+          <p>ระบบ <b>PLP Care</b> ทำงานแบบ <b>ไม่เสียค่าใช้จ่ายรายเดือน (No-Cost Architecture)</b> โดยเชื่อม 4 บริการฟรีเข้าด้วยกัน:</p>
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-[11px]">
+              <thead>
+                <tr class="bg-[#F2F7FD] text-left">
+                  <th class="border border-line px-2.5 py-1.5 font-bold">เสาหลัก</th>
+                  <th class="border border-line px-2.5 py-1.5 font-bold">เปรียบเทียบ</th>
+                  <th class="border border-line px-2.5 py-1.5 font-bold">หน้าที่ในระบบ</th>
+                  <th class="border border-line px-2.5 py-1.5 font-bold">เข้าเมื่อไหร่</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="border border-line px-2.5 py-1.5 font-bold">1. GitHub Pages</td>
+                  <td class="border border-line px-2.5 py-1.5">หน้าร้าน / ตัวแอป</td>
+                  <td class="border border-line px-2.5 py-1.5">เก็บไฟล์หน้าเว็บและเผยแพร่เป็นลิงก์ให้ครูเปิดใช้งาน</td>
+                  <td class="border border-line px-2.5 py-1.5">เมื่ออัปเดตเวอร์ชันหรือเพิ่มแอดมิน</td>
+                </tr>
+                <tr>
+                  <td class="border border-line px-2.5 py-1.5 font-bold">2. Firebase</td>
+                  <td class="border border-line px-2.5 py-1.5">สมุดจดงาน + รปภ.</td>
+                  <td class="border border-line px-2.5 py-1.5">ล็อกอิน Google, ตรวจสิทธิ์อีเมล, เก็บยอดเช็คชื่อ/ไข้/ยา/เวรรายวันแบบสด</td>
+                  <td class="border border-line px-2.5 py-1.5">เมื่อโอนสิทธิ์ Owner หรือแก้ Rules</td>
+                </tr>
+                <tr>
+                  <td class="border border-line px-2.5 py-1.5 font-bold">3. Google Sheets</td>
+                  <td class="border border-line px-2.5 py-1.5">ตู้เอกสารทะเบียนหลัก</td>
+                  <td class="border border-line px-2.5 py-1.5">เก็บทะเบียนนักเรียน (<code>StudentData</code>), ครู (<code>StaffData</code>) และประวัติเจ็บป่วยถาวร</td>
+                  <td class="border border-line px-2.5 py-1.5">เมื่อย้ายเข้า–ออก, เปลี่ยนยา/ตำแหน่ง</td>
+                </tr>
+                <tr>
+                  <td class="border border-line px-2.5 py-1.5 font-bold">4. Apps Script</td>
+                  <td class="border border-line px-2.5 py-1.5">บุรุษไปรษณีย์</td>
+                  <td class="border border-line px-2.5 py-1.5">สคริปต์ <code>Code.gs</code> คอยดึง–ส่งข้อมูลไปกลับระหว่างแอปกับชีต</td>
+                  <td class="border border-line px-2.5 py-1.5">เมื่อโอนบัญชีเจ้าของชีต</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="p-2.5 rounded-xl bg-[#F2F7FD] text-[11px] text-muted"><b>การคุมโควตาฟรี:</b> ควรทำ <b>ปิดปีการศึกษา (Year-End Archive)</b> ปีละ 1 ครั้ง เพื่อล้างข้อมูลรายวันปีเก่าออกจาก Firebase โดยประวัติฉบับเต็มใน Google Sheets และกราฟรายเดือนจะยังคงอยู่ครบ 100%</p>
+        </section>
+
+        <!-- บทที่ 2: แผนผังไฟล์ทั้งหมด -->
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2.5">
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 2: แผนผังไฟล์ทั้งหมดบน GitHub (ไฟล์ไหนทำอะไร)</h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+            <div class="p-3 rounded-xl bg-[#F2F7FD] space-y-1">
+              <p class="font-bold text-[#203A3C]">โฟลเดอร์หลัก (Root /) & ธีม</p>
+              <p>• <code>index.html</code> — เปลือกแอปหลัก, หน้าล็อกอิน, แถบนำทาง และตัวโหลดโมดูล</p>
+              <p>• <code>sw.js</code> — ตัวจัดการแคช PWA (ขยับเลขเวอร์ชันทุกครั้งที่อัปเดต)</p>
+              <p>• <code>manifest.json</code> + <code>icons/</code> — ชื่อและไอคอนเวลาติดตั้งลงมือถือ</p>
+              <p>• <code>css/plp-design-system.css</code> — ชุดสีและรูปแบบปุ่มกลางของแอป</p>
+            </div>
+            <div class="p-3 rounded-xl bg-[#F2F7FD] space-y-1">
+              <p class="font-bold text-[#203A3C]">โฟลเดอร์ js/ — แกนกลาง & หน้างานครู</p>
+              <p>• <code>firebase-core.js</code> — <b>กุญแจเชื่อมต่อ Firebase</b> + คิวส่งข้อมูลตอนเน็ตหลุด</p>
+              <p>• <code>shared-utils.js</code> — ค่ากลาง (6 หอนอน, ตำแหน่ง, สูตรวัน/เวร)</p>
+              <p>• <code>plp-ui-core.js</code> / <code>sandbox-mode.js</code> / <code>user-manuals.js</code></p>
+              <p>• <code>role-dorm.js</code>, <code>role-duty.js</code>, <code>role-homeroom.js</code>, <code>role-nurse.js</code>, <code>role-gov.js</code></p>
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#E6F1F4]/60 space-y-1 text-[11px]">
+            <p class="font-bold text-[#203A3C]">โฟลเดอร์ js/ — 4 โมดูลเฉพาะผู้ดูแลระบบ (โหลดเฉพาะตอนแอดมินล็อกอิน)</p>
+            <p>• <code>role-admin.js</code> — หน้าแอดมิน 4 แท็บหลัก (ภาพรวม, ตารางเวร, บุคลากร, ระบบ และคู่มือนี้)</p>
+            <p>• <code>admin-sheet-sync.js</code> — ระบบซิงก์ <code>StudentData</code>, <code>StaffData</code> (อิง <code>staffId</code>) และประวัติเรือนพยาบาล</p>
+            <p>• <code>admin-excel-import.js</code> — นำเข้าเช็คชื่อ Excel 5 แท็บ + แกะโน้ต <code>dormlog</code> 4 ชั้น + ยุบรวมชื่อซ้ำ</p>
+            <p>• <code>admin-maintenance.js</code> — ซ่อมข้อมูลโรคติดต่อ 3 แหล่ง, Custom Reset และ Year-End Archive</p>
+          </div>
+          <div class="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200/80 text-[11px] text-amber-950 space-y-0.5">
+            <p class="font-bold">กฎเหล็กเวลาอัปโหลดไฟล์ขึ้น GitHub:</p>
+            <p>1) ห้ามเปลี่ยนชื่อไฟล์หรือย้ายโฟลเดอร์ · 2) ทุกครั้งที่อัปไฟล์ใหม่ให้ขยับเลข <code>CACHE_NAME</code> ใน <code>sw.js</code> ขึ้น 1 ขั้น · 3) ระวังอย่าทับค่า <code>firebaseConfig</code> ใน <code>js/firebase-core.js</code></p>
           </div>
         </section>
 
-        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
-          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">2. ปฏิทินงานดูแลระบบ (Maintenance Schedule)</h2>
-          <ul class="space-y-1.5 pl-4 list-disc">
-            <li><b>งานรายวัน / ตามคำขอ:</b> อนุมัติคำขอแก้ไขข้อมูล/ขอนอนหอแทนในแท็บ <b>บุคลากร</b>, ปลดล็อกแก้ย้อนหลัง (กรณีล็อกอัตโนมัติหลังเที่ยงคืน) และใช้ <b>โหมดทดลอง (Sandbox)</b> เพื่ออบรมครูใหม่โดยไม่กระทบข้อมูลจริง</li>
-            <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b> เปลี่ยนภาคเรียนและเพิ่มปฏิทินวันหยุด → อัปเดต <code>StudentData</code> แล้วกดซิงก์ → ตั้งชุดเวรและสร้างรอบเวรในแท็บ <b>ตารางเวรหอ</b></li>
-            <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ส่งออก Excel เก็บสำรองก่อน แล้วใช้ <b>Year-End Archive</b> ล้างข้อมูลรายวันปีเก่าออกเพื่อคุมโควตาฟรี</li>
-          </ul>
+        <!-- บทที่ 3: Config อยู่ตรงไหนบ้าง -->
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2.5">
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 3: การตั้งค่า (Config) ทั้งหมดอยู่ตรงไหน?</h2>
+          <div class="space-y-2 text-[11px]">
+            <div class="p-3 rounded-xl bg-[#F2F7FD] space-y-1">
+              <p class="font-bold text-[#203A3C]">ระดับที่ 1: ตั้งค่าจากหน้าเว็บได้ทันที (90% ของงาน — แท็บ "ระบบ")</p>
+              <p>• <b>โรงเรียน ภาคเรียน & ผู้ลงนาม:</b> ชื่อโรงเรียน, ปี/เทอม, วันเปิด–ปิดเทอม (ตั้งต้นสร้างรอบเวร), ชื่อ ผอ. (เติมในรายงาน Word อัตโนมัติ)</p>
+              <p>• <b>เวลาปฏิบัติงาน & ชุดเวร:</b> เวลาตัดรอบเช้า/เย็นหอ, ตัดมาสาย (${esc(cfg.lateTime)}), เลิกเรียน (${esc(cfg.dismissalTime)}), ปิดเรือนพยาบาล (${esc(cfg.infirmaryCloseTime)}), เปลี่ยนเวรอาทิตย์ (${esc(cfg.sundayShiftTime)}), จำนวนชุดเวรประจำวัน (${ddCnt} ชุด)</p>
+              <p>• <b>เกณฑ์สุขภาพ & โรคเฝ้าระวัง:</b> เกณฑ์มีไข้ (${esc(cfg.feverThreshold)}°C), วันตรวจ ATK (${esc(cfg.atkReturnDays)} วัน), เวลานอน–ตื่น, รายชื่อ รพ., กลุ่มอาการ, โรคเฝ้าระวัง & เกณฑ์ระบาด และปฏิทินวันหยุด</p>
+            </div>
+            <div class="p-3 rounded-xl bg-[#F2F7FD] space-y-1">
+              <p class="font-bold text-[#203A3C]">ระดับที่ 2: ตัวเชื่อม Google Sheets (แท็บ "ระบบ" → เชื่อมต่อ GAS Bridge & คลังเอกสาร)</p>
+              <p>• <b>GAS Web App URL:</b> ลิงก์ลงท้ายด้วย <code>/exec</code> ที่ได้จากการ Deploy ใน Apps Script</p>
+              <p>• <b>Bridge Secret:</b> รหัสลับที่ต้องตรงกันทั้งหน้าเว็บและไฟล์ <code>Code.gs</code></p>
+              <p>• <b>แท็บชีตที่เชื่อมอยู่:</b> <code>StudentData</code> (นักเรียน) · <code>StaffData</code> (ครูอิง <code>staffId</code> ซิงก์สองทาง) · <code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code></p>
+            </div>
+            <div class="p-3 rounded-xl bg-[#F2F7FD] space-y-1">
+              <p class="font-bold text-[#203A3C]">ระดับที่ 3: ตั้งค่าหลังบ้าน (แตะเฉพาะตอนสร้างใหม่หรือโอนสิทธิ์)</p>
+              <p>• <b>Firebase Authentication:</b> เปิด Google Sign-in และเพิ่มโดเมนเว็บใน <i>Authorized domains</i></p>
+              <p>• <b>Firestore Security Rules:</b> กติกาสิทธิ์อ่าน–เขียนตามอีเมลและตำแหน่ง</p>
+              <p>• <b>Apps Script Triggers:</b> รันฟังก์ชัน <code>setupAutoSyncTriggers</code> 1 ครั้งหลัง Deploy เพื่อให้ซิงก์อัตโนมัติทำงาน</p>
+              <p>• <b>พาเลตสี 6 หอนอน:</b> ${DORMS.map(dm => `<span class="inline-flex items-center gap-1 mr-2"><span class="w-2 h-2 rounded-full inline-block" style="background:${dm.main};"></span>${dm.short} (${dm.name})</span>`).join('')}</p>
+            </div>
+          </div>
         </section>
 
+        <!-- บทที่ 4: คู่มือปฏิบัติงานแบบจับมือทำ -->
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2.5">
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 4: คู่มือปฏิบัติงานตามจังหวะเวลาจริง (จับมือทำ)</h2>
+          <div class="space-y-2 text-[11px]">
+            <div>
+              <p class="font-bold text-[#203A3C]">1) งานรายวัน (แท็บ 1: ภาพรวม)</p>
+              <ul class="list-disc pl-4 space-y-0.5 mt-0.5">
+                <li><b>คำขอรออนุมัติ:</b> แตะรายการในกล่อง "ต้องดำเนินการ" → ตรวจรายละเอียด → กดอนุมัติ (ถ้าเป็นผู้ใช้งานใหม่ที่มีชื่อเดิมแบบไม่มีอีเมล ให้เลือกผูกเข้าชื่อเดิมเพื่อไม่ให้ซ้ำ)</li>
+                <li><b>ปลดล็อกแก้ย้อนหลัง:</b> ระบบล็อกข้อมูลวันเก่าอัตโนมัติเวลา 00:00 น. หากครูต้องแก้ย้อนหลัง กด <b>+ ปลดล็อก</b> → เลือกวัน/หอ → เสร็จแล้วกด <b>ปิดสิทธิ์</b></li>
+                <li><b>คิวส่งชีตค้าง:</b> หากขึ้นแถบสีแดง กดปุ่ม <b>ส่งซ้ำ</b> เพื่อดันข้อมูลค้างลง Google Sheets</li>
+              </ul>
+            </div>
+            <div>
+              <p class="font-bold text-[#203A3C]">2) จัดการบุคลากรและเวร (แท็บ 2: ตารางเวร · แท็บ 3: บุคลากร)</p>
+              <ul class="list-disc pl-4 space-y-0.5 mt-0.5">
+                <li><b>เพิ่ม/แก้ครู:</b> แท็บ <b>บุคลากร</b> → กด <b>+ เพิ่ม</b> หรือแตะ <b>⋯</b> เพื่อแก้ไขหลายคนพร้อมกัน (Batch Edit) หรือซิงก์ <code>StaffData</code> สองทาง</li>
+                <li><b>จัดเวร:</b> แท็บ <b>ตารางเวร</b> → สลับดู <code>ปฏิทิน</code> · <code>เวรหอนอน</code> · <code>เวร ${ddCnt} ชุด</code> และแตะปุ่ม <b>⋯</b> เพื่อสร้างรอบเวรทั้งเทอม, ทดสอบเปลี่ยนเวรอาทิตย์ หรือมอบหมายครูนอนหอแทน</li>
+              </ul>
+            </div>
+            <div>
+              <p class="font-bold text-[#203A3C]">3) งานเปิดภาคเรียน (เทอมละ 1 ครั้ง — เรียง 1→5)</p>
+              <ol class="list-decimal pl-4 space-y-0.5 mt-0.5">
+                <li>แท็บ <b>ระบบ</b> → <code>เชื่อมต่อ GAS Bridge & คลังเอกสาร</code> → กด <b>สำรอง (.json)</b> เก็บไว้ 1 ไฟล์</li>
+                <li>แท็บ <b>ระบบ</b> → <code>โรงเรียน ภาคเรียน & ผู้ลงนาม</code> → เปลี่ยนปี/เทอม และวันเปิด–ปิดเทอม</li>
+                <li>แท็บ <b>ระบบ</b> → <code>ปฏิทินวันหยุด</code> → กดเพิ่มวันหยุดราชการไทย และเพิ่มช่วงปิดเทอม</li>
+                <li>อัปเดตชีต <code>StudentData</code> ให้เรียบร้อย → แท็บ <b>ระบบ</b> → กด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b></li>
+                <li>แท็บ <b>ตารางเวร</b> → ตรวจชุดเวร → แตะ <b>⋯</b> → กด <b>สร้างรอบเวรทั้งภาคเรียน</b> แล้วบันทึก</li>
+              </ol>
+            </div>
+            <div>
+              <p class="font-bold text-[#203A3C]">4) งานปิดปีการศึกษา (ปีละ 1 ครั้ง)</p>
+              <ol class="list-decimal pl-4 space-y-0.5 mt-0.5">
+                <li>ให้ครูพยาบาลและธุรการกด <b>ส่งออก Excel (.xlsx)</b> เก็บสำรองเข้าแฟ้มโรงเรียนก่อน</li>
+                <li>ตรวจแท็บ <b>ภาพรวม</b> ว่าคิวส่งชีตค้างเป็น 0 รายการ</li>
+                <li>แท็บ <b>ระบบ</b> → <code>รีเซตข้อมูลและปิดปีการศึกษา</code> → <b>ปิดปีการศึกษา (Year-End Archive)</b> → เลือกวันตัดรอบ → ตรวจนับเอกสาร → พิมพ์ <b>ยืนยัน</b></li>
+                <li>กดปุ่ม <b>รีเซ็ตสถานะตั้งต้นหอนอนทั้ง 6 หอ</b> เพื่อเตรียมต้อนรับนักเรียนปีการศึกษาใหม่</li>
+              </ol>
+            </div>
+          </div>
+        </section>
+
+        <!-- บทที่ 5: แก้ปัญหาเฉพาะหน้า -->
         <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
-          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">3. เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือผู้ดูแลระบบ (Handover Checklist)</h2>
-          <ol class="list-decimal pl-4 space-y-1.5">
-            <li><b>สิทธิ์ในตัวเว็บแอป:</b> เพิ่มอีเมลแอดมินใหม่ในแท็บ <b>บุคลากร</b> และติ๊กตำแหน่ง <b>ผู้ดูแลระบบ</b></li>
-            <li><b>สิทธิ์ฐานข้อมูล (Firebase Console):</b> เข้า <i>Project Settings → Users and permissions</i> → เพิ่มอีเมลแอดมินใหม่เป็นระดับ <b>Owner</b></li>
-            <li><b>สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่</li>
-            <li><b>สิทธิ์ Google Sheets & Drive:</b> แชร์สิทธิ์ <b>Editor</b> บนไฟล์ <code>StudentData</code>, ชีตเรือนพยาบาล และโฟลเดอร์รูปถ่ายนักเรียน</li>
-            <li><b>โอนการทำงาน Apps Script:</b> ให้แอดมินใหม่เปิด Apps Script → <b>Deploy → New deployment</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → วาง URL ใหม่และรัน <code>setupAutoSyncTriggers</code> 1 ครั้ง</li>
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 5: คู่มือแก้ปัญหาเฉพาะหน้า (เจออาการนี้ กดตรงไหน?)</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full border-collapse text-[11px]">
+              <thead>
+                <tr class="bg-[#F2F7FD] text-left">
+                  <th class="border border-line px-2 py-1.5 font-bold w-[28%]">อาการที่พบ</th>
+                  <th class="border border-line px-2 py-1.5 font-bold w-[27%]">สาเหตุหลัก</th>
+                  <th class="border border-line px-2 py-1.5 font-bold">วิธีแก้ทีละขั้น</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">ไม่เห็นฟีเจอร์ใหม่ / จอค้างรุ่นเก่า</td><td class="border border-line px-2 py-1.5">แคช PWA ในมือถือยังไม่รีเฟรช</td><td class="border border-line px-2 py-1.5">ปิดแอปแล้วเปิดใหม่ 1–2 ครั้ง หรือรีเฟรชหน้าเว็บ (ถ้ายังไม่หายให้ล้างแคชเบราว์เซอร์)</td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">ล็อกอิน Google ใน LINE ไม่ได้</td><td class="border border-line px-2 py-1.5">เบราว์เซอร์ใน LINE บล็อก Google Login</td><td class="border border-line px-2 py-1.5">แตะจุด 3 จุดมุมขวาใน LINE → เลือก <b>เปิดในเบราว์เซอร์เริ่มต้น</b> (Chrome / Safari)</td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">ขึ้นหน้า "ไม่มีสิทธิ์" ทั้งที่เพิ่มแล้ว</td><td class="border border-line px-2 py-1.5">อีเมลสะกดผิด หรือปิดสวิตช์ใช้งานไว้</td><td class="border border-line px-2 py-1.5">แท็บ <b>บุคลากร</b> → ค้นหาชื่อ → ตรวจสะกดอีเมล (ตัวพิมพ์เล็ก) และติ๊กเปิดใช้งาน</td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">แก้ชื่อเด็กในชีตแล้วไม่ขึ้นแอป</td><td class="border border-line px-2 py-1.5">ยังไม่ครบรอบซิงก์ หรือลิงก์ GAS หลุด</td><td class="border border-line px-2 py-1.5">แท็บ <b>ระบบ</b> → <code>เชื่อมต่อ GAS Bridge</code> กดทดสอบ → แล้วกด <b>อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</b></td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">กราฟเรือนพยาบาลไม่ตรงยอดจริง</td><td class="border border-line px-2 py-1.5">มีการแก้เคสย้อนหลังในชีตโดยตรง</td><td class="border border-line px-2 py-1.5">แท็บ <b>ระบบ</b> → <code>ประวัติเรือนพยาบาล & สถิติเดือน</code> → กด <b>คำนวณสถิติรายเดือนใหม่</b></td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">ยอดโรคติดต่อในแอปกับชีตไม่ตรง</td><td class="border border-line px-2 py-1.5">มีเคสที่แก้ไขหรือเอาติ๊กโรคออก</td><td class="border border-line px-2 py-1.5">แท็บ <b>ระบบ</b> → กด <b>ตรวจสอบและซ่อมข้อมูลโรคติดต่อ</b> → ยืนยันซิงก์ทั้ง 3 แหล่ง</td></tr>
+                <tr><td class="border border-line px-2 py-1.5 font-semibold">กรอกข้อมูลวันนี้พลาด อยากล้าง</td><td class="border border-line px-2 py-1.5">ทดลองกดหรือเช็คผิดหอ/ผิดวัน</td><td class="border border-line px-2 py-1.5">แท็บ <b>ระบบ</b> → <code>รีเซตข้อมูลและปิดปีการศึกษา</code> → <b>Custom Reset</b> ติ๊กเฉพาะช่องที่ต้องการ</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- บทที่ 6: เช็กลิสต์ส่งมอบงาน & ตารางอ้างอิง -->
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-3">
+          <h2 class="font-display font-bold text-sm text-[#203A3C] border-b border-line pb-1.5">บทที่ 6: เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือแอดมิน (5 ขั้นตอน)</h2>
+          <ol class="list-decimal pl-4 space-y-1.5 text-[11px]">
+            <li><b>[ &nbsp; ] สิทธิ์ในตัวเว็บแอป PLP Care:</b> เพิ่มอีเมลแอดมินใหม่ในแท็บ <b>บุคลากร</b> และติ๊กตำแหน่ง <b>ผู้ดูแลระบบ</b> แล้วให้ลองล็อกอินเข้าหน้าแอดมินให้สำเร็จ</li>
+            <li><b>[ &nbsp; ] สิทธิ์ฐานข้อมูล (Firebase Console):</b> เข้า <i>Project Settings → Users and permissions</i> → เพิ่มอีเมลแอดมินใหม่เป็นระดับ <b>Owner</b></li>
+            <li><b>[ &nbsp; ] สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่</li>
+            <li><b>[ &nbsp; ] สิทธิ์แฟ้มข้อมูล (Google Drive & Sheets):</b> แชร์สิทธิ์ <b>Editor</b> (หรือโอน Owner) ให้ครบทุกไฟล์ (<code>StudentData</code>, <code>StaffData</code>, ชีตพยาบาล, โฟลเดอร์รูปนักเรียน)</li>
+            <li><b>[ &nbsp; ] โอนการทำงาน Apps Script:</b> ให้แอดมินใหม่เปิด Apps Script → <b>Deploy → New deployment</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → นำ URL ใหม่วางในแท็บ <b>ระบบ → เชื่อมต่อ GAS Bridge</b> → กดทดสอบจนขึ้นสีเขียว → กลับไปรัน <code>setupAutoSyncTriggers</code> 1 ครั้ง</li>
           </ol>
+
+          <div class="pt-1 space-y-1.5">
+            <p class="font-bold text-[#203A3C] text-xs">ตารางอ้างอิงทรัพยากรและบันทึกการส่งมอบ (ดึงจากระบบอัตโนมัติ)</p>
+            <table class="w-full border-collapse text-[11px]">
+              <tbody>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD] w-[32%]">ลิงก์เว็บแอป (GitHub Pages)</td><td class="border border-line px-2.5 py-1.5 break-all">${esc(appUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">Firebase Project ID</td><td class="border border-line px-2.5 py-1.5 font-semibold">${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">GAS Web App URL ปัจจุบัน</td><td class="border border-line px-2.5 py-1.5 break-all">${esc(gasUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">Google Sheets: StudentData</td><td class="border border-line px-2.5 py-1.5">${linkOrDash(cfg.studentSheetUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">Google Sheets: StaffData</td><td class="border border-line px-2.5 py-1.5">${linkOrDash(cfg.staffSheetUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">Google Sheets: เรือนพยาบาล</td><td class="border border-line px-2.5 py-1.5">${linkOrDash(cfg.infirmarySheetUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">Drive: โฟลเดอร์รูปนักเรียน</td><td class="border border-line px-2.5 py-1.5">${linkOrDash(cfg.photoDriveUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">GitHub Repository</td><td class="border border-line px-2.5 py-1.5">${linkOrDash(cfg.githubRepoUrl)}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">บันทึกช่วยจำ / บัญชีกลาง</td><td class="border border-line px-2.5 py-1.5">${esc(cfg.handoverNote || '-')}</td></tr>
+                <tr><td class="border border-line px-2.5 py-1.5 font-bold bg-[#F2F7FD]">รหัส Bridge Secret</td><td class="border border-line px-2.5 py-1.5 text-muted italic">ไม่พิมพ์เพื่อความปลอดภัย (ดูในเมนูเชื่อมต่อ GAS Bridge และจดเก็บในแฟ้มลับ)</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="grid grid-cols-2 gap-4 pt-4 text-center text-[11px]">
+            <div class="space-y-2">
+              <p>ลงชื่อ ...................................................... ผู้ส่งมอบงาน</p>
+              <p>( ...................................................... )</p>
+              <p>วันที่ ......... / ................... / ...............</p>
+            </div>
+            <div class="space-y-2">
+              <p>ลงชื่อ ...................................................... ผู้รับมอบงาน</p>
+              <p>( ...................................................... )</p>
+              <p>วันที่ ......... / ................... / ...............</p>
+            </div>
+          </div>
         </section>
       </div>
     `;
@@ -2606,19 +2925,19 @@ export const AdminRoleMethods = {
     this.openSheet(`
       <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
         <div class="min-w-0">
-          <h3 class="font-display font-bold text-base text-ink truncate">คู่มือดูแลระบบ & ส่งมอบงานแอดมิน</h3>
-          <p class="text-xs text-muted">อ่านง่ายสำหรับแอดมินมือใหม่ · สั่งพิมพ์เป็น PDF เข้าแฟ้มได้ทันที</p>
+          <h3 class="font-display font-bold text-base text-ink truncate">คู่มือดูแลระบบ & ส่งมอบงานแอดมิน (6 บท)</h3>
+          <p class="text-xs text-muted">ออกแบบสำหรับส่งต่อให้แอดมินใหม่ · สั่งพิมพ์เป็น PDF เข้าแฟ้มได้ทันที</p>
         </div>
         <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
       <div class="p-4 bg-canvas overflow-y-auto flex-1">${html}</div>
       <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
         <button onclick="APP.closeSheet(true)" class="px-4 h-12 rounded-2xl bg-canvas border border-line font-semibold text-xs">ปิด</button>
-        <button onclick="APP.printAdminManual()" class="flex-1 h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm">
-          <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
+        <button onclick="APP.printAdminManual()" class="flex-1 h-12 rounded-2xl bg-[#203A3C] text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm">
+          <i data-lucide="printer" class="w-4 h-4 text-[#CDE59F]"></i> พิมพ์ / บันทึกเป็น PDF
         </button>
       </div>
-    `, false, true, false);
+    `, false, true, false, true);
   },
 
   printAdminManual() {

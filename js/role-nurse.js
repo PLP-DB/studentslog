@@ -7962,7 +7962,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       includeTopStudents: true,
       reporterName: this.app.profile?.name || '',
       reporterRole: 'ครูพยาบาล / เจ้าหน้าที่งานส่งเสริมสุขภาพ',
-      directorName: ''
+      directorName: this.app?.getCfg?.()?.directorName || ''
     };
     this.renderNurseSarWordSheet();
   },

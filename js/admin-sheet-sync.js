@@ -1,5 +1,5 @@
 /**
- * js/admin-sheet-sync.js (v4.9.16 — Google Sheets Bridge Sync Module)
+ * js/admin-sheet-sync.js (v4.9.18 — Google Sheets Bridge Sync Module)
  * เชื่อมต่อและซิงก์ข้อมูลสองทางกับ Google Sheets (GAS Bridge):
  * - ทดสอบและบันทึกลิงก์เชื่อมต่อ Bridge
  * - ซิงก์รายชื่อนักเรียน (StudentData)
@@ -13,7 +13,7 @@ import {
   esc, getDorm, getRoleMeta, getUserRoles, formatThaiDate,
   createDefaultDailyDutyRoster
 } from './shared-utils.js?v=4.9.14';
-import { createDefaultRoster } from './role-admin.js?v=4.9.17';
+import { createDefaultRoster } from './role-admin.js?v=4.9.18';
 
 export const AdminSheetSyncMethods = {
   /* ======================================================================
@@ -302,15 +302,17 @@ export const AdminSheetSyncMethods = {
       });
     }
 
-    // 3) รีบิลด์ตารางเวรประจำวัน 9 ชุดตามโครงสร้างจริง: dailyDuty.teams['1'..'9'] = [{ name, particle }, ...]
+    // 3) รีบิลด์ตารางเวรประจำวันตามจำนวนชุดที่ตั้งค่าไว้ (ค่าเริ่มต้น 9 ชุด)
+    const ddCount = typeof this.getDailyDutyTeamCount === 'function' ? this.getDailyDutyTeamCount() : 9;
     const dutyAssigned = allActive.filter(x => {
       const n = parseInt(String(x.dailyDutyTeam || '').replace(/[^\d]/g, ''), 10);
-      return n >= 1 && n <= 9;
+      return n >= 1 && n <= ddCount;
     });
     if (dutyAssigned.length > 0) {
       if (!baseRoster.dailyDuty) baseRoster.dailyDuty = createDefaultDailyDutyRoster();
+      baseRoster.dailyDuty.teamCount = ddCount;
       const byNum = {};
-      for (let i = 1; i <= 9; i++) byNum[String(i)] = [];
+      for (let i = 1; i <= ddCount; i++) byNum[String(i)] = [];
       dutyAssigned.forEach(st => {
         const nStr = String(parseInt(String(st.dailyDutyTeam).replace(/[^\d]/g, ''), 10));
         const nm = String(st.name || '').trim();
@@ -320,7 +322,7 @@ export const AdminSheetSyncMethods = {
       });
 
       const nextObj = {};
-      for (let i = 1; i <= 9; i++) {
+      for (let i = 1; i <= ddCount; i++) {
         const nStr = String(i);
         nextObj[nStr] = byNum[nStr].length ? byNum[nStr] : [{ name: '', particle: 'ค่ะ' }];
       }
