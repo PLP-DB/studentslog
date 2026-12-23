@@ -4439,6 +4439,7 @@
         const results = [];
         const rawNote = String(note || '').trim();
         if (!rawNote) return results;
+        const dayKey = `${date}_${dormId}`;
 
         // เตรียมดัชนีรายชื่อนักเรียนเฉพาะในหอนอนนี้ (30-46 คน)
         const stuIndex = (dormStudents || []).map(st => {
@@ -4464,7 +4465,6 @@
           };
         }).filter(x => x.sid);
 
-        // นับชื่อเล่นซ้ำในหอเดียวกัน
         const nickGroups = new Map();
         stuIndex.forEach(item => {
           if (!item.nickLow) return;
@@ -4475,7 +4475,15 @@
         const byFullLen = [...stuIndex].sort((a, b) => b.fullLow.length - a.fullLow.length || b.firstLow.length - a.firstLow.length);
         const byNickLen = [...stuIndex].filter(x => x.nickLow.length >= 1).sort((a, b) => b.nickLow.length - a.nickLow.length);
 
-        const isThaiBoundaryAfter = (str, idx) => {
+        const isBoundaryBefore = (str, idx) => {
+          if (idx <= 0) return true;
+          const prev = str.slice(0, idx);
+          if (/[\s:,.;()\[\]\-–—/]$/.test(prev)) return true;
+          if (/(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)$/.test(prev)) return true;
+          return false;
+        };
+
+        const isBoundaryAfter = (str, idx) => {
           if (idx >= str.length) return true;
           const rest = str.slice(idx);
           if (/^[\s:,.;()\[\]\-–—/]/.test(rest)) return true;
@@ -4483,43 +4491,210 @@
           return false;
         };
 
-        const dormWideSummaryRx = /^(?:(?:นักเรียน|เด็ก|นร\.?|ลูกๆ)\s*)?(?:ทานยา|กินยา|รับประทานยา|รับยา).*(?:เรียบร้อย|ครบ|ตามแพทย์สั่ง|ปกติ)|^(?:ปกติ|เรียบร้อย|ไม่มีอาการ|ทุกคนปกติ|เด็กปกติ|อยู่ครบ|เช็คยอดเรียบร้อย|ส่งนักเรียนเรียบร้อย|ทานยาครบ|กินยาครบ|ดูแลเรียบร้อย)/i;
+        const dormWideSummaryRx = /^(?:(?:นักเรียน|เด็ก|นร\.?|ลูกๆ|ทุกคน)\s*)?(?:ทานยา|กินยา|รับประทานยา|รับยา).*(?:เรียบร้อย|ครบ|ตามแพทย์สั่ง|ปกติ|ทุกคน)|^(?:ปกติ|เรียบร้อย|ไม่มีอาการ|ทุกคนปกติ|เด็กปกติ|อยู่ครบ|เช็คยอดเรียบร้อย|ส่งนักเรียนเรียบร้อย|ทานยาครบ|กินยาครบ|ดูแลเรียบร้อย|ทานยาเรียบร้อย|กินยาเรียบร้อย|อาบน้ำแต่งตัวเรียบร้อย|เข้านอนเรียบร้อย|รับประทานอาหารเรียบร้อย)/i;
         const personTitleStartRx = /^(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)(?:\s|\.|[\u0e01-\u0e4f])/;
+        const explicitTitleEndRx = /(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)\s*$/i;
         const symptomKeywordRx = /แผล|ทายา|ล้างแผล|ทำแผล|ไข้|ตัวร้อน|ปวด|อ้วก|อาเจียน|ท้องเสีย|ถ่ายเหลว|ไอ|น้ำมูก|คัดจมูก|เจ็บคอ|หกล้ม|ล้ม|ผื่น|คัน|บวม|เลือด|ช้ำ|เช็ดตัว|พารา|กินยา|ทานยา|เรือนพยาบาล|พยาบาล|รพ\.|โรงพยาบาล|หมอ|แพทย์|แพ้|ชัก|เป็นลม|เวียนหัว|มึนหัว|ตาแดง|ปวดฟัน|แมลงกัด|ยุงกัด|น้ำร้อนลวก|มีดบาด|เย็บ|เฝือก|กักตัว|atk|โควิด|rsv|ไข้หวัด/i;
-        const symptomStartRx = /^(?:แผล|ทายา|ล้างแผล|ทำแผล|ไข้|มีไข้|ตัวร้อน|ปวด|อ้วก|อาเจียน|ท้องเสีย|ถ่ายเหลว|ไอ|น้ำมูก|คัดจมูก|เจ็บคอ|หกล้ม|ล้ม|ผื่น|คัน|บวม|เลือด|ช้ำ|เช็ดตัว|พารา|กินยา|ทานยา|ไปเรือนพยาบาล|ส่งเรือนพยาบาล|ส่ง|นอน|พัก|ดูแล|เฝ้าระวัง|พบเชื้อ|ตรวจ|อาการ|ตาแดง|ขาพลิก|มือ|เท้า|หน้าแข้ง|ศีรษะ|ท้อง|หัว)/i;
+        const nonNameStartRx = /^(?:คน|คนที|คนที่|นักเรียน|เด็ก|รายชื่อ|ผู้ป่วย|อาการ|มีอาการ|แผล|ทายา|ล้างแผล|ทำแผล|ไข้|มีไข้|ตัวร้อน|ปวด|อ้วก|อาเจียน|ท้องเสีย|ถ่ายเหลว|ไอ|น้ำมูก|คัดจมูก|เจ็บคอ|หกล้ม|ล้ม|ผื่น|คัน|บวม|เลือด|ช้ำ|เช็ดตัว|พารา|กินยา|ทานยา|ไปเรือนพยาบาล|ส่งเรือนพยาบาล|ส่ง|นอน|พัก|ดูแล|เฝ้าระวัง|พบเชื้อ|ตรวจ|ตาแดง|ขาพลิก|มือ|เท้า|หน้าแข้ง|ศีรษะ|ท้อง|หัว|เช้า|เย็น|และ|กับ|หรือ|คือ|ได้แก่)/i;
 
-        const cleanStudentNoteText = (line, matchedItem, extraMatchedToken = '') => {
-          let s = String(line || '').trim();
-          const escRx = (txt) => txt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-          const stripOnce = (pat) => {
-            if (!pat) return;
-            const rx = new RegExp(`^(?:(?:เด็กหญิง|เด็กชาย|ด\\.ญ\\.|ด\\.ช\\.|นางสาว|น\\.ส\\.|นาย|นาง|น้อง)\\s*)*${escRx(pat)}(?:\\s*[:\-–—.,]+|\\s+)?`, 'i');
-            s = s.replace(rx, '').trim();
+        const cleanSegment = (str) => {
+          return String(str || '')
+            .replace(/^[\s:,.;()\[\]\-–—/]+|[\s:,.;()\[\]\-–—/]+$/g, '')
+            .replace(/^(?:และ|กับ|หรือ|คือ|ได้แก่|ดังนี้)\s*/i, '')
+            .replace(/\s*(?:และ|กับ|หรือ|คือ|ได้แก่|ดังนี้)$/i, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        };
+
+        const cleanSharedPrefix = (str) => {
+          let s = cleanSegment(str);
+          s = s.replace(/^(?:รายชื่อ)?(?:นักเรียน|เด็ก|คน)(?:ที่)?\s*/i, '').trim();
+          s = s.replace(/^(?:ได้แก่|คือ)\s*/i, '').trim();
+          return s;
+        };
+
+        // สแกนหาทุกชื่อนักเรียนที่ปรากฏใน 1 บรรทัด (รองรับพิมพ์หลายคนติดกัน เช่น "คนที่มีอาการไอ เด็กชาย เอ เด็กชาย บี เด็กชาย ซี")
+        const findAllMentionsInLine = (line) => {
+          const lineLow = line.toLowerCase();
+          const used = new Array(line.length).fill(false);
+          const mentions = [];
+
+          const isRangeFree = (s, e) => {
+            for (let i = s; i < e; i++) if (used[i]) return false;
+            return true;
           };
-          if (matchedItem) {
-            if (matchedItem.nickname) stripOnce(matchedItem.nickname);
-            if (matchedItem.fullName) stripOnce(matchedItem.fullName);
-            if (matchedItem.firstName) stripOnce(matchedItem.firstName);
-            if (matchedItem.lastName) stripOnce(matchedItem.lastName);
-            if (matchedItem.nickname) stripOnce(matchedItem.nickname);
+          const markRange = (s, e) => {
+            for (let i = s; i < e; i++) used[i] = true;
+          };
+
+          // ขยายจุดเริ่มต้นย้อนหลังเพื่อกลืนคำนำหน้า (เด็กชาย/นางสาว/น้อง) และชื่อเล่นของคนเดียวกันที่พิมพ์นำหน้าชื่อจริง
+          const expandStartForTitleAndNick = (startIdx, stObj) => {
+            let s = startIdx;
+            const before = line.slice(0, s);
+            const mTitle = before.match(explicitTitleEndRx);
+            if (mTitle && isRangeFree(s - mTitle[0].length, s)) {
+              s -= mTitle[0].length;
+            }
+            if (stObj && stObj.nickLow) {
+              const before2 = line.slice(0, s);
+              const escNick = stObj.nickLow.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+              const rxNickPrev = new RegExp(`(?:น้อง\\s*)?${escNick}\\s+$`, 'i');
+              const mNick = before2.match(rxNickPrev);
+              if (mNick && isBoundaryBefore(lineLow, s - mNick[0].length) && isRangeFree(s - mNick[0].length, s)) {
+                s -= mNick[0].length;
+              }
+            }
+            return s;
+          };
+
+          // ชั้นที่ 1: ตรงชื่อจริง-นามสกุล หรือชื่อจริงตรงเป๊ะทุกตำแหน่งในบรรทัด
+          for (const stObj of byFullLen) {
+            if (stObj.fullLow && stObj.fullLow.length >= 4) {
+              let pos = 0;
+              while (pos < lineLow.length) {
+                const idx = lineLow.indexOf(stObj.fullLow, pos);
+                if (idx === -1) break;
+                const endIdx = idx + stObj.fullLow.length;
+                if (isRangeFree(idx, endIdx) && isBoundaryBefore(lineLow, idx) && isBoundaryAfter(lineLow, endIdx)) {
+                  const expStart = expandStartForTitleAndNick(idx, stObj);
+                  markRange(expStart, endIdx);
+                  mentions.push({ start: expStart, end: endIdx, tier: 1, confidence: 'exact', badge: 'ตรงชื่อจริง', item: stObj, token: stObj.fullName, include: true, candidates: [] });
+                }
+                pos = endIdx;
+              }
+            }
+            if (stObj.firstLow && stObj.firstLow.length >= 2) {
+              let pos = 0;
+              while (pos < lineLow.length) {
+                const idx = lineLow.indexOf(stObj.firstLow, pos);
+                if (idx === -1) break;
+                const endIdx = idx + stObj.firstLow.length;
+                const allowShortFirst = stObj.firstLow.length >= 3 || explicitTitleEndRx.test(line.slice(0, idx));
+                if (allowShortFirst && isRangeFree(idx, endIdx) && isBoundaryBefore(lineLow, idx) && isBoundaryAfter(lineLow, endIdx)) {
+                  const expStart = expandStartForTitleAndNick(idx, stObj);
+                  markRange(expStart, endIdx);
+                  mentions.push({ start: expStart, end: endIdx, tier: 1, confidence: 'exact', badge: 'ตรงชื่อจริง', item: stObj, token: stObj.firstName, include: true, candidates: [] });
+                }
+                pos = endIdx;
+              }
+            }
           }
-          if (extraMatchedToken) stripOnce(extraMatchedToken);
-          // กรณีมีจุดไข่ปลาหรือคำนำหน้าค้าง
-          s = s.replace(/^(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง)\s*\.{2,}\s*/i, '').trim();
-          s = s.replace(/^[:\-–—.,]+\s*/, '').trim();
-          return s || line.trim();
+
+          // ชั้นที่ 2: ตรงชื่อเล่นแบบมีขอบเขตคำชัดเจนทุกตำแหน่งในบรรทัด (ไม่ชนกลางคำอาการ)
+          const seenNicks = new Set();
+          for (const stObj of byNickLen) {
+            if (!stObj.nickLow || seenNicks.has(stObj.nickLow)) continue;
+            seenNicks.add(stObj.nickLow);
+            let pos = 0;
+            while (pos < lineLow.length) {
+              const idx = lineLow.indexOf(stObj.nickLow, pos);
+              if (idx === -1) break;
+              const endIdx = idx + stObj.nickLow.length;
+              if (isRangeFree(idx, endIdx) && isBoundaryBefore(lineLow, idx) && isBoundaryAfter(lineLow, endIdx)) {
+                const expStart = expandStartForTitleAndNick(idx, null);
+                const sameNickList = nickGroups.get(stObj.nickLow) || [stObj];
+                markRange(expStart, endIdx);
+                if (sameNickList.length === 1) {
+                  mentions.push({ start: expStart, end: endIdx, tier: 2, confidence: 'exact', badge: 'ตรงชื่อเล่น', item: stObj, token: stObj.nickname, include: true, candidates: [] });
+                } else {
+                  mentions.push({ start: expStart, end: endIdx, tier: 2, confidence: 'ambiguous', badge: `ชื่อเล่นซ้ำ (${sameNickList.length} คน)`, item: null, token: stObj.nickname, include: false, candidates: sameNickList.map(x => x.sid) });
+                }
+              }
+              pos = endIdx;
+            }
+          }
+
+          // ตัวช่วยเทียบเสียงสะกดคล้าย (ชั้นที่ 3)
+          const tryFuzzyToken = (rawTok) => {
+            const tok = String(rawTok || '').trim();
+            const pTok = this.normalizeThaiPhonetic(tok);
+            if (pTok.length < 2 || /^\d+$/.test(pTok) || /^\.+$/.test(tok)) return null;
+            let bestDist = 99;
+            let bestHits = [];
+            for (const stObj of stuIndex) {
+              const targets = [stObj.pNick, stObj.pFirst].filter(t => t && t.length >= 2);
+              let minD = 99;
+              for (const tgt of targets) {
+                const maxAllow = tgt.length <= 3 ? 0 : (tgt.length === 4 ? 1 : 2);
+                if (Math.abs(pTok.length - tgt.length) > maxAllow) continue;
+                const d = this.levenshteinDist(pTok, tgt);
+                if (d <= maxAllow && d < minD) minD = d;
+              }
+              if (minD < bestDist) {
+                bestDist = minD;
+                bestHits = [stObj];
+              } else if (minD === bestDist && minD < 99) {
+                bestHits.push(stObj);
+              }
+            }
+            if (bestHits.length === 1) {
+              return { tier: 3, confidence: 'fuzzy', badge: `สะกดคล้าย ("${tok}")`, item: bestHits[0], token: tok, include: true, candidates: [] };
+            }
+            if (bestHits.length > 1) {
+              return { tier: 3, confidence: 'ambiguous', badge: `สะกดคล้ายหลายชื่อ (${bestHits.length} คน)`, item: null, token: tok, include: false, candidates: bestHits.map(x => x.sid) };
+            }
+            return null;
+          };
+
+          // ชั้นที่ 3A & 4A: ตรวจคำนำหน้าบุคคลที่ยังไม่ได้จับคู่ในบรรทัด (เช่น "เด็กชาย กันยา", "นางสาว......")
+          const titleRx = /(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)\s*([^\s:,.;()\[\]\-–—/]+|\.{2,})/gi;
+          let tm;
+          while ((tm = titleRx.exec(line)) !== null) {
+            const mStart = tm.index;
+            const mEnd = tm.index + tm[0].length;
+            if (!isRangeFree(mStart, mEnd)) continue;
+            const nameTok = String(tm[1] || '').trim();
+            if (!nameTok) continue;
+            const fz = tryFuzzyToken(nameTok);
+            if (fz) {
+              markRange(mStart, mEnd);
+              mentions.push({ start: mStart, end: mEnd, ...fz });
+            } else {
+              markRange(mStart, mEnd);
+              mentions.push({
+                start: mStart,
+                end: mEnd,
+                tier: 4,
+                confidence: 'unmatched',
+                badge: `ไม่พบชื่อ ("${nameTok}")`,
+                item: null,
+                token: nameTok,
+                include: false,
+                candidates: []
+              });
+            }
+          }
+
+          // ชั้นที่ 3B: หากต้นบรรทัดยังว่างอยู่และไม่ใช่คำอาการ ให้ลองเทียบคำแรกแบบสะกดคล้าย (เช่น "ปาม ปวดหัว")
+          if (!used[0] && !nonNameStartRx.test(line)) {
+            const firstMatch = line.match(/^([^\s:,.;()\[\]\-–—/]+)/);
+            if (firstMatch) {
+              const fStart = 0;
+              const fEnd = firstMatch[1].length;
+              if (isRangeFree(fStart, fEnd)) {
+                const fz = tryFuzzyToken(firstMatch[1]);
+                if (fz) {
+                  markRange(fStart, fEnd);
+                  mentions.push({ start: fStart, end: fEnd, ...fz });
+                }
+              }
+            }
+          }
+
+          mentions.sort((a, b) => a.start - b.start);
+          return mentions;
         };
 
         const defaultPeriod = (timeHHMM && timeHHMM >= '15:00') ? 'evening' : 'morning';
         let currentPeriod = defaultPeriod;
-        let lastEntry = null;
+        let lastGroupEntries = [];
         let seq = 0;
 
         const lines = rawNote.split(/\r?\n/);
         for (const rawLine of lines) {
           let line = String(rawLine || '').trim();
           if (!line) {
-            lastEntry = null;
+            lastGroupEntries = [];
             continue;
           }
 
@@ -4528,12 +4703,12 @@
           const mEvening = line.match(/^(?:ช่วง|รอบ)?\s*(?:เย็น|ตอนเย็น|ค่ำ|กลางคืน|ดึก)(?:[\s:–—-]+(.*))?$/);
           if (mMorning) {
             currentPeriod = 'morning';
-            lastEntry = null;
+            lastGroupEntries = [];
             line = String(mMorning[1] || '').trim();
             if (!line) continue;
           } else if (mEvening) {
             currentPeriod = 'evening';
-            lastEntry = null;
+            lastGroupEntries = [];
             line = String(mEvening[1] || '').trim();
             if (!line) continue;
           }
@@ -4542,155 +4717,99 @@
           line = line.replace(/^(?:[-•*·]+|\d+[.)])\s*/, '').trim();
           if (!line) continue;
 
-          // ข้ามบรรทัดสรุปรวมทั้งหอ (ยังคงเก็บต้นฉบับไว้ครบใน dailyNote)
+          // ข้ามบรรทัดสรุปรวมทั้งหอ (ยังคงเก็บต้นฉบับเต็มไว้ใน dailyNote)
           if (dormWideSummaryRx.test(line)) {
-            lastEntry = null;
+            lastGroupEntries = [];
             continue;
           }
 
-          const lineLow = line.toLowerCase();
           const startsWithTitle = personTitleStartRx.test(line);
-          let matched = null;
+          const mentions = findAllMentionsInLine(line);
 
-          // ===== ชั้นที่ 1: ตรงชื่อจริง-นามสกุล หรือชื่อจริงตรงเป๊ะ (เช็กทั้งต้นบรรทัดและหลังชื่อเล่นนำหน้า) =====
-          const candidateStarts = [0];
-          const mAfterTitle = line.match(/^(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)\s*/i);
-          if (mAfterTitle && mAfterTitle[0].length > 0) candidateStarts.push(mAfterTitle[0].length);
-          const mAfterFirstTok = line.match(/^\S+\s+(?:(?:เด็กหญิง|เด็กชาย|ด\.ญ\.|ด\.ช\.|นางสาว|น\.ส\.|นาย|นาง|น้อง)\s*)?/i);
-          if (mAfterFirstTok && mAfterFirstTok[0].length > 0 && mAfterFirstTok[0].length <= 28) {
-            candidateStarts.push(mAfterFirstTok[0].length);
-          }
-
-          for (const stObj of byFullLen) {
-            if (!stObj.firstLow || stObj.firstLow.length < 2) continue;
-            for (const pos of candidateStarts) {
-              const sliceLow = lineLow.slice(pos);
-              if (stObj.fullLow.length >= 4 && sliceLow.startsWith(stObj.fullLow)) {
-                matched = { tier: 1, confidence: 'exact', badge: 'ตรงชื่อจริง', item: stObj, token: stObj.fullName, include: true, candidates: [] };
-                break;
-              }
-              if (stObj.firstLow.length >= 3 && sliceLow.startsWith(stObj.firstLow) && isThaiBoundaryAfter(lineLow, pos + stObj.firstLow.length)) {
-                matched = { tier: 1, confidence: 'exact', badge: 'ตรงชื่อจริง', item: stObj, token: stObj.firstName, include: true, candidates: [] };
-                break;
-              }
-            }
-            if (matched) break;
-          }
-
-          // ===== ชั้นที่ 2: ตรงชื่อเล่นแบบมีขอบเขตคำ (ห้ามชนกลางคำอาการ เช่น ตา vs ตาแดง) =====
-          if (!matched) {
-            const nickPrefixMatch = line.match(/^(?:น้อง\s*)?/);
-            const nickStartPos = nickPrefixMatch ? nickPrefixMatch[0].length : 0;
-            const nickSliceLow = lineLow.slice(nickStartPos);
-            const seenNicks = new Set();
-            for (const stObj of byNickLen) {
-              if (!stObj.nickLow || seenNicks.has(stObj.nickLow)) continue;
-              seenNicks.add(stObj.nickLow);
-              if (nickSliceLow.startsWith(stObj.nickLow) && isThaiBoundaryAfter(lineLow, nickStartPos + stObj.nickLow.length)) {
-                const sameNickList = nickGroups.get(stObj.nickLow) || [stObj];
-                if (sameNickList.length === 1) {
-                  matched = { tier: 2, confidence: 'exact', badge: 'ตรงชื่อเล่น', item: stObj, token: stObj.nickname, include: true, candidates: [] };
-                } else {
-                  matched = {
-                    tier: 2,
-                    confidence: 'ambiguous',
-                    badge: `ชื่อเล่นซ้ำ (${sameNickList.length} คน)`,
-                    item: null,
-                    token: stObj.nickname,
-                    include: false,
-                    candidates: sameNickList.map(x => x.sid)
-                  };
-                }
-                break;
-              }
-            }
-          }
-
-          // ===== ชั้นที่ 3: สะกดคล้าย / ตัดวรรณยุกต์-การันต์ + Levenshtein (ข้ามคำอาการ) =====
-          if (!matched) {
-            const strippedLine = this.stripThaiStudentTitles(line);
-            if (strippedLine && !symptomStartRx.test(strippedLine)) {
-              const firstTok = (strippedLine.split(/[\s:,.;()\[\]\-–—/]+/)[0] || '').trim();
-              const pTok = this.normalizeThaiPhonetic(firstTok);
-              if (pTok.length >= 2 && !/^\d+$/.test(pTok) && !/^\.+$/.test(firstTok)) {
-                let bestDist = 99;
-                let bestHits = [];
-                for (const stObj of stuIndex) {
-                  const targets = [stObj.pNick, stObj.pFirst].filter(t => t && t.length >= 2);
-                  let minD = 99;
-                  for (const tgt of targets) {
-                    const maxAllow = tgt.length <= 3 ? 0 : (tgt.length === 4 ? 1 : 2);
-                    if (Math.abs(pTok.length - tgt.length) > maxAllow) continue;
-                    const d = this.levenshteinDist(pTok, tgt);
-                    if (d <= maxAllow && d < minD) minD = d;
-                  }
-                  if (minD < bestDist) {
-                    bestDist = minD;
-                    bestHits = [stObj];
-                  } else if (minD === bestDist && minD < 99) {
-                    bestHits.push(stObj);
-                  }
-                }
-                if (bestHits.length === 1) {
-                  matched = {
-                    tier: 3,
-                    confidence: 'fuzzy',
-                    badge: `สะกดคล้าย ("${firstTok}")`,
-                    item: bestHits[0],
-                    token: firstTok,
-                    include: true,
-                    candidates: []
-                  };
-                } else if (bestHits.length > 1) {
-                  matched = {
-                    tier: 3,
-                    confidence: 'ambiguous',
-                    badge: `สะกดคล้ายหลายชื่อ (${bestHits.length} คน)`,
-                    item: null,
-                    token: firstTok,
-                    include: false,
-                    candidates: bestHits.map(x => x.sid)
-                  };
-                }
-              }
-            }
-          }
-
-          if (matched) {
+          if (mentions.length === 1) {
+            const m = mentions[0];
+            const before = cleanSharedPrefix(line.slice(0, m.start));
+            const after = cleanSegment(line.slice(m.end));
+            const noteTxt = [before, after].filter(Boolean).join(' ').trim() || line;
             seq++;
-            const cleanedText = cleanStudentNoteText(line, matched.item, matched.token);
             const entry = {
               id: `dl_${date}_${dormId}_${currentPeriod}_${seq}`,
+              dayKey,
               date,
               dormId,
               period: currentPeriod,
-              sid: matched.item ? matched.item.sid : '',
-              tier: matched.tier,
-              confidence: matched.confidence,
-              badge: matched.badge,
-              matchedToken: matched.token || '',
-              candidates: matched.candidates || [],
+              sid: m.item ? m.item.sid : '',
+              tier: m.tier,
+              confidence: m.confidence,
+              badge: m.badge,
+              matchedToken: m.token || '',
+              candidates: m.candidates || [],
               rawSnippet: line,
-              noteText: cleanedText,
-              include: Boolean(matched.include && matched.item)
+              noteText: noteTxt,
+              include: Boolean(m.include && m.item)
             };
             results.push(entry);
-            lastEntry = entry;
+            lastGroupEntries = [entry];
             continue;
           }
 
-          // ===== รวบบรรทัดต่อท้ายเข้าโน้ตของคนก่อนหน้า (เช่น "ทายาแล้ว", "เช็ดตัวลดไข้") =====
-          if (lastEntry && !startsWithTitle) {
-            lastEntry.noteText = `${lastEntry.noteText} ${line}`.trim();
-            lastEntry.rawSnippet = `${lastEntry.rawSnippet} / ${line}`;
+          if (mentions.length >= 2) {
+            const prefix = cleanSharedPrefix(line.slice(0, mentions[0].start));
+            const segs = mentions.map((m, idx) => {
+              const segEnd = idx + 1 < mentions.length ? mentions[idx + 1].start : line.length;
+              return cleanSegment(line.slice(m.end, segEnd));
+            });
+            // ตรวจว่าชื่อทั้งหมดเรียงต่อกันเป็นกลุ่ม (เช่น "คนที่มีอาการไอ เด็กชาย เอ เด็กชาย บี เด็กชาย ซี" หรือ "เอ บี ซี ตัวร้อน")
+            const innerEmpty = segs.slice(0, -1).every(s => !s);
+            const sharedTrail = innerEmpty ? segs[segs.length - 1] : '';
+            const createdGroup = [];
+
+            mentions.forEach((m, idx) => {
+              let noteTxt = '';
+              if (innerEmpty) {
+                noteTxt = [prefix, sharedTrail].filter(Boolean).join(' ').trim() || line;
+              } else {
+                noteTxt = [prefix, segs[idx]].filter(Boolean).join(' ').trim() || prefix || line;
+              }
+              seq++;
+              const entry = {
+                id: `dl_${date}_${dormId}_${currentPeriod}_${seq}`,
+                dayKey,
+                date,
+                dormId,
+                period: currentPeriod,
+                sid: m.item ? m.item.sid : '',
+                tier: m.tier,
+                confidence: m.confidence,
+                badge: m.badge,
+                matchedToken: m.token || '',
+                candidates: m.candidates || [],
+                rawSnippet: line,
+                noteText: noteTxt,
+                include: Boolean(m.include && m.item)
+              };
+              results.push(entry);
+              createdGroup.push(entry);
+            });
+            lastGroupEntries = createdGroup;
             continue;
           }
 
-          // ===== ชั้นที่ 4: ไม่พบชื่อ แต่ขึ้นต้นด้วยคำนำหน้าบุคคล หรือมีคำอาการ/การดูแล =====
+          // ไม่พบชื่อในบรรทัดนี้ -> รวบต่อท้ายให้โน้ตของคน/กลุ่มบรรทัดก่อนหน้า (เช่น "ทายาแล้ว", "เช็ดตัวลดไข้")
+          if (lastGroupEntries.length && !startsWithTitle) {
+            lastGroupEntries.forEach(ent => {
+              ent.noteText = `${ent.noteText} ${line}`.trim();
+              ent.rawSnippet = `${ent.rawSnippet} / ${line}`;
+            });
+            continue;
+          }
+
+          // ชั้นที่ 4: ไม่มีชื่อและไม่ต่อจากใคร แต่มีคำอาการ/การดูแล -> สร้างแถวไม่พบชื่อให้ผู้ใช้เลือกเอง
           if (startsWithTitle || symptomKeywordRx.test(line)) {
             seq++;
             const entry = {
               id: `dl_${date}_${dormId}_${currentPeriod}_${seq}`,
+              dayKey,
               date,
               dormId,
               period: currentPeriod,
@@ -4705,7 +4824,7 @@
               include: false
             };
             results.push(entry);
-            lastEntry = entry;
+            lastGroupEntries = [entry];
           }
         }
 
@@ -4752,6 +4871,64 @@
         const p = this._attImportPlan;
         if (!p || !p.dormlogStudentNotes?.[idx]) return;
         p.dormlogStudentNotes[idx].noteText = String(val || '');
+      },
+
+      addCustomDormlogNote(dayKey) {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
+        if (!dlDay) return;
+        const lastEnt = dlDay.entries[dlDay.entries.length - 1];
+        const defPeriod = (lastEnt?.timeHHMM && lastEnt.timeHHMM >= '15:00') ? 'evening' : 'morning';
+        p.dormlogStudentNotes.push({
+          id: `dl_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          dayKey,
+          date: dlDay.date,
+          dormId: dlDay.dormId,
+          period: defPeriod,
+          sid: '',
+          tier: 0,
+          confidence: 'custom',
+          badge: 'กำหนดเอง',
+          matchedToken: '',
+          candidates: [],
+          rawSnippet: '',
+          noteText: '',
+          include: false
+        });
+        p.opts.importDormlogStudent = true;
+        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
+        this.renderAttendanceExcelImportSheet();
+      },
+
+      removeDormlogNoteItem(idx) {
+        const p = this._attImportPlan;
+        if (!p || !Array.isArray(p.dormlogStudentNotes)) return;
+        p.dormlogStudentNotes.splice(idx, 1);
+        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
+        this.renderAttendanceExcelImportSheet();
+      },
+
+      rejectDormlogDaySuggestions(dayKey) {
+        const p = this._attImportPlan;
+        if (!p || !Array.isArray(p.dormlogStudentNotes)) return;
+        p.dormlogStudentNotes = p.dormlogStudentNotes.filter(x => x.dayKey !== dayKey);
+        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
+        this.renderAttendanceExcelImportSheet();
+      },
+
+      restoreDormlogDaySuggestions(dayKey) {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
+        if (!dlDay || !Array.isArray(dlDay.autoNotesBackup) || !dlDay.autoNotesBackup.length) return;
+        p.dormlogStudentNotes = p.dormlogStudentNotes.filter(x => x.dayKey !== dayKey);
+        dlDay.autoNotesBackup.forEach(x => {
+          p.dormlogStudentNotes.push(JSON.parse(JSON.stringify(x)));
+        });
+        p.opts.importDormlogStudent = true;
+        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
+        this.renderAttendanceExcelImportSheet();
       },
 
       setAllDormlogNotes(mode) {
@@ -5224,7 +5401,7 @@
 
             const dk = `${date}_${dormId}`;
             if (!dormlogDaysMap.has(dk)) {
-              dormlogDaysMap.set(dk, { date, dormId, entries: [] });
+              dormlogDaysMap.set(dk, { key: dk, date, dormId, entries: [], autoNotesBackup: [] });
             }
             dormlogDaysMap.get(dk).entries.push({
               at: atMs,
@@ -5238,6 +5415,7 @@
           dormlogDaysList.forEach(dlDay => {
             dlDay.entries.sort((a, b) => (a.at || 0) - (b.at || 0));
             const dStudents = studentsByDorm[dlDay.dormId] || [];
+            const dayExtracted = [];
             dlDay.entries.forEach(ent => {
               const extracted = this.extractDormlogStudentNotes({
                 date: dlDay.date,
@@ -5247,8 +5425,12 @@
                 byRaw: ent.byRaw,
                 dormStudents: dStudents
               });
-              extracted.forEach(x => dormlogStudentNotes.push(x));
+              extracted.forEach(x => {
+                dormlogStudentNotes.push(x);
+                dayExtracted.push(JSON.parse(JSON.stringify(x)));
+              });
             });
+            dlDay.autoNotesBackup = dayExtracted;
           });
 
           const sortedDates = Array.from(allDatesSet).sort();
@@ -5318,9 +5500,9 @@
             }
           };
           const dlNeedsReview = dormlogStudentNotes.some(x => x.confidence !== 'exact');
-          this._attImportOpen = { stu: false, hs: false, email: unmatchedEmailMap.size > 0, dormlog: dlNeedsReview, gate: false, temp: false, conflict: false, pair: false };
+          this._attImportOpen = { stu: false, hs: false, email: unmatchedEmailMap.size > 0, dormlog: dormlogDaysList.length > 0, gate: false, temp: false, conflict: false, pair: false };
           this._attImportShowAll = { dormlog: false, gate: false, temp: false, conflict: false, pair: false };
-          this._attImportDormlogFilter = dlNeedsReview ? 'review' : 'all';
+          this._attImportDormlogFilter = dlNeedsReview ? 'review' : (dormlogStudentNotes.length > 0 ? 'with_notes' : 'all');
           this.renderAttendanceExcelImportSheet();
         } catch (err) {
           this.toast(`อ่านไฟล์ Excel ไม่สำเร็จ: ${err.message}`, 'error');
@@ -5429,7 +5611,7 @@
             ${p.counts.dormlogRows ? `
               <div class="px-3.5 py-2.5 rounded-2xl bg-[#EDE6FA]/70 border border-[#CABAEE] flex items-center justify-between gap-2 tnums">
                 <span class="font-bold text-[#4A2D82]">พบแท็บบันทึกหอนอน (dormlog) ${p.counts.dormlogRows} หอ×วัน</span>
-                <span class="text-[11px] font-bold text-[#5B21B6]">แกะโน้ตรายคนได้ ${p.counts.dormlogNotesCount || 0} รายการ</span>
+                <span class="text-[11px] font-bold text-[#5B21B6]">โน้ตรายคน ${(p.dormlogStudentNotes || []).length} รายการ</span>
               </div>
             ` : ''}
 
@@ -5493,26 +5675,43 @@
               </div>
             ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">อีเมลครูผู้บันทึก/ผู้ยืนยันจับคู่ได้ครบทุกอีเมล ✓</p>'}
 
-            <!-- แผงตรวจสอบแท็บ dormlog (ลง dailyNote + แกะโน้ตรายคน 4 ชั้น) -->
+            <!-- แผงตรวจสอบแท็บ dormlog (การ์ดแม่-ลูก: แสดงโน้ตเต็ม + เพิ่ม/ลด/ปฏิเสธข้อเสนอแนะได้) -->
             ${p.counts.dormlogRows ? (() => {
+              const dlDays = p.dormlogDays || [];
               const dlNotes = p.dormlogStudentNotes || [];
-              const dlExactCnt = dlNotes.filter(x => x.confidence === 'exact').length;
-              const dlReviewCnt = dlNotes.length - dlExactCnt;
+              const notesByDay = new Map();
+              dlNotes.forEach((item, idx) => {
+                const dk = item.dayKey || `${item.date}_${item.dormId}`;
+                if (!notesByDay.has(dk)) notesByDay.set(dk, []);
+                notesByDay.get(dk).push({ item, idx });
+              });
+
+              const dayMetaList = dlDays.map(dlDay => {
+                const children = notesByDay.get(dlDay.key) || [];
+                const reviewChildren = children.filter(c => c.item.confidence !== 'exact');
+                const activeChildren = children.filter(c => c.item.include && c.item.sid);
+                return { dlDay, children, reviewChildren, activeChildren };
+              });
+
+              const reviewCardCnt = dayMetaList.filter(d => d.reviewChildren.length > 0).length;
+              const withNotesCardCnt = dayMetaList.filter(d => d.children.length > 0).length;
+              const allCardCnt = dayMetaList.length;
               const dlIncCnt = dlNotes.filter(x => x.include && x.sid).length;
               const fMode = this._attImportDormlogFilter || 'all';
-              const indexed = dlNotes.map((item, idx) => ({ item, idx }));
-              const visible = indexed.filter(({ item }) => {
-                if (fMode === 'review') return item.confidence !== 'exact';
-                if (fMode === 'exact') return item.confidence === 'exact';
+
+              const visibleCards = dayMetaList.filter(d => {
+                if (fMode === 'review') return d.reviewChildren.length > 0;
+                if (fMode === 'with_notes') return d.children.length > 0;
                 return true;
               });
-              const dlLimit = sa.dormlog ? visible.length : 40;
+              const cardLimit = sa.dormlog ? visibleCards.length : 25;
+
               return `
                 <div class="rounded-2xl bg-[#F5F2FC] border border-[#CABAEE] overflow-hidden">
                   <button type="button" onclick="APP._attImportOpen.dormlog=!APP._attImportOpen.dormlog;APP.renderAttendanceExcelImportSheet();" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
                     <div class="min-w-0">
-                      <span class="font-bold text-[#4A2D82] block truncate">ตรวจสอบโน้ตรายคนจาก dormlog (${dlNotes.length} รายการ)</span>
-                      <span class="text-[10px] text-[#5B21B6]/80 block truncate">ตรงเป๊ะ ${dlExactCnt} · ควรตรวจ/เลือกเอง ${dlReviewCnt} (ต้นฉบับลง dailyNote ครบทุกวัน)</span>
+                      <span class="font-bold text-[#4A2D82] block truncate">ตรวจสอบบันทึกหอนอน dormlog (${allCardCnt} การ์ด)</span>
+                      <span class="text-[10px] text-[#5B21B6]/80 block truncate">มีโน้ตรายคน ${withNotesCardCnt} การ์ด · ควรตรวจ ${reviewCardCnt} การ์ด (ต้นฉบับลง dailyNote ทุกการ์ด)</span>
                     </div>
                     <div class="flex items-center gap-1.5 shrink-0">
                       <span id="attDormlogBadge" class="px-2 py-0.5 rounded-full bg-white text-[#4A2D82] font-bold text-[10.5px] tnums">นำเข้า ${dlIncCnt}/${dlNotes.length} โน้ต</span>
@@ -5520,64 +5719,111 @@
                     </div>
                   </button>
                   ${op.dormlog ? `
-                    <div class="px-3 pb-3 pt-2 border-t border-[#CABAEE]/70 space-y-2 text-[11px]">
+                    <div class="px-3 pb-3 pt-2 border-t border-[#CABAEE]/70 space-y-2.5 text-[11px]">
                       <div class="flex items-center justify-between gap-1.5 flex-wrap">
-                        <div class="flex items-center gap-1">
-                          <button type="button" onclick="APP._attImportDormlogFilter='all';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='all'?'bg-[#203A3C] text-white':'bg-white text-ink'}">ทั้งหมด (${dlNotes.length})</button>
-                          <button type="button" onclick="APP._attImportDormlogFilter='review';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='review'?'bg-amber-600 text-white':'bg-white text-amber-900'}">ควรตรวจ (${dlReviewCnt})</button>
-                          <button type="button" onclick="APP._attImportDormlogFilter='exact';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='exact'?'bg-emerald-600 text-white':'bg-white text-emerald-800'}">ตรงเป๊ะ (${dlExactCnt})</button>
+                        <div class="flex items-center gap-1 flex-wrap">
+                          <button type="button" onclick="APP._attImportDormlogFilter='review';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='review'?'bg-amber-600 text-white':'bg-white text-amber-900'}">ควรตรวจ (${reviewCardCnt})</button>
+                          <button type="button" onclick="APP._attImportDormlogFilter='with_notes';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='with_notes'?'bg-[#4A2D82] text-white':'bg-white text-[#4A2D82]'}">มีโน้ตรายคน (${withNotesCardCnt})</button>
+                          <button type="button" onclick="APP._attImportDormlogFilter='all';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='all'?'bg-[#203A3C] text-white':'bg-white text-ink'}">ทั้งหมด (${allCardCnt})</button>
                         </div>
                         <div class="flex items-center gap-1 shrink-0">
                           <button type="button" onclick="APP.setAllDormlogNotes('all')" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[10px]">เลือกที่มีชื่อ</button>
                           <button type="button" onclick="APP.setAllDormlogNotes('exact')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 font-bold text-[10px]">เฉพาะตรงเป๊ะ</button>
-                          <button type="button" onclick="APP.setAllDormlogNotes('none')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10px]">ล้าง</button>
+                          <button type="button" onclick="APP.setAllDormlogNotes('none')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10px]">ล้างติ๊ก</button>
                         </div>
                       </div>
 
-                      <div class="max-h-64 overflow-y-auto space-y-2 pr-0.5">
-                        ${visible.slice(0, dlLimit).map(({ item, idx }) => {
-                          const on = Boolean(item.include && item.sid);
-                          const dmMeta = getDorm(item.dormId);
-                          const dormStus = (p.studentsByDorm[item.dormId] || []).slice().sort((a, b) => (a.nickname || a.fullNameNoTitle || '').localeCompare(b.nickname || b.fullNameNoTitle || '', 'th'));
-                          const candSet = new Set(item.candidates || []);
-                          const orderedStus = candSet.size
-                            ? [...dormStus.filter(s => candSet.has(s.id)), ...dormStus.filter(s => !candSet.has(s.id))]
-                            : dormStus;
-                          const badgeStyle = item.confidence === 'exact'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : item.confidence === 'unmatched'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-900';
+                      <div class="max-h-[420px] overflow-y-auto space-y-2.5 pr-0.5">
+                        ${visibleCards.slice(0, cardLimit).map(({ dlDay, children, reviewChildren, activeChildren }) => {
+                          const dmMeta = getDorm(dlDay.dormId);
+                          const dormStus = (p.studentsByDorm[dlDay.dormId] || []).slice().sort((a, b) => (a.nickname || a.fullNameNoTitle || '').localeCompare(b.nickname || b.fullNameNoTitle || '', 'th'));
+                          const fullOriginalDisplay = dlDay.entries.map(ent => {
+                            const byDisp = ent.byRaw ? this.resolveImportStaffDisplay(ent.byRaw, p) : '';
+                            const meta = [ent.timeHHMM ? `${ent.timeHHMM} น.` : '', byDisp].filter(Boolean).join(' · ');
+                            return meta ? `[${meta}]\n${ent.note}` : ent.note;
+                          }).join('\n\n');
+                          const cardStatusPill = reviewChildren.length
+                            ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] tnums">ควรตรวจ ${reviewChildren.length}</span>`
+                            : children.length
+                              ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] tnums">แยกแล้ว ${activeChildren.length}/${children.length} คน</span>`
+                              : `<span class="px-2 py-0.5 rounded-full bg-[#EBF1F6] text-muted font-bold text-[10px]">ภาพรวม (ลง dailyNote)</span>`;
+                          const canRestore = children.length === 0 && (dlDay.autoNotesBackup || []).length > 0;
+
                           return `
-                            <div id="dlNoteCard_${idx}" style="opacity:${on ? '1' : '0.62'};" class="p-2.5 rounded-xl bg-white border border-line/70 space-y-1.5 transition">
-                              <div class="flex items-center justify-between gap-1.5">
-                                <label class="flex items-center gap-1.5 cursor-pointer min-w-0">
-                                  <input id="dlNoteCb_${idx}" type="checkbox" ${on ? 'checked' : ''} onchange="APP.toggleDormlogNoteItem(${idx}, this.checked)" class="w-4 h-4 accent-[#203A3C] shrink-0" />
-                                  <span class="px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${badgeStyle}">${esc(item.badge)}</span>
-                                  <span class="text-[10.5px] font-bold text-ink truncate tnums">${formatThaiDate(item.date)} · หอ${esc(dmMeta.short)}</span>
-                                </label>
-                                <button type="button" onclick="APP.setDormlogNotePeriod(${idx}, '${item.period==='morning'?'evening':'morning'}')" class="shrink-0 px-2 py-0.5 rounded-lg font-bold text-[10px] ${item.period==='morning'?'bg-amber-50 text-amber-900 border border-amber-200':'bg-indigo-50 text-indigo-900 border border-indigo-200'}" title="แตะเพื่อสลับช่วงเช้า/เย็น">
-                                  ${item.period === 'morning' ? 'เช้า' : 'เย็น'} ⇄
-                                </button>
+                            <div class="p-3 rounded-2xl bg-white border border-line/80 space-y-2.5">
+                              <!-- หัวการ์ดแม่ -->
+                              <div class="flex items-center justify-between gap-2">
+                                <div class="flex items-center gap-1.5 min-w-0">
+                                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dmMeta.main};"></span>
+                                  <b class="text-xs text-ink truncate tnums">${formatThaiDate(dlDay.date)} · หอ${esc(dmMeta.short)}</b>
+                                </div>
+                                <div class="shrink-0">${cardStatusPill}</div>
                               </div>
 
-                              <p class="text-[10px] text-muted bg-[#F2F7FD] rounded-lg px-2 py-1 leading-snug">ต้นฉบับ: ${esc(item.rawSnippet)}</p>
+                              <!-- ข้อความต้นฉบับเต็ม (ไม่ย่อ) -->
+                              <div class="p-2.5 rounded-xl bg-[#F2F7FD] border border-line/60 text-[11px] text-ink whitespace-pre-line leading-relaxed">${esc(fullOriginalDisplay)}</div>
 
-                              <select onchange="APP.setDormlogNoteStudent(${idx}, this.value)" class="w-full h-8 bg-[#F2F7FD] rounded-lg px-2 text-xs font-semibold text-ink outline-none">
-                                <option value="">-- ไม่ระบุนักเรียน (ข้ามโน้ตรายคนนี้) --</option>
-                                ${orderedStus.map(s => {
-                                  const star = candSet.has(s.id) ? '★ ' : '';
-                                  const lbl = `${star}${s.nickname ? s.nickname + ' · ' : ''}${s.fullNameNoTitle || s.fullName || s.id}${s.className ? ' (' + s.className + ')' : ''}`;
-                                  return `<option value="${esc(s.id)}" ${item.sid===s.id?'selected':''}>${esc(lbl)}</option>`;
-                                }).join('')}
-                              </select>
+                              <!-- รายการลูก: โน้ตรายคนที่แตกได้ / กำหนดเอง -->
+                              ${children.length ? `
+                                <div class="space-y-2">
+                                  ${children.map(({ item, idx }) => {
+                                    const on = Boolean(item.include && item.sid);
+                                    const candSet = new Set(item.candidates || []);
+                                    const orderedStus = candSet.size
+                                      ? [...dormStus.filter(s => candSet.has(s.id)), ...dormStus.filter(s => !candSet.has(s.id))]
+                                      : dormStus;
+                                    const badgeStyle = item.confidence === 'exact'
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : item.confidence === 'custom'
+                                        ? 'bg-sky-100 text-sky-900'
+                                        : item.confidence === 'unmatched'
+                                          ? 'bg-rose-100 text-rose-800'
+                                          : 'bg-amber-100 text-amber-900';
+                                    return `
+                                      <div id="dlNoteCard_${idx}" style="opacity:${on ? '1' : '0.62'};" class="p-2 rounded-xl bg-[#FAFBFD] border border-line/80 space-y-1.5 transition">
+                                        <div class="flex items-center justify-between gap-1.5">
+                                          <label class="flex items-center gap-1.5 cursor-pointer min-w-0">
+                                            <input id="dlNoteCb_${idx}" type="checkbox" ${on ? 'checked' : ''} onchange="APP.toggleDormlogNoteItem(${idx}, this.checked)" class="w-4 h-4 accent-[#203A3C] shrink-0" />
+                                            <span class="px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${badgeStyle}">${esc(item.badge)}</span>
+                                          </label>
+                                          <div class="flex items-center gap-1 shrink-0">
+                                            <button type="button" onclick="APP.setDormlogNotePeriod(${idx}, '${item.period==='morning'?'evening':'morning'}')" class="px-2 py-0.5 rounded-lg font-bold text-[10px] ${item.period==='morning'?'bg-amber-50 text-amber-900 border border-amber-200':'bg-indigo-50 text-indigo-900 border border-indigo-200'}" title="แตะเพื่อสลับช่วงเช้า/เย็น">
+                                              ${item.period === 'morning' ? 'เช้า' : 'เย็น'} ⇄
+                                            </button>
+                                            <button type="button" onclick="APP.removeDormlogNoteItem(${idx})" class="w-6 h-6 rounded-lg bg-rose-50 text-rose-600 font-bold text-xs flex items-center justify-center" title="ลบโน้ตคนนี้">×</button>
+                                          </div>
+                                        </div>
 
-                              <input type="text" value="${esc(item.noteText)}" oninput="APP.setDormlogNoteText(${idx}, this.value)" placeholder="ข้อความโน้ตอาการ / การดูแล..." class="w-full h-8 bg-white border border-line rounded-lg px-2 text-xs text-ink outline-none" />
+                                        <select onchange="APP.setDormlogNoteStudent(${idx}, this.value)" class="w-full h-8 bg-[#F2F7FD] rounded-lg px-2 text-xs font-semibold text-ink outline-none">
+                                          <option value="">-- เลือกชื่อนักเรียนในหอ${esc(dmMeta.short)} --</option>
+                                          ${orderedStus.map(s => {
+                                            const star = candSet.has(s.id) ? '★ ' : '';
+                                            const lbl = `${star}${s.nickname ? s.nickname + ' · ' : ''}${s.fullNameNoTitle || s.fullName || s.id}${s.className ? ' (' + s.className + ')' : ''}`;
+                                            return `<option value="${esc(s.id)}" ${item.sid===s.id?'selected':''}>${esc(lbl)}</option>`;
+                                          }).join('')}
+                                        </select>
+
+                                        <input type="text" value="${esc(item.noteText)}" oninput="APP.setDormlogNoteText(${idx}, this.value)" placeholder="ระบุอาการหรือการดูแลของนักเรียนคนนี้..." class="w-full h-8 bg-white border border-line rounded-lg px-2 text-xs text-ink outline-none" />
+                                      </div>
+                                    `;
+                                  }).join('')}
+                                </div>
+                              ` : `<p class="text-[10.5px] text-muted px-1">ไม่มีโน้ตรายคน — จะเก็บข้อความเต็มด้านบนลง <code>dailyNote</code> เท่านั้น</p>`}
+
+                              <!-- ปุ่มท้ายการ์ด: เพิ่มคน / ปฏิเสธข้อเสนอแนะทั้งหมด / กู้คืน -->
+                              <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-line/50">
+                                <button type="button" onclick="APP.addCustomDormlogNote('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold text-[10.5px]">+ เพิ่มคน</button>
+                                ${children.length ? `
+                                  <button type="button" onclick="APP.rejectDormlogDaySuggestions('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 font-bold text-[10.5px]">ไม่แยก (เก็บเฉพาะ dailyNote)</button>
+                                ` : canRestore ? `
+                                  <button type="button" onclick="APP.restoreDormlogDaySuggestions('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#F5F2FC] text-[#4A2D82] font-bold text-[10.5px]">กู้ข้อเสนอแนะ (${dlDay.autoNotesBackup.length})</button>
+                                ` : ''}
+                              </div>
                             </div>
                           `;
-                        }).join('') || '<p class="text-center text-muted py-3 bg-white rounded-xl">ไม่มีรายการในตัวกรองนี้</p>'}
-                        ${visible.length > dlLimit ? `
-                          <button type="button" onclick="APP._attImportShowAll.dormlog=true;APP.renderAttendanceExcelImportSheet();" class="w-full py-1.5 rounded-xl bg-white text-[#4A2D82] font-bold text-[11px]">แสดงทั้งหมดอีก ${visible.length - dlLimit} รายการ</button>
+                        }).join('') || '<p class="text-center text-muted py-3 bg-white rounded-xl">ไม่มีการ์ดในตัวกรองนี้</p>'}
+                        ${visibleCards.length > cardLimit ? `
+                          <button type="button" onclick="APP._attImportShowAll.dormlog=true;APP.renderAttendanceExcelImportSheet();" class="w-full py-1.5 rounded-xl bg-white text-[#4A2D82] font-bold text-[11px]">แสดงทั้งหมดอีก ${visibleCards.length - cardLimit} การ์ด</button>
                         ` : ''}
                       </div>
                     </div>
@@ -5610,7 +5856,7 @@
                 <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importPickup?'checked':''} ${p.counts.pickupRows?'':'disabled'} onchange="APP._attImportPlan.opts.importPickup=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ผู้มารับ (${p.counts.pickupRows})</span></label>
                 ${p.counts.dormlogRows ? `
                   <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogDaily?'checked':''} onchange="APP._attImportPlan.opts.importDormlogDaily=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → dailyNote (${p.counts.dormlogRows})</span></label>
-                  <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogStudent?'checked':''} ${p.counts.dormlogNotesCount?'':'disabled'} onchange="APP._attImportPlan.opts.importDormlogStudent=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → โน้ตรายคน (<span id="optDormlogStuCnt">${(p.dormlogStudentNotes||[]).filter(x=>x.include&&x.sid).length}/${p.counts.dormlogNotesCount||0}</span>)</span></label>
+                  <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogStudent?'checked':''} onchange="APP._attImportPlan.opts.importDormlogStudent=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → โน้ตรายคน (<span id="optDormlogStuCnt">${(p.dormlogStudentNotes||[]).filter(x=>x.include&&x.sid).length}/${(p.dormlogStudentNotes||[]).length}</span>)</span></label>
                 ` : ''}
               </div>
 
