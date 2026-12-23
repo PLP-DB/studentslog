@@ -4474,6 +4474,7 @@
                 date, dormId,
                 statuses: {},
                 rawStatuses: {},
+                blankZeroSids: new Set(),
                 morningTemps: {},
                 eveningTemps: {},
                 morningMoods: {},
@@ -4599,6 +4600,12 @@
             const eTemp = parseTemp(r['อุณหภูมิเย็น'], 'เย็น', 'evening');
             if (mTemp) bucket.morningTemps[sid] = mTemp;
             if (eTemp) bucket.eveningTemps[sid] = eTemp;
+
+            const hasAnyCheck = sMorningOut || sMorningIn || sEveningOut || sEveningIn;
+            const hasAnyTemp = Boolean(mTemp || eTemp);
+            if (rawStatusCode !== 'AT_HOME' && !hasAnyCheck && !hasAnyTemp && mInOut !== 'เพิ่งมา' && eInOut !== 'เพิ่งมา') {
+              bucket.blankZeroSids.add(sid);
+            }
 
             const mood = this.normalizeImportMood(r['อารมณ์']);
             if (mood) bucket.morningMoods[sid] = mood;
@@ -4757,6 +4764,20 @@
           });
 
           const sortedDates = Array.from(allDatesSet).sort();
+          let blankZeroCount = 0;
+          let missingDormSlotCount = 0;
+          dormDaysMap.forEach(b => {
+            blankZeroCount += (b.blankZeroSids ? b.blankZeroSids.size : 0);
+            if (b.rowCount > 0) {
+              const dList = studentsByDorm[b.dormId] || [];
+              dList.forEach(st => {
+                if (!Object.prototype.hasOwnProperty.call(b.statuses || {}, st.id)) {
+                  missingDormSlotCount++;
+                }
+              });
+            }
+          });
+
           this._attImportPlan = {
             fileName: file.name,
             sheetNames,
@@ -4770,7 +4791,9 @@
               dutyDays: dutyDaysMap.size,
               gateRows: gateRows.length,
               gateDays: gateDaysMap.size,
-              pickupRows: pickupRows.length
+              pickupRows: pickupRows.length,
+              blankZeroCount,
+              missingDormSlotCount
             },
             dormDays: Array.from(dormDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date) || a.dormId.localeCompare(b.dormId)),
             dutyDays: Array.from(dutyDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
@@ -4794,6 +4817,8 @@
               importPickup: pickupRows.length > 0,
               mergeMode: 'safe', // 'safe' | 'overwrite'
               conflictRule: 'status', // 'status' (คงตามช่องสถานะเดิม) | 'event' (ปรับตามช่องกลับบ้าน/เพิ่งมา)
+              missingAsAtHome: true,
+              blankAsAtHome: true,
               updateRollup: true,
               updateCurrentStatus: false
             }
@@ -4998,6 +5023,18 @@
                 </div>
               </div>
 
+              <div class="p-2.5 rounded-xl bg-[#E6F1F4]/70 border border-[#3F8897]/25 space-y-2">
+                <p class="font-bold text-[#203A3C] text-[11px]">ตั้งค่ายอดมาเรียนให้ตรงตามจริง (ป้องกันยอดเต็ม 100%)</p>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" ${o.missingAsAtHome?'checked':''} onchange="APP._attImportPlan.opts.missingAsAtHome=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+                  <span><b>เด็กในหอนอนที่ไม่มีแถวในวันนั้น → กลับบ้าน (<code>AT_HOME</code>)</b> <span class="text-muted tnums">(พบ ${p.counts.missingDormSlotCount || 0} ช่อง)</span></span>
+                </label>
+                <label class="flex items-start gap-2 cursor-pointer">
+                  <input type="checkbox" ${o.blankAsAtHome?'checked':''} onchange="APP._attImportPlan.opts.blankAsAtHome=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+                  <span><b>แถวที่ว่างสนิท (0/4 รับ–ส่ง และไม่มีอุณหภูมิ) → กลับบ้าน (<code>AT_HOME</code>)</b> <span class="text-muted tnums">(พบ ${p.counts.blankZeroCount || 0} แถว)</span></span>
+                </label>
+              </div>
+
               <label class="flex items-start gap-2 pt-1 cursor-pointer">
                 <input type="checkbox" ${o.updateRollup?'checked':''} onchange="APP._attImportPlan.opts.updateRollup=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
                 <span>คำนวณตารางเช็คชื่อรายเดือน A4 (<code>monthlyRollup</code>) ให้อัตโนมัติ</span>
@@ -5072,10 +5109,22 @@
                 Object.entries(item.statuses || {}).forEach(([sid, eventSt]) => {
                   const rk = `${item.date}__${item.dormId}__${sid}`;
                   if (excludedDailyRowKeys.has(rk)) return;
-                  filteredStatuses[sid] = (useRawStatusOnConflict && conflictRowKeys.has(rk))
-                    ? (item.rawStatuses?.[sid] || eventSt)
-                    : eventSt;
+                  if (o.blankAsAtHome && item.blankZeroSids?.has(sid)) {
+                    filteredStatuses[sid] = 'AT_HOME';
+                  } else {
+                    filteredStatuses[sid] = (useRawStatusOnConflict && conflictRowKeys.has(rk))
+                      ? (item.rawStatuses?.[sid] || eventSt)
+                      : eventSt;
+                  }
                 });
+                // เด็กในหอนอนที่ไม่มีแถวในวันนั้นของแท็บเช็คชื่อรายวัน -> ตั้งเป็นกลับบ้าน (AT_HOME)
+                if (o.missingAsAtHome && item.rowCount > 0) {
+                  dormStudents.forEach(st => {
+                    if (!Object.prototype.hasOwnProperty.call(item.statuses || {}, st.id)) {
+                      filteredStatuses[st.id] = 'AT_HOME';
+                    }
+                  });
+                }
                 Object.entries(item.morningTemps || {}).forEach(([sid, val]) => {
                   const rk = `${item.date}__${item.dormId}__${sid}`;
                   if (excludedDailyRowKeys.has(rk) || excludedTempKeys.has(`${rk}__morning`)) return;
@@ -5105,10 +5154,11 @@
                 });
               }
 
-              const mergedStatuses = { ...(existingPub?.statuses || {}), ...filteredStatuses };
-              const mergedMTemps = { ...(existingPub?.morningTemps || {}), ...filteredMTemps };
-              const mergedETemps = { ...(existingPub?.eveningTemps || {}), ...filteredETemps };
-              const mergedMoods = { ...(existingPub?.morningMoods || {}), ...filteredMoods };
+              const replaceDaily = !isSafe && o.importDaily && item.rowCount > 0;
+              const mergedStatuses = replaceDaily ? { ...filteredStatuses } : { ...(existingPub?.statuses || {}), ...filteredStatuses };
+              const mergedMTemps = replaceDaily ? { ...filteredMTemps } : { ...(existingPub?.morningTemps || {}), ...filteredMTemps };
+              const mergedETemps = replaceDaily ? { ...filteredETemps } : { ...(existingPub?.eveningTemps || {}), ...filteredETemps };
+              const mergedMoods = replaceDaily ? { ...filteredMoods } : { ...(existingPub?.morningMoods || {}), ...filteredMoods };
 
               // รวม inOutLogs แบบไม่ซ้ำด้วย id คงที่ (ข้ามแถวที่ผู้ใช้ติ๊กไม่นำเข้า)
               const logMap = new Map();
@@ -5125,9 +5175,11 @@
               }
               const mergedLogs = Array.from(logMap.values()).sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
 
-              // คำนวณยอด counts
-              const stuIds = new Set([...dormStudents.map(s => s.id), ...Object.keys(mergedStatuses)]);
-              let total = stuIds.size, inSchool = 0, sick = 0, hospital = 0, atHome = 0, fever = 0;
+              // คำนวณยอด counts (อิงรายชื่อนักเรียนในหอเพื่อให้ตรงกับหน้าครูหอนอน 100%)
+              const stuIds = dormStudents.length
+                ? dormStudents.map(s => s.id)
+                : Object.keys(mergedStatuses);
+              let total = stuIds.length, inSchool = 0, sick = 0, hospital = 0, atHome = 0, fever = 0;
               stuIds.forEach(sid => {
                 const stCode = mergedStatuses[sid] || 'IN_SCHOOL';
                 const mt = parseFloat(mergedMTemps[sid]);
@@ -5168,7 +5220,13 @@
               };
 
               currentWriteTarget = `dailyDormPublic/${dateKey}`;
-              await FB.saveDocMerge(['dailyDormPublic', dateKey], pubPatch);
+              if (replaceDaily && typeof FB.setDocPath === 'function') {
+                // โหมดเขียนทับ: แทนที่ทั้งก้อน statuses/temps/snapshots ให้สะอาด โดยคงโน้ตอาการหรือดูแลไข้เดิมไว้
+                const fullPubDoc = { ...(existingPub || {}), ...pubPatch };
+                await FB.setDocPath(['dailyDormPublic', dateKey], fullPubDoc, false);
+              } else {
+                await FB.saveDocMerge(['dailyDormPublic', dateKey], pubPatch);
+              }
               if (Object.keys(mergedETemps).length) {
                 currentWriteTarget = `dailyDormPrivate/${dateKey}`;
                 await FB.saveDocMerge(['dailyDormPrivate', dateKey], {
