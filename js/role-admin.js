@@ -1,0 +1,2416 @@
+/**
+ * js/role-admin.js (v4.9.16 — Modular Admin Core)
+ * หน้างานหลักของผู้ดูแลระบบ (Admin 4 แท็บ):
+ * 1) ตั้งค่าเวลา เกณฑ์สุขภาพ โรงพยาบาล กลุ่มอาการ และปฏิทินวันหยุด
+ * 2) ตารางเวรหอนอน ปฏิทินรวม เวรประจำวัน 9 ชุด และครูนอนหอแทน
+ * 3) จัดการบุคลากร (จัดกลุ่ม/แก้ไขหลายรายการ) และอนุมัติคำขอเข้าใช้งาน/แก้ไขข้อมูล
+ * 4) ปลดล็อกแก้ย้อนหลัง คิวซิงก์ค้าง ประวัติการใช้งาน และคู่มือส่งมอบงานแอดมิน
+ */
+import { FB } from './firebase-core.js?v=4.9.14';
+import {
+  DORMS, ROLES, DEFAULT_CONFIG, DEFAULT_SYMPTOMS,
+  esc, getDorm, getRoleMeta, getUserRoles, userHasRole, isSubDormActive,
+  todayISO, nowHHMM, addDaysISO, formatThaiDate, formatTimestamp,
+  getThaiPublicHolidays, THAI_MONTHS_FULL, THAI_WEEKDAYS_SHORT,
+  createDefaultDailyDutyRoster, resolveDailyDutyTeam
+} from './shared-utils.js?v=4.9.14';
+
+export function createDefaultRoster() {
+  const teams = {};
+  DORMS.forEach(dm => {
+    teams[dm.id] = {
+      'ชุด 1': [{ name: '', particle: 'ค่ะ' }, { name: '', particle: 'ค่ะ' }, { name: '', particle: 'ครับ' }],
+      'ชุด 2': [{ name: '', particle: 'ค่ะ' }, { name: '', particle: 'ค่ะ' }, { name: '', particle: 'ครับ' }],
+      'ชุด 3': [{ name: '', particle: 'ค่ะ' }, { name: '', particle: 'ค่ะ' }, { name: '', particle: 'ครับ' }]
+    };
+  });
+  return {
+    teams,
+    substitutions: [],
+    schedule: [
+      { id: 'r1', start: '2026-11-15', end: '2026-11-29', teamNo: 'ชุด 1' },
+      { id: 'r2', start: '2026-11-29', end: '2026-12-13', teamNo: 'ชุด 2' },
+      { id: 'r3', start: '2026-12-13', end: '2026-12-27', teamNo: 'ชุด 3' }
+    ]
+  };
+}
+
+export const AdminRoleMethods = {
+  /* ======================================================================
+   * 5. ส่วนของผู้ดูแลระบบ (Admin 4 แท็บ)
+   * ====================================================================== */
+  async seedInitialDatabase() {
+    if (this.saving) return;
+    this.saving = true;
+    try {
+      await FB.saveDocMerge(['config', 'main'], DEFAULT_CONFIG);
+      await FB.saveDocMerge(['config', 'roster'], createDefaultRoster());
+      await FB.saveDocMerge(['config', 'unlocks'], { items: {} });
+      await this.syncStaffDirectoryDoc();
+      await FB.logAudit('ติดตั้งค่าเริ่มต้นของระบบ');
+      this.settingsDirty = false;
+      this.rosterDirty = false;
+      this.toast('ติดตั้งข้อมูลตั้งต้นเรียบร้อยแล้วค่ะ', 'success');
+    } catch (err) {
+      this.toast(`ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+    }
+  },
+
+  async syncStaffDirectoryDoc(extraUser = null, nextNoEmailList = null) {
+    const map = {};
+    (this.staffList || []).forEach(u => {
+      if (u && u.active !== false && u.name) {
+        map[u.id] = { name: u.name.trim(), particle: u.particle || 'ค่ะ', roles: getUserRoles(u), hasEmail: true };
+      }
+    });
+    if (extraUser && extraUser.email) {
+      if (extraUser.active && extraUser.name) {
+        map[extraUser.email] = { name: extraUser.name.trim(), particle: extraUser.particle || 'ค่ะ', roles: extraUser.roles || [], hasEmail: true };
+      } else {
+        delete map[extraUser.email];
+      }
+    }
+
+    const emailNamesSet = new Set(Object.values(map).map(x => x.name.toLowerCase()));
+    let noEmailStaff = Array.isArray(nextNoEmailList)
+      ? nextNoEmailList
+      : [...(this.staffDirectory?.noEmailStaff || [])];
+    noEmailStaff = noEmailStaff.filter(x => x && x.name && !emailNamesSet.has(x.name.trim().toLowerCase()));
+
+    const combined = [
+      ...Object.values(map),
+      ...noEmailStaff.map(x => ({ name: x.name.trim(), particle: x.particle || 'ค่ะ', roles: x.roles || ['general'], hasEmail: false }))
+    ].sort((a, b) => a.name.localeCompare(b.name, 'th'));
+
+    const names = [...new Set(combined.map(s => s.name))];
+    await FB.saveDocMerge(['config', 'staffDirectory'], { names, staff: combined, noEmailStaff });
+  },
+
+  updateSettingField(key, val) {
+    this.settingsDraft[key] = val;
+    this.settingsDirty = true;
+    this.refreshChrome();
+  },
+
+  addListItem(field, inputId) {
+    const val = (document.getElementById(inputId)?.value || '').trim();
+    if (!val) return;
+    this.settingsDraft[field] = [...(this.settingsDraft[field] || []), val];
+    this.settingsDirty = true;
+    this.render();
+  },
+
+  removeListItem(field, idx) {
+    this.settingsDraft[field].splice(idx, 1);
+    this.settingsDirty = true;
+    this.render();
+  },
+
+  addHolidayItem() {
+    const dt = document.getElementById('newHolDate')?.value;
+    const lbl = (document.getElementById('newHolLabel')?.value || '').trim() || 'วันหยุดโรงเรียน';
+    if (!dt) return this.toast('กรุณาเลือกวันที่หยุดก่อนค่ะ', 'error');
+    const list = [...(this.settingsDraft.holidays || [])];
+    if (list.some(h => h.date === dt)) return this.toast('มีวันที่นี้ในปฏิทินวันหยุดแล้วค่ะ', 'info');
+    list.push({ date: dt, label: lbl });
+    list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    this.settingsDraft.holidays = list;
+    this.settingsDirty = true;
+    this.render();
+  },
+
+  addThaiHolidaysAuto() {
+    const yCE = new Date().getFullYear();
+    const preset = getThaiPublicHolidays(yCE);
+    const cur = [...(this.settingsDraft.holidays || [])];
+    const existSet = new Set(cur.map(h => h.date));
+    let added = 0;
+    preset.forEach(p => {
+      if (!existSet.has(p.date)) { cur.push(p); added++; }
+    });
+    cur.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    this.settingsDraft.holidays = cur;
+    this.settingsDirty = true;
+    this.toast(added ? `เพิ่มวันหยุดราชการปี ${yCE + 543} แล้ว ${added} วัน (อย่าลืมกดบันทึกค่ะ)` : `มีวันหยุดราชการปี ${yCE + 543} ครบแล้วค่ะ`, 'info');
+    this.render();
+  },
+
+  removeHolidayItem(idx) {
+    const list = [...(this.settingsDraft.holidays || [])];
+    list.splice(idx, 1);
+    this.settingsDraft.holidays = list;
+    this.settingsDirty = true;
+    this.render();
+  },
+
+  openRenameHospitalSheet(idx) {
+    const oldName = (this.settingsDraft.hospitals || [])[idx] || '';
+    this._renameHospIdx = idx;
+    this._renameHospOld = oldName;
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-bold text-base text-ink">แก้ไขชื่อสถานพยาบาล</h3>
+          <p class="text-xs text-muted">อัปเดตชื่อในระบบและเคสเรือนพยาบาลที่ชื่อตรงกัน</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div>
+          <label class="text-muted block mb-1">ชื่อสถานพยาบาลใหม่</label>
+          <input id="inpRenameHospital" type="text" value="${esc(oldName)}" class="w-full h-11 bg-[#EBF1F6] rounded-2xl px-3.5 text-sm font-semibold text-ink outline-none" />
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
+        <button type="button" onclick="APP.confirmRenameHospital()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกและอัปเดตเคส</button>
+      </div>
+    `, false, false, false);
+  },
+
+  async confirmRenameHospital() {
+    const newName = (document.getElementById('inpRenameHospital')?.value || '').trim();
+    const oldName = (this._renameHospOld || '').trim();
+    const idx = this._renameHospIdx;
+    if (!newName) return this.toast('กรุณากรอกชื่อสถานพยาบาลค่ะ', 'error');
+    const list = [...(this.settingsDraft.hospitals || [])];
+    list[idx] = newName;
+    this.settingsDraft.hospitals = [...new Set(list)];
+    this.settingsDirty = true;
+    this.closeSheet(true);
+    this.render();
+
+    this.showSavingPill('กำลังอัปเดตชื่อสถานพยาบาล...');
+    try {
+      await FB.saveDocMerge(['config', 'main'], { hospitals: this.settingsDraft.hospitals });
+      this.settingsDirty = false;
+      if (oldName && oldName !== newName && typeof FB.renameHospitalInCases === 'function') {
+        const cnt = await FB.renameHospitalInCases(oldName, newName);
+        this.toast(`อัปเดตชื่อโรงพยาบาลและเคสเดิมแล้ว ${cnt} รายการค่ะ`, 'success');
+      } else {
+        this.toast('อัปเดตรายชื่อโรงพยาบาลแล้วค่ะ', 'success');
+      }
+    } catch (err) {
+      this.toast(`อัปเดตไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.hideSavingPill();
+    }
+  },
+
+  async saveSettings() {
+    if (this.saving) return false;
+    this.saving = true;
+    this.showSavingPill('กำลังบันทึกการตั้งค่า...');
+    try {
+      await FB.saveDocMerge(['config', 'main'], this.settingsDraft);
+      await FB.logAudit(`อัปเดตการตั้งค่าระบบ (ปี ${this.settingsDraft.academicYear} เทอม ${this.settingsDraft.term})`);
+      this.settingsDirty = false;
+      this.toast('บันทึกการตั้งค่าเรียบร้อยแล้วค่ะ', 'success');
+      this.render();
+      return true;
+    } catch (err) {
+      this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+      return false;
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  toggleSettingsHelp(key) {
+    this.settingsHelp[key] = !this.settingsHelp[key];
+    this.render();
+  },
+
+  renderHelpBtn(key, label = '? วิธีใช้') {
+    const on = Boolean(this.settingsHelp[key]);
+    return `<button type="button" onclick="APP.toggleSettingsHelp('${key}')" class="shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition ${on ? 'bg-sky-600 text-white border-transparent' : 'bg-sky-50 text-sky-800 border-sky-200'}">${on ? 'ซ่อนคำอธิบาย' : label}</button>`;
+  },
+
+  renderAdminSettings(root) {
+    const d = this.settingsDraft || DEFAULT_CONFIG;
+    const needSeed = this.configLoaded && !this.config;
+    const isConnected = Boolean((d.gasBridgeUrl || '').trim());
+    const reqCnt = this.profileRequests.length;
+    const retryCnt = FB.getRetryQueue().length;
+
+    const menuRows = [
+      { key: 'school', icon: 'school', title: 'โรงเรียนและภาคเรียน', val: `${d.academicYear}/${d.term}` },
+      { key: 'times', icon: 'clock', title: 'เวลาปฏิบัติงาน', val: `สาย ${d.lateTime}` },
+      { key: 'health', icon: 'heart-pulse', title: 'เกณฑ์สุขภาพ & เวลานอน', val: `ไข้ ${d.feverThreshold}°C` },
+      { key: 'hospitals', icon: 'building-2', title: 'โรงพยาบาลปลายทาง', val: `${(d.hospitals || []).length} แห่ง` },
+      { key: 'symptoms', icon: 'stethoscope', title: 'กลุ่มอาการเรือนพยาบาล', val: `${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม` },
+      { key: 'holidays', icon: 'calendar-off', title: 'ปฏิทินวันหยุด (เดี่ยว/ช่วงวัน)', val: `${(d.holidays || []).length} รายการ` }
+    ];
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        ${needSeed ? `
+          <section class="hero-brand text-white rounded-3xl p-4 plp-elevated space-y-3">
+            <h2 class="font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
+            <p class="text-white/85">กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรในระบบค่ะ</p>
+            <button onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-bold text-sm">ติดตั้งข้อมูลตั้งต้นลงระบบ</button>
+          </section>
+        ` : ''}
+
+        <section class="soft-card p-3 flex items-center justify-between gap-2 flex-wrap">
+          <button type="button" onclick="APP.adminTab='users';APP.usersSubTab='sync';APP.render();" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${isConnected ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}">
+            <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+            ${isConnected ? 'เชื่อมชีตปกติ ✓' : 'ยังไม่เชื่อมชีต'}
+          </button>
+          <div class="flex items-center gap-1.5">
+            <button type="button" onclick="APP.adminTab='users';APP.usersSubTab='staff';APP.render();" class="px-2.5 py-1 rounded-full text-[11px] font-bold tnums ${reqCnt ? 'bg-amber-100 text-amber-900' : 'bg-[#EBF1F6] text-muted'}">คำขอรอ (${reqCnt})</button>
+            <button type="button" onclick="APP.adminTab='audit';APP.render();" class="px-2.5 py-1 rounded-full text-[11px] font-bold tnums ${retryCnt ? 'bg-rose-100 text-rose-800' : 'bg-[#EBF1F6] text-muted'}">คิวค้าง (${retryCnt})</button>
+          </div>
+        </section>
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <button type="button" onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+            <span class="w-9 h-9 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center shrink-0"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
+            <div class="min-w-0"><p class="font-bold text-ink truncate">คู่มือดูแลระบบ</p><p class="text-[11px] text-muted truncate">ส่งมอบงาน · PDF</p></div>
+          </button>
+          <button type="button" onclick="APP.adminTab='roster';APP.rosterSubTab='calendar';APP.render();" class="soft-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
+            <span class="w-9 h-9 rounded-2xl bg-[#EDE6FA] text-[#5B21B6] flex items-center justify-center shrink-0"><i data-lucide="calendar-days" class="w-4 h-4"></i></span>
+            <div class="min-w-0"><p class="font-bold text-ink truncate">ปฏิทินภาพรวม</p><p class="text-[11px] text-muted truncate">วันหยุด · รอบเวร</p></div>
+          </button>
+        </div>
+
+        <section class="soft-card overflow-hidden divide-y divide-line/60">
+          ${menuRows.map(m => `
+            <button type="button" onclick="APP.openAdminSettingSheet('${m.key}')" class="w-full px-4 py-3.5 bg-white flex items-center justify-between gap-2 text-left active:bg-[#F2F7FD] transition">
+              <div class="flex items-center gap-3 min-w-0">
+                <span class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink/80 flex items-center justify-center shrink-0"><i data-lucide="${m.icon}" class="w-4 h-4"></i></span>
+                <span class="font-bold text-sm text-ink truncate">${m.title}</span>
+              </div>
+              <div class="flex items-center gap-1 shrink-0 text-muted">
+                <span class="font-semibold text-xs tnums">${esc(m.val)}</span>
+                <i data-lucide="chevron-right" class="w-4 h-4 opacity-60"></i>
+              </div>
+            </button>
+          `).join('')}
+        </section>
+      </div>
+    `;
+  },
+
+  openAdminSettingSheet(sec) {
+    const d = this.settingsDraft || DEFAULT_CONFIG;
+    let title = '', body = '';
+
+    if (sec === 'school') {
+      title = 'ข้อมูลโรงเรียนและภาคเรียน';
+      body = `
+        <p class="p-3 rounded-2xl bg-[#F2F7FD] text-muted leading-relaxed">ข้อความนี้จะแสดงบนหัวแอปและหัวเอกสารรายงานทุกใบ (ภาพ LINE, การ์ดฉุกเฉิน, ตาราง A4) ควรอัปเดตทุกครั้งเมื่อขึ้นภาคเรียนใหม่ค่ะ</p>
+        <div><label class="text-muted block mb-1">ชื่อโรงเรียน</label><input type="text" value="${esc(d.schoolName)}" oninput="APP.updateSettingField('schoolName',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /></div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div><label class="text-muted block mb-1">ปีการศึกษา</label><input type="text" value="${esc(d.academicYear)}" oninput="APP.updateSettingField('academicYear',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">ภาคเรียน</label><select onchange="APP.updateSettingField('term',this.value)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none"><option value="1" ${d.term==='1'?'selected':''}>ภาคเรียนที่ 1</option><option value="2" ${d.term==='2'?'selected':''}>ภาคเรียนที่ 2</option></select></div>
+        </div>
+      `;
+    } else if (sec === 'times') {
+      title = 'เวลาปฏิบัติงานประจำวัน';
+      body = `
+        <div class="p-3 rounded-2xl bg-[#F2F7FD] text-muted space-y-1">
+          <p>• <b>ตัดมาสาย:</b> เด็กไป-กลับที่เข้าป้อมยามหลังเวลานี้นับเป็นมาสาย</p>
+          <p>• <b>เปลี่ยนเวรอาทิตย์:</b> สลับชื่อครูเวรหอในภาพ LINE อัตโนมัติหลังเวลานี้</p>
+        </div>
+        <div class="grid grid-cols-1 gap-2">
+          <div class="bg-[#E6F1F4] rounded-2xl p-3 flex items-center justify-between gap-2">
+            <div><label class="font-bold text-ink block">ตัดรอบยอดเช้าหอนอน</label><span class="text-[10.5px] text-muted">รับเข้า–ออกหลังเวลานี้จะไม่รวมในยอดเช้า</span></div>
+            <input type="time" value="${d.morningCutoffTime || '08:00'}" onchange="APP.updateSettingField('morningCutoffTime',this.value)" class="h-9 bg-white rounded-xl px-2.5 font-bold text-sm text-ink outline-none tnums shrink-0" />
+          </div>
+          <div class="bg-[#EDE6FA] rounded-2xl p-3 flex items-center justify-between gap-2">
+            <div><label class="font-bold text-[#4A2D82] block">ตัดรอบยอดเย็น/ดึกหอนอน</label><span class="text-[10.5px] text-[#4A2D82]/80">หลังเวลานี้ (หรือหลังกดยืนยันเย็น) จะทบไปยอดเช้าพรุ่งนี้</span></div>
+            <input type="time" value="${d.eveningCutoffTime || '20:00'}" onchange="APP.updateSettingField('eveningCutoffTime',this.value)" class="h-9 bg-white rounded-xl px-2.5 font-bold text-sm text-[#4A2D82] outline-none tnums shrink-0" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="bg-[#EBF1F6] rounded-2xl p-3"><label class="text-muted block">ตัดมาสาย</label><input type="time" value="${d.lateTime}" onchange="APP.updateSettingField('lateTime',this.value)" class="w-full font-bold text-base bg-transparent outline-none mt-1 tnums" /></div>
+          <div class="bg-[#EBF1F6] rounded-2xl p-3"><label class="text-muted block">เลิกเรียนปกติ</label><input type="time" value="${d.dismissalTime}" onchange="APP.updateSettingField('dismissalTime',this.value)" class="w-full font-bold text-base bg-transparent outline-none mt-1 tnums" /></div>
+          <div class="bg-[#EBF1F6] rounded-2xl p-3"><label class="text-muted block">ปิดเรือนพยาบาล</label><input type="time" value="${d.infirmaryCloseTime}" onchange="APP.updateSettingField('infirmaryCloseTime',this.value)" class="w-full font-bold text-base bg-transparent outline-none mt-1 tnums" /></div>
+          <div class="bg-[#EDE6FA] rounded-2xl p-3"><label class="text-[#4A2D82] font-bold block">เปลี่ยนเวรอาทิตย์</label><input type="time" value="${d.sundayShiftTime}" onchange="APP.updateSettingField('sundayShiftTime',this.value)" class="w-full font-bold text-base text-[#4A2D82] bg-transparent outline-none mt-1 tnums" /></div>
+        </div>
+        <div class="bg-[#E6F1F4] rounded-2xl p-3 space-y-2">
+          <div>
+            <p class="font-bold text-ink">เวลาเวรประจำวันกลางวัน (วน 9 ชุด)</p>
+            <p class="text-[10.5px] text-muted">1 วัน = 1 ชุดเวรกลางวัน (หลังเวลาสิ้นสุดเป็นเวรยามวิกาล/รักษาการณ์)</p>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">เริ่มเวรเช้า</label><input type="time" value="${d.dutyStartTime || '06:30'}" onchange="APP.updateSettingField('dutyStartTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
+            <div class="bg-white rounded-xl p-2"><label class="text-[10.5px] text-muted block">สิ้นสุดเวรเย็น</label><input type="time" value="${d.dutyEndTime || '18:00'}" onchange="APP.updateSettingField('dutyEndTime',this.value)" class="w-full font-bold text-sm text-ink bg-transparent outline-none mt-0.5 tnums" /></div>
+          </div>
+        </div>
+      `;
+    } else if (sec === 'health') {
+      title = 'เกณฑ์สุขภาพและเวลานอนมาตรฐาน';
+      body = `
+        <div class="grid grid-cols-2 gap-2.5">
+          <div><label class="text-muted block mb-1">เกณฑ์มีไข้ (°C)</label><input type="number" step="0.1" inputmode="decimal" value="${d.feverThreshold}" oninput="APP.updateSettingField('feverThreshold',parseFloat(this.value)||37.5)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">หยุดกี่วันตรวจ ATK</label><input type="number" min="1" inputmode="numeric" value="${d.atkReturnDays}" oninput="APP.updateSettingField('atkReturnDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">ระบาดเมื่อพบ (คน)</label><input type="number" min="2" inputmode="numeric" value="${d.outbreakCount}" oninput="APP.updateSettingField('outbreakCount',parseInt(this.value,10)||2)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">ภายใน (วัน)</label><input type="number" min="1" inputmode="numeric" value="${d.outbreakWindowDays}" oninput="APP.updateSettingField('outbreakWindowDays',parseInt(this.value,10)||7)" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none tnums" /></div>
+          <div><label class="text-muted block mb-1">นอน–ตื่น วันเรียน</label><div class="flex gap-1"><input type="time" value="${d.weekdayBed}" onchange="APP.updateSettingField('weekdayBed',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /><input type="time" value="${d.weekdayWake}" onchange="APP.updateSettingField('weekdayWake',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /></div></div>
+          <div><label class="text-muted block mb-1">นอน–ตื่น วันหยุด</label><div class="flex gap-1"><input type="time" value="${d.weekendBed}" onchange="APP.updateSettingField('weekendBed',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /><input type="time" value="${d.weekendWake}" onchange="APP.updateSettingField('weekendWake',this.value)" class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-2 outline-none tnums" /></div></div>
+        </div>
+      `;
+    } else if (sec === 'hospitals') {
+      title = 'รายชื่อโรงพยาบาลปลายทาง';
+      body = `
+        <p class="p-2.5 rounded-2xl bg-[#F2F7FD] text-muted">หากกด <b>แก้ชื่อ</b> ระบบจะอัปเดตชื่อโรงพยาบาลในเคสเรือนพยาบาลที่ชื่อตรงกันให้อัตโนมัติค่ะ</p>
+        <div class="space-y-1.5">
+          ${(d.hospitals || []).map((hItem, i) => `
+            <div class="flex justify-between items-center gap-2 bg-[#F2F7FD] rounded-xl px-3 py-2.5">
+              <span class="truncate font-semibold text-ink">${esc(hItem)}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="APP.openRenameHospitalSheet(${i})" class="text-[#3F8897] font-bold">แก้ชื่อ</button>
+                <button type="button" onclick="APP.removeListItem('hospitals',${i});APP.openAdminSettingSheet('hospitals');" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+        <div class="flex gap-2"><input id="newHospInp" type="text" placeholder="เพิ่มโรงพยาบาล..." class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /><button type="button" onclick="APP.addListItem('hospitals','newHospInp');APP.openAdminSettingSheet('hospitals');" class="px-4 h-10 rounded-xl bg-[#203A3C] text-white font-bold">เพิ่ม</button></div>
+      `;
+    } else if (sec === 'symptoms') {
+      title = `กลุ่มอาการเรือนพยาบาล (${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม)`;
+      body = `
+        <div class="flex flex-wrap gap-1.5 max-h-56 overflow-y-auto">
+          ${(d.symptomsList || DEFAULT_SYMPTOMS).map((sym, i) => `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#EBF1F6] font-semibold">${esc(sym)}<button type="button" onclick="APP.removeListItem('symptomsList',${i});APP.openAdminSettingSheet('symptoms');" class="text-muted hover:text-rose-600 ml-0.5">×</button></span>`).join('')}
+        </div>
+        <div class="flex gap-2"><input id="newSymInp" type="text" placeholder="เพิ่มกลุ่มอาการใหม่..." class="flex-1 h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /><button type="button" onclick="APP.addListItem('symptomsList','newSymInp');APP.openAdminSettingSheet('symptoms');" class="px-4 h-10 rounded-xl bg-[#203A3C] text-white font-bold">เพิ่ม</button></div>
+      `;
+    } else if (sec === 'holidays') {
+      title = `ปฏิทินวันหยุด (${(d.holidays || []).length} รายการ)`;
+      body = `
+        <div class="flex gap-2">
+          <button type="button" onclick="APP.openHolidayEditSheet(-1)" class="flex-1 h-10 rounded-xl bg-[#203A3C] text-white font-bold">+ เพิ่มวันหยุด (เดี่ยว/ช่วงวัน)</button>
+          <button type="button" onclick="APP.addThaiHolidaysAuto();APP.openAdminSettingSheet('holidays');" class="px-3 h-10 rounded-xl bg-[#EBF1F6] text-ink font-bold">วันหยุดราชการไทย</button>
+        </div>
+        <div class="space-y-1.5 max-h-64 overflow-y-auto">
+          ${(d.holidays || []).map((hol, i) => `
+            <div class="flex justify-between items-center gap-2 bg-[#F2F7FD] rounded-xl px-3 py-2.5">
+              <div class="min-w-0">
+                <p class="font-bold text-ink truncate">${esc(hol.label || 'วันหยุด')}</p>
+                <p class="text-[11px] text-muted tnums">${formatThaiDate(hol.date)}${hol.endDate && hol.endDate > hol.date ? ` – ${formatThaiDate(hol.endDate)}` : ''}</p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <button type="button" onclick="APP.openHolidayEditSheet(${i})" class="text-[#3F8897] font-bold">แก้ไข</button>
+                <button type="button" onclick="APP.removeHolidayItem(${i});APP.openAdminSettingSheet('holidays');" class="text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+              </div>
+            </div>
+          `).join('') || '<p class="text-center text-muted py-4">ยังไม่ได้เพิ่มวันหยุดพิเศษ</p>'}
+        </div>
+      `;
+    }
+
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="font-bold text-base text-ink">${title}</h3>
+        <button type="button" onclick="APP.closeSheet(true);APP.render();" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">${body}</div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="APP.saveSettings().then(ok=>{if(ok)APP.closeSheet(true);})" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกการตั้งค่า</button>
+      </div>
+    `, false, false, false);
+  },
+
+  openHolidayEditSheet(idx = -1, prefillDate = '') {
+    const list = this.settingsDraft?.holidays || [];
+    const ex = idx >= 0 ? list[idx] : null;
+    this.holDraft = {
+      idx,
+      mode: (ex?.endDate && ex.endDate > ex.date) ? 'range' : 'single',
+      date: ex?.date || prefillDate || todayISO(),
+      endDate: ex?.endDate || prefillDate || addDaysISO(todayISO(), 2),
+      label: ex?.label || ''
+    };
+    this.renderHolidayEditSheet();
+  },
+
+  renderHolidayEditSheet() {
+    const d = this.holDraft;
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="font-bold text-base text-ink">${d.idx >= 0 ? 'แก้ไขวันหยุด' : 'เพิ่มวันหยุดโรงเรียน/ราชการ'}</h3>
+        <button type="button" onclick="APP.openAdminSettingSheet('holidays')" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+          <button type="button" onclick="APP.holDraft.mode='single';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl transition ${d.mode==='single'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">วันเดียว</button>
+          <button type="button" onclick="APP.holDraft.mode='range';APP.renderHolidayEditSheet();" class="py-1.5 rounded-xl transition ${d.mode==='range'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ช่วงวัน (Interval)</button>
+        </div>
+        <div class="grid ${d.mode==='range'?'grid-cols-2':'grid-cols-1'} gap-2">
+          <div><label class="text-muted block mb-1">${d.mode==='range'?'วันเริ่มต้น':'วันที่หยุด'}</label><input type="date" value="${esc(d.date)}" onchange="APP.holDraft.date=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 font-semibold outline-none" /></div>
+          ${d.mode === 'range' ? `<div><label class="text-muted block mb-1">วันสิ้นสุด</label><input type="date" value="${esc(d.endDate)}" onchange="APP.holDraft.endDate=this.value;" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 font-semibold outline-none" /></div>` : ''}
+        </div>
+        <div><label class="text-muted block mb-1">ชื่อวันหยุด / ช่วงปิดเทอม</label><input type="text" value="${esc(d.label)}" oninput="APP.holDraft.label=this.value;" placeholder="เช่น ปิดภาคเรียนที่ 1 / วันพ่อแห่งชาติ" class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" /></div>
+      </div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="APP.saveHolidayEdit()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">บันทึกวันหยุด</button>
+      </div>
+    `, false, false, false);
+  },
+
+  saveHolidayEdit() {
+    const d = this.holDraft;
+    if (!d.date) return this.toast('กรุณาเลือกวันที่ค่ะ', 'error');
+    if (d.mode === 'range' && (!d.endDate || d.endDate < d.date)) return this.toast('วันสิ้นสุดต้องไม่น้อยกว่าวันเริ่มต้นค่ะ', 'error');
+    const list = [...(this.settingsDraft.holidays || [])];
+    const rec = {
+      date: d.date,
+      ...(d.mode === 'range' && d.endDate > d.date ? { endDate: d.endDate } : {}),
+      label: d.label.trim() || 'วันหยุดโรงเรียน'
+    };
+    if (d.idx >= 0) list[d.idx] = rec;
+    else list.push(rec);
+    list.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    this.settingsDraft.holidays = list;
+    this.settingsDirty = true;
+    this.saveSettings().then(ok => { if (ok) this.closeSheet(true); });
+  },
+/* ======================================================================
+   * แท็บ 2: ตารางเวรหอ + ปฏิทินรวม
+   * ====================================================================== */
+  goTodayAdminCal() {
+    const n = new Date();
+    this.calYear = n.getFullYear();
+    this.calMonth = n.getMonth();
+    this.calSelectedISO = todayISO();
+    this.render();
+  },
+
+  markRosterDirty() { this.rosterDirty = true; this.refreshChrome(); },
+
+  getDormTeamKeys(dormId) {
+    const rd = this.rosterDraft || createDefaultRoster();
+    const obj = (rd.teams && rd.teams[dormId]) || { 'ชุด 1': [] };
+    return Object.keys(obj);
+  },
+
+  addRosterTeam(dormId) {
+    if (!this.rosterDraft.teams[dormId]) this.rosterDraft.teams[dormId] = {};
+    const keys = Object.keys(this.rosterDraft.teams[dormId]);
+    let nextNum = keys.length + 1;
+    while (this.rosterDraft.teams[dormId][`ชุด ${nextNum}`]) nextNum++;
+    this.rosterDraft.teams[dormId][`ชุด ${nextNum}`] = [
+      { name: '', particle: 'ค่ะ' },
+      { name: '', particle: 'ค่ะ' }
+    ];
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  removeRosterTeam(dormId, tKey) {
+    const keys = Object.keys(this.rosterDraft.teams[dormId] || {});
+    if (keys.length <= 1) return this.toast('ต้องมีอย่างน้อย 1 ชุดเวรค่ะ', 'info');
+    delete this.rosterDraft.teams[dormId][tKey];
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  addTeamMemberSlot(dormId, tKey) {
+    if (!this.rosterDraft.teams[dormId][tKey]) this.rosterDraft.teams[dormId][tKey] = [];
+    this.rosterDraft.teams[dormId][tKey].push({ name: '', particle: 'ค่ะ' });
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  removeTeamMemberSlot(dormId, tKey, idx) {
+    const arr = this.rosterDraft.teams[dormId][tKey];
+    if (!arr || arr.length <= 1) return this.toast('ต้องมีอย่างน้อย 1 ช่องชื่อครูค่ะ', 'info');
+    arr.splice(idx, 1);
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  updateTeamMember(dormId, tKey, idx, field, val) {
+    if (!this.rosterDraft.teams[dormId]) this.rosterDraft.teams[dormId] = createDefaultRoster().teams[dormId];
+    this.rosterDraft.teams[dormId][tKey][idx][field] = val;
+    if (field === 'name') {
+      const hit = (this.staffDirectory?.staff || []).find(s => s.name === val.trim());
+      if (hit && hit.particle) {
+        this.rosterDraft.teams[dormId][tKey][idx].particle = hit.particle;
+      }
+    }
+    this.markRosterDirty();
+  },
+
+  requestGenerateFullTermRoster() {
+    const start = document.getElementById('genStartSun')?.value;
+    const end = document.getElementById('genEndTerm')?.value;
+    const first = document.getElementById('genFirstTeam')?.value;
+    const weeks = parseInt(document.getElementById('genWeeks')?.value, 10) || 2;
+    if (!start || !end || start >= end) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
+    this._pendingGenRoster = { start, end, first, weeks };
+
+    const existing = this.rosterDraft?.schedule || [];
+    if (existing.length > 0) {
+      this.openSheet(`
+        <div class="p-5 space-y-4 sheet-safe-pb">
+          <div class="flex items-start gap-3">
+            <span class="w-10 h-10 rounded-2xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0"><i data-lucide="alert-triangle" class="w-5 h-5"></i></span>
+            <div>
+              <h3 class="font-display font-bold text-base text-ink">สร้างตารางเวรใหม่ทับของเดิม?</h3>
+              <p class="text-sm text-muted mt-0.5">ตอนนี้มีตารางเวรอยู่แล้ว ${existing.length} รอบ หากสร้างใหม่รายการเดิมจะถูกแทนที่นะคะ</p>
+            </div>
+          </div>
+          <div class="flex gap-2.5">
+            <button onclick="APP.closeSheet(true)" class="flex-1 h-11 rounded-2xl bg-canvas border border-line font-semibold text-sm">ยกเลิก</button>
+            <button onclick="APP.closeSheet(true);APP.generateFullTermRoster();" class="flex-1 h-11 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันสร้างใหม่</button>
+          </div>
+        </div>
+      `, false, false, false);
+    } else {
+      this.closeSheet(true);
+      this.generateFullTermRoster();
+    }
+  },
+
+  generateFullTermRoster() {
+    const p = this._pendingGenRoster || {};
+    const start = p.start || document.getElementById('genStartSun')?.value;
+    const end = p.end || document.getElementById('genEndTerm')?.value;
+    const first = p.first || document.getElementById('genFirstTeam')?.value;
+    const weeks = p.weeks || parseInt(document.getElementById('genWeeks')?.value, 10) || 2;
+    if (!start || !end || start >= end) return this.toast('กรุณาเลือกช่วงวันที่ให้ถูกต้องค่ะ', 'error');
+    const seq = this.getDormTeamKeys(this.rosterDormId);
+    let idx = Math.max(0, seq.indexOf(first)), cur = start, rows = [], cnt = 1;
+    while (cur < end && cnt <= 24) {
+      const nxt = addDaysISO(cur, weeks * 7);
+      rows.push({ id: `r_${cnt}_${Date.now()}`, start: cur, end: nxt, teamNo: seq[idx % seq.length] });
+      cur = nxt; idx++; cnt++;
+    }
+    this.rosterDraft.schedule = rows;
+    this.rosterDirty = true;
+    this._pendingGenRoster = null;
+    this.toast(`สร้างตารางเวร ${rows.length} รอบ (วน ${seq.length} ชุด) แล้ว กดปุ่มบันทึกด้านล่างค่ะ`, 'info');
+    this.render();
+  },
+
+  addOneRosterRow() {
+    const list = this.rosterDraft.schedule;
+    const last = list[list.length - 1];
+    const seq = this.getDormTeamKeys(this.rosterDormId);
+    const nextTeam = last ? seq[(seq.indexOf(last.teamNo) + 1) % seq.length] : seq[0];
+    const start = last ? last.end : todayISO();
+    list.push({ id: `rm_${Date.now()}`, start, end: addDaysISO(start, 14), teamNo: nextTeam });
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  removeRosterRow(idx) {
+    this.rosterDraft.schedule.splice(idx, 1);
+    this.rosterDirty = true;
+    this.render();
+  },
+
+  openSubDormSheet() {
+    const today = todayISO();
+    const activeUsers = (this.staffList || []).filter(u => u.active !== false);
+    this.subDormFormDraft = {
+      subEmail: activeUsers[0]?.id || '',
+      dormId: this.rosterDormId || 'chai1',
+      startDate: today,
+      endDate: addDaysISO(today, 1),
+      replacingName: '',
+      note: ''
+    };
+    this.renderSubDormSheet();
+  },
+
+  renderSubDormSheet() {
+    const d = this.subDormFormDraft;
+    const activeUsers = (this.staffList || []).filter(u => u.active !== false);
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-display font-bold text-base text-ink">มอบหมายครูนอนหอแทน</h3>
+          <p class="text-xs text-muted">เปิดสิทธิ์หอนอนนั้นให้ชั่วคราว และหมดอายุอัตโนมัติเมื่อพ้นวันสิ้นสุด</p>
+        </div>
+        <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        <div>
+          <label class="font-semibold text-ink block mb-1">ครูที่มาปฏิบัติหน้าที่แทน (ต้องมีบัญชีอีเมลในระบบ)</label>
+          <select onchange="APP.subDormFormDraft.subEmail=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
+            ${activeUsers.map(u => `<option value="${esc(u.id)}" ${d.subEmail===u.id?'selected':''}>${esc(u.name || u.id)} (${esc(u.id)})</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="font-semibold text-ink block mb-1">หอนอนที่มาอยู่แทน</label>
+          <select onchange="APP.subDormFormDraft.dormId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none">
+            ${DORMS.map(dm => `<option value="${dm.id}" ${d.dormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div><label class="text-muted block mb-1">ตั้งแต่วันที่</label><input type="date" value="${d.startDate}" onchange="APP.subDormFormDraft.startDate=this.value;" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
+          <div><label class="text-muted block mb-1">ถึงวันที่</label><input type="date" value="${d.endDate}" onchange="APP.subDormFormDraft.endDate=this.value;" class="w-full h-10 bg-canvas border border-line rounded-xl px-2 outline-none" /></div>
+        </div>
+        <div>
+          <label class="text-muted block mb-1">แทนครูท่านใด (จะแสดงในภาพรายงาน LINE)</label>
+          <input type="text" list="staffNameDatalist" value="${esc(d.replacingName)}" oninput="APP.subDormFormDraft.replacingName=this.value;" placeholder="พิมพ์หรือเลือกชื่อครูที่ขอให้แทน..." class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" />
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb">
+        <button onclick="APP.confirmSubDorm()" class="w-full h-12 rounded-2xl bg-purple-700 text-white font-display font-bold text-sm">ยืนยันมอบหมายครูนอนหอแทน</button>
+      </div>
+    `, false, false, false);
+  },
+
+  async confirmSubDorm() {
+    if (this.saving) return;
+    const d = this.subDormFormDraft;
+    if (!d.subEmail || !d.startDate || !d.endDate || d.startDate > d.endDate) {
+      return this.toast('กรุณาเลือกครูและช่วงวันที่ให้ถูกต้องค่ะ', 'error');
+    }
+    const u = this.staffList.find(x => x.id === d.subEmail);
+    const subName = u?.name || d.subEmail;
+    const subId = `sub_${Date.now()}`;
+    const startDt = new Date(d.startDate + 'T00:00:00');
+    const endDt = new Date(d.endDate + 'T23:59:59');
+
+    this.saving = true;
+    this.showSavingPill('กำลังเปิดสิทธิ์นอนหอแทน...');
+    try {
+      await FB.saveDocMerge(['users', d.subEmail], {
+        subDorm: {
+          id: subId,
+          active: true,
+          dormId: d.dormId,
+          startDate: d.startDate,
+          endDate: d.endDate,
+          startTs: FB.Timestamp.fromDate(startDt),
+          endTs: FB.Timestamp.fromDate(endDt),
+          replacingName: d.replacingName.trim()
+        }
+      });
+      const nextSubs = [
+        ...(this.rosterDraft?.substitutions || []).filter(s => s.subEmail !== d.subEmail || s.dormId !== d.dormId),
+        { id: subId, subEmail: d.subEmail, subName, dormId: d.dormId, startDate: d.startDate, endDate: d.endDate, replacingName: d.replacingName.trim(), active: true }
+      ];
+      this.rosterDraft.substitutions = nextSubs;
+      await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
+      await FB.logAudit(`มอบหมายครูนอนหอแทน: ${subName} อยู่หอ${getDorm(d.dormId).short} (${formatThaiDate(d.startDate)}–${formatThaiDate(d.endDate)})`);
+      this.closeSheet(true);
+      this.toast(`เปิดสิทธิ์นอนหอแทนให้ ${subName} เรียบร้อยแล้วค่ะ`, 'success');
+    } catch (err) {
+      this.toast(`เปิดสิทธิ์ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  async revokeSubDorm(subId) {
+    const target = (this.rosterDraft?.substitutions || []).find(s => s.id === subId);
+    const nextSubs = (this.rosterDraft?.substitutions || []).filter(s => s.id !== subId);
+    this.rosterDraft.substitutions = nextSubs;
+    if (target?.subEmail) {
+      await FB.saveDocMerge(['users', target.subEmail], { subDorm: { active: false, dormId: '' } });
+    }
+    await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
+    await FB.logAudit(`ยกเลิกสิทธิ์นอนหอแทน: ${target?.subName || subId}`);
+    this.toast('ยกเลิกสิทธิ์นอนหอแทนแล้วค่ะ', 'info');
+  },
+
+  async saveRoster() {
+    if (this.saving) return;
+    this.saving = true;
+    this.showSavingPill('กำลังบันทึกตารางเวร...');
+    try {
+      await FB.saveDocMerge(['config', 'roster'], this.rosterDraft);
+      await FB.logAudit(`บันทึกตารางเวรหอนอน (${this.rosterDraft.schedule.length} รอบ)`);
+      this.rosterDirty = false;
+      this.toast('บันทึกตารางเวรเรียบร้อยแล้วค่ะ', 'success');
+      this.render();
+    } catch (err) {
+      this.toast(`ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  renderAdminRoster(root) {
+    const rd = this.rosterDraft || createDefaultRoster();
+    const today = todayISO();
+    const nextShift = (rd.schedule || []).find(sc => sc.start >= today && sc.start <= addDaysISO(today, 3));
+    const expiringSub = (rd.substitutions || []).find(s => s.active !== false && s.endDate >= today && s.endDate <= addDaysISO(today, 2));
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        ${(nextShift || expiringSub) ? `
+          <section class="soft-card plp-elevated p-3 bg-amber-50/90 text-amber-950 space-y-1">
+            ${nextShift ? `<p class="font-bold">แจ้งเตือนล่วงหน้า: เปลี่ยนเวรเป็น ${esc(nextShift.teamNo)} วันที่ ${formatThaiDate(nextShift.start)}</p>` : ''}
+            ${expiringSub ? `<p class="font-semibold">สิทธิ์นอนหอแทน ${esc(expiringSub.subName)} จะหมดอายุ ${formatThaiDate(expiringSub.endDate)}</p>` : ''}
+          </section>
+        ` : ''}
+
+        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+          <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='calendar'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ปฏิทินรวม</button>
+          <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='manage'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">จัดการเวร</button>
+        </div>
+        <div id="adminRosterMount"></div>
+      </div>
+    `;
+    const mnt = document.getElementById('adminRosterMount');
+    if (this.rosterSubTab === 'calendar') this.renderAdminCalendarView(mnt);
+    else this.renderAdminRosterManage(mnt);
+  },
+
+  renderAdminCalendarView(root) {
+    const rd = this.rosterDraft || createDefaultRoster();
+    const holidays = this.settingsDraft?.holidays || this.getCfg().holidays || [];
+    const y = this.calYear, m = this.calMonth;
+    const firstDay = new Date(y, m, 1).getDay();
+    const daysInMonth = new Date(y, m + 1, 0).getDate();
+    const today = todayISO();
+    const sel = this.calSelectedISO || today;
+
+    const getEventsForISO = (iso) => {
+      const hols = holidays.filter(h => (h.endDate && h.endDate >= h.date) ? (iso >= h.date && iso <= h.endDate) : h.date === iso);
+      const shifts = (rd.schedule || []).filter(sc => sc.start === iso);
+      const subs = (rd.substitutions || []).filter(s => s.active !== false && iso >= s.startDate && iso <= s.endDate);
+      return { hols, shifts, subs };
+    };
+
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push('<div></div>');
+    for (let d = 1; d <= daysInMonth; d++) {
+      const iso = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const ev = getEventsForISO(iso);
+      const isSel = iso === sel;
+      const isToday = iso === today;
+      cells.push(`
+        <button type="button" onclick="APP.calSelectedISO='${iso}';APP.render();" class="py-1.5 rounded-2xl flex flex-col items-center gap-0.5 transition ${isSel ? 'bg-[#203A3C] text-white font-bold' : isToday ? 'bg-[#E6F1F4] text-ink font-bold' : 'hover:bg-[#F2F7FD] text-ink'}">
+          <span class="text-xs tnums">${d}</span>
+          <span class="flex items-center gap-0.5 h-1.5">
+            ${ev.hols.length ? '<span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>' : ''}
+            ${ev.shifts.length ? '<span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>' : ''}
+            ${ev.subs.length ? '<span class="w-1.5 h-1.5 rounded-full bg-purple-500"></span>' : ''}
+          </span>
+        </button>
+      `);
+    }
+
+    const selEv = getEventsForISO(sel);
+    const navMonth = (delta) => {
+      const dt = new Date(y, m + delta, 1);
+      return `APP.calYear=${dt.getFullYear()};APP.calMonth=${dt.getMonth()};APP.render();`;
+    };
+
+    root.innerHTML = `
+      <div class="space-y-3 text-xs">
+        <section class="soft-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <button type="button" onclick="${navMonth(-1)}" class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink flex items-center justify-center"><i data-lucide="chevron-left" class="w-4 h-4"></i></button>
+            <div class="text-center">
+              <p class="font-bold text-sm text-ink tnums">${THAI_MONTHS_FULL[m]} ${y + 543}</p>
+              <button type="button" onclick="APP.goTodayAdminCal()" class="text-[11px] font-semibold text-[#3F8897]">กลับวันนี้</button>
+            </div>
+            <button type="button" onclick="${navMonth(1)}" class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink flex items-center justify-center"><i data-lucide="chevron-right" class="w-4 h-4"></i></button>
+          </div>
+          <div class="grid grid-cols-7 gap-1 text-center text-[10.5px] font-bold text-muted">
+            ${THAI_WEEKDAYS_SHORT.map((wd, idx) => `<div class="${idx===0?'text-rose-600':''}">${wd}</div>`).join('')}
+          </div>
+          <div class="grid grid-cols-7 gap-1">${cells.join('')}</div>
+          <div class="flex items-center justify-center gap-3 pt-1 text-[10.5px] text-muted border-t border-line/60">
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span>วันหยุด</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span>วันเปลี่ยนเวร</span>
+            <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-purple-500"></span>นอนหอแทน</span>
+          </div>
+        </section>
+
+        <section class="soft-card p-4 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-bold text-sm text-ink tnums">${formatThaiDate(sel, true)}</p>
+            <button type="button" onclick="APP.openHolidayEditSheet(-1,'${sel}')" class="px-2.5 py-1 rounded-full bg-[#EBF1F6] text-ink font-semibold text-[11px]">+ วันหยุดวันนี้</button>
+          </div>
+          ${selEv.hols.map(h => `<p class="p-2.5 rounded-xl bg-rose-50 text-rose-900 font-semibold">วันหยุด: ${esc(h.label || 'วันหยุดโรงเรียน')}</p>`).join('')}
+          ${selEv.shifts.map(sc => `<p class="p-2.5 rounded-xl bg-amber-50 text-amber-950 font-semibold">วันเปลี่ยนเวร: ขึ้นเวร ${esc(sc.teamNo)} (${formatThaiDate(sc.start)} – ${formatThaiDate(sc.end)})</p>`).join('')}
+          ${selEv.subs.map(s => `<p class="p-2.5 rounded-xl bg-purple-50 text-purple-950 font-semibold">นอนหอแทน: ${esc(s.subName)} → หอ${getDorm(s.dormId).short}</p>`).join('')}
+          ${(!selEv.hols.length && !selEv.shifts.length && !selEv.subs.length) ? '<p class="text-muted text-center py-2">ไม่มีรายการพิเศษในวันนี้</p>' : ''}
+        </section>
+      </div>
+    `;
+  },
+
+  openAdminRosterToolsSheet(mode = 'generate') {
+    const rd = this.rosterDraft || createDefaultRoster();
+    const dm = getDorm(this.rosterDormId);
+    const dormTeams = (rd.teams && rd.teams[dm.id]) || createDefaultRoster().teams[dm.id];
+    const teamKeys = Object.keys(dormTeams);
+    const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
+    const isGen = mode === 'generate';
+
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="plp-t-section text-ink">${isGen ? `สร้างรอบเวรทั้งภาคเรียน (วน ${teamKeys.length} ชุด)` : 'ทดสอบวันอาทิตย์เปลี่ยนเวร'}</h3>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs sheet-safe-pb">
+        ${isGen ? `
+          <p class="text-muted leading-relaxed">ขึ้นเวร<b>อาทิตย์เย็น</b> ลงเวร<b>อาทิตย์เช้า</b> (ตัดรอบเปลี่ยนเวร <span class="tnums">${esc(cut)}</span> น.)</p>
+          <div class="grid grid-cols-2 gap-2">
+            <div class="plp-field"><label class="plp-label">อาทิตย์แรก</label><input id="genStartSun" type="date" value="2026-11-15" class="plp-input !min-h-[40px]" /></div>
+            <div class="plp-field"><label class="plp-label">สิ้นสุดเทอม</label><input id="genEndTerm" type="date" value="2027-03-14" class="plp-input !min-h-[40px]" /></div>
+            <div class="plp-field"><label class="plp-label">ชุดเริ่มต้น</label><select id="genFirstTeam" class="plp-select !min-h-[40px]">${teamKeys.map(k => `<option value="${esc(k)}">${esc(k)}</option>`).join('')}</select></div>
+            <div class="plp-field"><label class="plp-label">สัปดาห์/รอบ</label><input id="genWeeks" type="number" min="1" max="4" inputmode="numeric" value="2" class="plp-input !min-h-[40px] tnums" /></div>
+          </div>
+          <button type="button" onclick="APP.requestGenerateFullTermRoster()" class="plp-btn plp-btn-primary w-full">สร้างตารางเวรทั้งภาคเรียน</button>
+        ` : `
+          <div class="flex items-center justify-between gap-2">
+            <p class="text-muted">จำลองเวลาวันอาทิตย์เพื่อตรวจสิทธิ์รับเข้า–ส่งออก</p>
+            <span class="plp-badge plp-badge-neutral tnums shrink-0">ตัด ${esc(cut)} น.</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button id="simBtnBefore" type="button" onclick="APP.setSimSundayClockSheet('15:30')" class="h-10 rounded-2xl font-bold transition"></button>
+            <button id="simBtnAfter" type="button" onclick="APP.setSimSundayClockSheet('17:30')" class="h-10 rounded-2xl font-bold transition"></button>
+          </div>
+          <div id="simSundayResultBox" class="p-3.5 rounded-2xl bg-[#F2F7FD] text-ink leading-relaxed"></div>
+        `}
+      </div>
+    `, false, false, false);
+
+    if (!isGen) this.setSimSundayClockSheet(this.simSundayClock || '15:30');
+  },
+
+  setSimSundayClockSheet(hhmm) {
+    this.simSundayClock = hhmm;
+    const cut = (this.settingsDraft?.sundayShiftTime) || '17:00';
+    const isAfterCut = hhmm >= cut;
+    const b1 = document.getElementById('simBtnBefore');
+    const b2 = document.getElementById('simBtnAfter');
+    const box = document.getElementById('simSundayResultBox');
+    if (b1) {
+      b1.textContent = 'เวลา 15:30 น.';
+      b1.className = `h-10 rounded-2xl font-bold transition ${!isAfterCut ? 'bg-amber-600 text-white' : 'bg-[#EBF1F6] text-ink'}`;
+    }
+    if (b2) {
+      b2.textContent = 'เวลา 17:30 น.';
+      b2.className = `h-10 rounded-2xl font-bold transition ${isAfterCut ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-ink'}`;
+    }
+    if (box) {
+      box.innerHTML = `เวลา <b class="tnums">${esc(hhmm)} น.</b> งานรับเข้า–ส่งออกเป็นสิทธิ์ของ <b class="${isAfterCut ? 'text-indigo-700' : 'text-amber-700'}">${isAfterCut ? 'ชุดขึ้นเวรใหม่' : 'ชุดลงเวรเดิม'}</b>`;
+    }
+  },
+
+  dailyDutyEditTab: '1',
+  dailyDutyDraft: null,
+
+  openDailyDutyRosterSheet() {
+    const base = this.rosterDraft?.dailyDuty || this.roster?.dailyDuty || createDefaultDailyDutyRoster();
+    this.dailyDutyDraft = JSON.parse(JSON.stringify(base));
+    if (!this.dailyDutyDraft.teams) this.dailyDutyDraft.teams = createDefaultDailyDutyRoster().teams;
+    if (!this.dailyDutyDraft.overrides) this.dailyDutyDraft.overrides = {};
+    for (let i = 1; i <= 9; i++) {
+      if (!Array.isArray(this.dailyDutyDraft.teams[String(i)]) || !this.dailyDutyDraft.teams[String(i)].length) {
+        this.dailyDutyDraft.teams[String(i)] = [{ name: '', particle: 'ค่ะ' }];
+      }
+    }
+    this.renderDailyDutyRosterSheet();
+  },
+
+  addDailyDutyMember(tStr) {
+    this.dailyDutyDraft.teams[tStr].push({ name: '', particle: 'ค่ะ' });
+    this.sheetDirty = true;
+    this.renderDailyDutyRosterSheet();
+  },
+
+  removeDailyDutyMember(tStr, idx) {
+    const arr = this.dailyDutyDraft.teams[tStr];
+    if (!arr || arr.length <= 1) return this.toast('ต้องมีอย่างน้อย 1 ช่องชื่อครูค่ะ', 'info');
+    arr.splice(idx, 1);
+    this.sheetDirty = true;
+    this.renderDailyDutyRosterSheet();
+  },
+
+  updateDailyDutyMember(tStr, idx, field, val) {
+    this.dailyDutyDraft.teams[tStr][idx][field] = val;
+    if (field === 'name') {
+      const hit = (this.staffDirectory?.staff || []).find(s => s.name === val.trim());
+      if (hit?.particle) this.dailyDutyDraft.teams[tStr][idx].particle = hit.particle;
+    }
+    this.sheetDirty = true;
+  },
+
+  addDailyDutyOverride() {
+    const dt = document.getElementById('ddOverrideDate')?.value;
+    const tm = parseInt(document.getElementById('ddOverrideTeam')?.value, 10);
+    if (!dt || isNaN(tm)) return this.toast('กรุณาเลือกวันที่และชุดเวรค่ะ', 'error');
+    this.dailyDutyDraft.overrides[dt] = tm;
+    this.sheetDirty = true;
+    this.renderDailyDutyRosterSheet();
+  },
+
+  removeDailyDutyOverride(dt) {
+    delete this.dailyDutyDraft.overrides[dt];
+    this.sheetDirty = true;
+    this.renderDailyDutyRosterSheet();
+  },
+
+  renderDailyDutyRosterSheet() {
+    const d = this.dailyDutyDraft;
+    const tStr = String(this.dailyDutyEditTab || '1');
+    const members = d.teams[tStr] || [];
+    const previewToday = resolveDailyDutyTeam({ dailyDuty: d }, todayISO(), nowHHMM(), this.getCfg());
+    const overrides = Object.entries(d.overrides || {}).sort((a, b) => a[0].localeCompare(b[0]));
+
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="plp-t-section text-ink truncate">เวรประจำวัน 9 ชุด (แบบ A)</h3>
+          <p class="text-xs text-muted tnums">วน 1→9 ต่อเนื่องทุกวัน · ${esc(previewToday.startTime)}–${esc(previewToday.endTime)} น.</p>
+        </div>
+        <button type="button" onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <div class="p-4 space-y-4 overflow-y-auto flex-1 text-xs">
+        <div class="p-3.5 rounded-2xl bg-[#E6F1F4] space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-bold text-ink">1. กำหนดวันตั้งต้นวงรอบ</p>
+            <span class="plp-badge !bg-white !text-[#203A3C] tnums">วันนี้ = ${esc(previewToday.teamLabel)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-[11px] text-muted block mb-1">วันที่ตั้งต้น</label>
+              <input type="date" value="${esc(d.anchorDate)}" onchange="APP.dailyDutyDraft.anchorDate=this.value;APP.sheetDirty=true;APP.renderDailyDutyRosterSheet();" class="w-full h-10 bg-white rounded-xl px-2.5 font-bold outline-none" />
+            </div>
+            <div>
+              <label class="text-[11px] text-muted block mb-1">ชุดเวรของวันนั้น</label>
+              <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.sheetDirty=true;APP.renderDailyDutyRosterSheet();" class="w-full h-10 bg-white rounded-xl px-2.5 font-bold outline-none">
+                ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-bold text-ink">2. รายชื่อครูเวรแต่ละชุด</p>
+            <button type="button" onclick="APP.addDailyDutyMember('${tStr}')" class="px-2.5 py-1 rounded-full bg-[#203A3C] text-white font-bold text-[11px]">+ เพิ่มคน</button>
+          </div>
+          <div class="grid grid-cols-9 gap-1">
+            ${[1,2,3,4,5,6,7,8,9].map(n => {
+              const on = String(n) === tStr;
+              const cnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
+              return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.renderDailyDutyRosterSheet();" class="py-1.5 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${cnt}</span></button>`;
+            }).join('')}
+          </div>
+          <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
+            <p class="font-bold text-ink">สมาชิกชุดที่ ${tStr}</p>
+            ${members.map((m, idx) => `
+              <div class="flex gap-1.5">
+                <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateDailyDutyMember('${tStr}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx + 1}" class="flex-1 h-9 bg-white rounded-xl px-2.5 text-sm outline-none" />
+                <select onchange="APP.updateDailyDutyMember('${tStr}',${idx},'particle',this.value)" class="h-9 bg-white rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                ${members.length > 1 ? `<button type="button" onclick="APP.removeDailyDutyMember('${tStr}',${idx})" class="w-8 h-9 rounded-xl bg-white text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-amber-50/75 space-y-2.5">
+          <p class="font-bold text-amber-950">3. สลับชุดเวรเฉพาะวัน (กรณีพิเศษ)</p>
+          <div class="flex gap-1.5">
+            <input id="ddOverrideDate" type="date" value="${todayISO()}" class="flex-1 h-9 bg-white rounded-xl px-2 font-semibold outline-none" />
+            <select id="ddOverrideTeam" class="h-9 bg-white rounded-xl px-2 font-bold outline-none">${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
+            <button type="button" onclick="APP.addDailyDutyOverride()" class="px-3 h-9 rounded-xl bg-amber-600 text-white font-bold">เพิ่ม</button>
+          </div>
+          ${overrides.length ? `
+            <div class="space-y-1">
+              ${overrides.map(([dt, tm]) => `
+                <div class="flex items-center justify-between bg-white rounded-xl px-3 py-2">
+                  <span class="font-semibold text-ink tnums">${formatThaiDate(dt)} → <b>ชุดที่ ${tm}</b></span>
+                  <button type="button" onclick="APP.removeDailyDutyOverride('${dt}')" class="text-rose-600 font-bold">ลบ</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<p class="text-[11px] text-amber-900/70">ยังไม่มีรายการสลับชุดเฉพาะวัน</p>'}
+        </div>
+      </div>
+
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="APP.saveDailyDutyRoster(this)" class="plp-btn plp-btn-primary w-full">บันทึกเวรประจำวัน 9 ชุด</button>
+      </div>
+    `, false, true, true);
+  },
+
+  async saveDailyDutyRoster(btnEl) {
+    if (!this.dailyDutyDraft) return;
+    const run = async () => {
+      if (!this.rosterDraft) this.rosterDraft = createDefaultRoster();
+      this.rosterDraft.dailyDuty = JSON.parse(JSON.stringify(this.dailyDutyDraft));
+      await FB.saveDocMerge(['config', 'roster'], { dailyDuty: this.rosterDraft.dailyDuty });
+      await FB.logAudit(`บันทึกตารางเวรประจำวัน 9 ชุด (ตั้งต้น ${formatThaiDate(this.dailyDutyDraft.anchorDate)} = ชุดที่ ${this.dailyDutyDraft.anchorTeam})`);
+      this.closeSheet(true);
+      this.toast('บันทึกเวรประจำวัน 9 ชุดเรียบร้อยแล้วค่ะ', 'success');
+    };
+    if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังบันทึก...');
+    else await run();
+  },
+
+  renderAdminRosterManage(root) {
+    const rd = this.rosterDraft || createDefaultRoster();
+    const dm = getDorm(this.rosterDormId);
+    const dormTeams = (rd.teams && rd.teams[dm.id]) || createDefaultRoster().teams[dm.id];
+    const teamKeys = Object.keys(dormTeams);
+    const activeSubs = (rd.substitutions || []).filter(s => s.active !== false);
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="APP.openAdminRosterToolsSheet('generate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+            <i data-lucide="calendar-plus" class="w-3.5 h-3.5 text-[#3F8897]"></i> สร้างรอบเวรทั้งเทอม
+          </button>
+          <button type="button" onclick="APP.openAdminRosterToolsSheet('simulate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+            <i data-lucide="clock" class="w-3.5 h-3.5 text-amber-600"></i> ทดสอบเปลี่ยนเวร
+          </button>
+        </div>
+          <button type="button" onclick="APP.openDailyDutyRosterSheet()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition">
+          <i data-lucide="shield-check" class="w-4 h-4 text-[#CDE59F]"></i> จัดการเวรประจำวัน 9 ชุด (วนต่อเนื่องไม่เว้นวันหยุด)
+        </button>
+
+        <section class="soft-card p-4 space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <h2 class="plp-t-card text-ink">ชุดเวรครูหอนอน (ปรับจำนวนชุดและคนได้อิสระ)</h2>
+              <p class="text-muted mt-0.5">พิมพ์ชื่อเพื่อเลือกจากทำเนียบครู (รองรับ 2–6+ ชุด และกี่คนต่อชุดก็ได้)</p>
+            </div>
+            <button type="button" onclick="APP.addRosterTeam('${dm.id}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ เพิ่มชุด</button>
+          </div>
+
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${DORMS.map(d => `<button type="button" onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-full font-semibold border" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
+          </div>
+
+          <div class="space-y-2.5">
+            ${teamKeys.map(tKey => `
+              <div class="p-3 rounded-2xl border space-y-2" style="background:${dm.soft};border-color:${dm.border};">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="font-display font-bold" style="color:${dm.main};">หอ${dm.full} · ${esc(tKey)} (${(dormTeams[tKey]||[]).length} คน)</p>
+                  <div class="flex items-center gap-1">
+                    <button type="button" onclick="APP.addTeamMemberSlot('${dm.id}','${esc(tKey)}')" class="px-2 py-1 rounded-lg bg-white border border-line font-semibold text-ink">+ คน</button>
+                    ${teamKeys.length > 1 ? `<button type="button" onclick="APP.removeRosterTeam('${dm.id}','${esc(tKey)}')" class="w-7 h-7 rounded-lg bg-white border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
+                  </div>
+                </div>
+                ${(dormTeams[tKey] || []).map((m, idx) => `
+                  <div class="flex gap-1.5">
+                    <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx+1}" class="flex-1 h-9 bg-white border border-line rounded-xl px-2.5 text-sm outline-none" />
+                    <select onchange="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'particle',this.value)" class="h-9 bg-white border border-line rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                    ${(dormTeams[tKey]||[]).length > 1 ? `<button type="button" onclick="APP.removeTeamMemberSlot('${dm.id}','${esc(tKey)}',${idx})" class="w-8 h-9 rounded-xl bg-white border border-line text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
+                  </div>
+                `).join('')}
+              </div>
+            `).join('')}
+          </div>
+        </section>
+
+        <section class="soft-card p-4 bg-purple-50/70 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="plp-t-card text-purple-950 tnums">ครูนอนหอแทน (${activeSubs.length})</h2>
+              <p class="text-purple-900/80">เปิดสิทธิ์ชั่วคราวให้ครูที่มาอยู่หอแทน หมดอายุอัตโนมัติเมื่อครบกำหนด</p>
+            </div>
+            <button type="button" onclick="APP.openSubDormSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 text-white font-semibold">+ นอนหอแทน</button>
+          </div>
+          <div class="space-y-1.5">
+            ${activeSubs.map(s => `
+              <div class="p-3 rounded-2xl bg-white flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="font-bold text-ink truncate">${esc(s.subName)} → หอ${getDorm(s.dormId).short}</p>
+                  <p class="text-muted tnums">${formatThaiDate(s.startDate)} – ${formatThaiDate(s.endDate)} ${s.replacingName ? `· แทน ${esc(s.replacingName)}` : ''}</p>
+                </div>
+                <button type="button" onclick="APP.revokeSubDorm('${esc(s.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">ยกเลิก</button>
+              </div>
+            `).join('') || '<p class="text-center text-purple-900/70 py-2">ยังไม่มีรายการครูนอนหอแทนในช่วงนี้</p>'}
+          </div>
+        </section>
+
+        <section class="soft-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="plp-t-card text-ink tnums">แก้ไขตารางเวรที่สร้างแล้ว (${(rd.schedule || []).length} รอบ)</h3>
+              <p class="text-muted">แก้ช่วงวันที่ สลับชุดเวร หรือเพิ่ม/ลบรอบเฉพาะกิจได้ทันที</p>
+            </div>
+            <button type="button" onclick="APP.addOneRosterRow()" class="shrink-0 px-3 py-1.5 rounded-xl bg-[#EBF1F6] font-semibold text-ink">+ เพิ่มรอบ</button>
+          </div>
+
+          <div class="space-y-2.5">
+            ${(rd.schedule || []).map((sc, idx) => `
+              <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-display font-bold text-ink tnums">รอบที่ ${idx + 1}</span>
+                  <div class="flex items-center gap-1.5">
+                    <select onchange="APP.rosterDraft.schedule[${idx}].teamNo=this.value;APP.markRosterDirty();" class="bg-white rounded-xl px-2.5 py-1 font-bold text-ink outline-none">
+                      ${[...new Set([...teamKeys, sc.teamNo])].map(t => `<option value="${esc(t)}" ${sc.teamNo === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+                    </select>
+                    <button type="button" onclick="APP.removeRosterRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                  </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                  <input type="date" value="${sc.start}" onchange="APP.rosterDraft.schedule[${idx}].start=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white rounded-xl px-2 outline-none" />
+                  <span class="text-muted shrink-0">เย็น →</span>
+                  <input type="date" value="${sc.end}" onchange="APP.rosterDraft.schedule[${idx}].end=this.value;APP.markRosterDirty();" class="flex-1 h-9 bg-white rounded-xl px-2 outline-none" />
+                  <span class="text-muted shrink-0">เช้า</span>
+                </div>
+              </div>
+            `).join('') || '<p class="text-center text-muted py-4">ยังไม่มีรอบเวร</p>'}
+          </div>
+        </section>
+      </div>
+    `;
+  },
+
+
+  openApproveRequestSheet(reqId) {
+    const req = this.profileRequests.find(r => r.id === reqId);
+    if (!req) return;
+    const type = req.requestType || 'PROFILE_EDIT';
+    const noEmailList = this.staffDirectory?.noEmailStaff || [];
+    const stripTitle = (s) => String(s || '').replace(/^(ครู|นาย|นางสาว|นาง|ว่าที่ร้อยตรี|ดร\.)\s*/g, '').trim().toLowerCase();
+    const reqNorm = stripTitle(req.requestedName);
+    const autoMatch = type === 'NEW_ACCESS'
+      ? noEmailList.find(x => stripTitle(x.name) === reqNorm || (reqNorm && stripTitle(x.name).includes(reqNorm)))
+      : null;
+
+    let title = 'ตรวจสอบคำขอแก้ไขข้อมูล';
+    let detailHtml = '';
+    let approveBtnText = 'อนุมัติการเปลี่ยนแปลง';
+
+    if (type === 'SUB_DORM') {
+      title = 'ตรวจสอบคำขอนอนหอแทน';
+      approveBtnText = 'อนุมัติเปิดสิทธิ์นอนหอแทน';
+      detailHtml = `
+        <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-1.5">
+          <p><span class="text-muted">ผู้ขอ:</span> <b>${esc(req.currentName || req.requesterEmail)}</b></p>
+          <p><span class="text-muted">หอนอน:</span> <b class="text-[#5B21B6]">หอ${getDorm(req.requestedDormId).full}</b></p>
+          <p><span class="text-muted">ช่วงวันที่:</span> <b class="tnums">${formatThaiDate(req.startDate)} – ${formatThaiDate(req.endDate)}</b></p>
+          ${req.replacingName ? `<p><span class="text-muted">แทนครู:</span> <b>${esc(req.replacingName)}</b></p>` : ''}
+          ${req.reason ? `<p><span class="text-muted">หมายเหตุ:</span> ${esc(req.reason)}</p>` : ''}
+        </div>
+      `;
+    } else if (type === 'NEW_ACCESS') {
+      title = 'ตรวจสอบคำขอสิทธิ์ผู้ใช้งานใหม่';
+      approveBtnText = autoMatch ? 'อนุมัติและผูกอีเมลเข้าชื่อเดิม' : 'อนุมัติสิทธิ์เข้าใช้งาน';
+      const newRoles = (req.requestedRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+      detailHtml = `
+        <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-1.5">
+          <p><span class="text-muted">ชื่อ–สกุล:</span> <b>${esc(req.requestedName)}</b> (${esc(req.requestedParticle || 'ค่ะ')})</p>
+          <p><span class="text-muted">อีเมล Google:</span> <b class="text-emerald-700">${esc(req.requestedEmail)}</b></p>
+          <p><span class="text-muted">ตำแหน่งที่ขอ:</span> <b>${esc(newRoles)}</b></p>
+          ${req.requestedRoles?.includes('dorm') ? `<p><span class="text-muted">หอนอน:</span> <b>หอ${getDorm(req.requestedDormId).full}</b></p>` : ''}
+          ${req.requestedRoles?.includes('homeroom') ? `<p><span class="text-muted">ห้องเรียน:</span> <b>${esc(req.requestedClassName || '-')}</b></p>` : ''}
+          ${req.reason ? `<p><span class="text-muted">หมายเหตุ:</span> ${esc(req.reason)}</p>` : ''}
+        </div>
+        ${noEmailList.length ? `
+          <div class="p-3 rounded-2xl ${autoMatch ? 'bg-sky-50 text-sky-950' : 'bg-[#F2F7FD] text-ink'} space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <p class="font-bold">${autoMatch ? `พบรายชื่อเดิม: ${esc(autoMatch.name)}` : 'ผูกเข้ากับรายชื่อเดิม (ถ้ามี)'}</p>
+              <button type="button" onclick="APP.selectLinkNoEmail('')" class="text-[11px] font-bold text-[#3F8897]">ไม่ผูก (สร้างใหม่)</button>
+            </div>
+            <input id="selLinkNoEmail" type="hidden" value="${esc(autoMatch ? autoMatch.name : '')}" />
+            <p id="selLinkNoEmailBadge" class="text-[11px] font-semibold ${autoMatch ? 'text-emerald-700' : 'text-muted'}">${autoMatch ? `เลือกผูกกับ: ${esc(autoMatch.name)}` : 'ยังไม่ผูก (สร้างเป็นบุคลากรใหม่)'}</p>
+            <input type="text" data-no-dirty oninput="const q=this.value.trim().toLowerCase();document.querySelectorAll('[data-noemail-opt]').forEach(el=>{el.style.display=(!q||(el.getAttribute('data-hay')||'').includes(q))?'':'none';});" placeholder="พิมพ์ค้นหาชื่อครูที่ยังไม่ผูกอีเมล..." class="w-full h-9 bg-white rounded-xl px-3 text-xs outline-none" />
+            <div class="max-h-36 overflow-y-auto space-y-1">
+              ${noEmailList.map(x => {
+                const rolesLbl = (x.roles || []).map(r => getRoleMeta(r).label).join(', ');
+                const hay = `${x.name} ${rolesLbl}`.toLowerCase();
+                const isSel = autoMatch && autoMatch.name === x.name;
+                return `<button type="button" data-noemail-opt data-name="${esc(x.name)}" data-hay="${esc(hay)}" onclick="APP.selectLinkNoEmail('${esc(x.name)}')" class="w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition ${isSel ? 'bg-[#203A3C] text-white font-bold' : 'bg-white text-ink hover:bg-white/80'}"><span class="truncate">${esc(x.name)}</span><span class="text-[10.5px] opacity-80 shrink-0">${esc(rolesLbl)}</span></button>`;
+              }).join('')}
+            </div>
+          </div>
+        ` : ''}
+      `;
+    } else {
+      const oldRoles = (req.currentRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+      const newRoles = (req.requestedRoles || []).map(id => getRoleMeta(id).label).join(', ') || '-';
+      detailHtml = `
+        <div class="bg-[#F2F7FD] rounded-2xl p-3.5 space-y-2">
+          <div><span class="text-muted">ชื่อ–สกุล:</span><p class="font-semibold text-ink">${esc(req.currentName)} → <b class="text-emerald-700">${esc(req.requestedName)}</b></p></div>
+          <div><span class="text-muted">อีเมล:</span><p class="font-semibold text-ink">${esc(req.currentEmail)} → <b class="text-emerald-700">${esc(req.requestedEmail)}</b></p></div>
+          <div><span class="text-muted">ตำแหน่ง:</span><p class="font-semibold text-ink">${esc(oldRoles)} → <b class="text-emerald-700">${esc(newRoles)}</b></p></div>
+          ${req.requestedRoles?.includes('dorm') ? `<div><span class="text-muted">หอนอน:</span> <b>หอ${getDorm(req.requestedDormId).full}</b></div>` : ''}
+          ${req.requestedRoles?.includes('homeroom') ? `<div><span class="text-muted">ห้องเรียน:</span> <b>${esc(req.requestedClassName || '-')}</b></div>` : ''}
+          ${req.reason ? `<div class="pt-1 border-t border-line"><span class="text-muted">เหตุผล:</span> <b class="text-amber-900">${esc(req.reason)}</b></div>` : ''}
+        </div>
+      `;
+    }
+
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-bold text-base text-ink">${title}</h3>
+          <p class="text-xs text-muted">ส่งโดย ${esc(req.requesterEmail)}</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        ${detailHtml}
+        <div>
+          <label class="text-muted block mb-1">เหตุผลกรณีไม่อนุมัติ (ไม่บังคับ)</label>
+          <input id="inpRejectReason" type="text" placeholder="ระบุเหตุผลแจ้งกลับผู้ใช้..." class="w-full h-10 bg-[#EBF1F6] rounded-xl px-3 text-sm outline-none" />
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb flex gap-2">
+        <button type="button" onclick="APP.doRejectProfileRequest('${esc(req.id)}')" class="flex-1 h-11 rounded-2xl bg-rose-50 text-rose-700 font-bold text-sm">ไม่อนุมัติ</button>
+        <button type="button" onclick="APP.doApproveProfileRequest('${esc(req.id)}')" class="flex-[1.5] h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm">${approveBtnText}</button>
+      </div>
+    `, false, false, false);
+  },
+
+  selectLinkNoEmail(name) {
+    const inp = document.getElementById('selLinkNoEmail');
+    const badge = document.getElementById('selLinkNoEmailBadge');
+    if (inp) inp.value = name || '';
+    if (badge) {
+      badge.textContent = name ? `เลือกผูกกับ: ${name}` : 'ยังไม่ผูก (สร้างเป็นบุคลากรใหม่)';
+      badge.className = `text-[11px] font-semibold ${name ? 'text-emerald-700' : 'text-muted'}`;
+    }
+    document.querySelectorAll('[data-noemail-opt]').forEach(btn => {
+      const on = btn.getAttribute('data-name') === name;
+      btn.className = `w-full px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-white text-ink hover:bg-white/80'}`;
+    });
+  },
+
+  async doApproveProfileRequest(reqId) {
+    const req = this.profileRequests.find(r => r.id === reqId);
+    if (!req) return;
+    const type = req.requestType || 'PROFILE_EDIT';
+    this.showSavingPill('กำลังอนุมัติคำขอ...');
+    try {
+      if (type === 'SUB_DORM') {
+        const subEmail = String(req.requesterEmail || '').toLowerCase();
+        const subName = req.currentName || subEmail;
+        const subId = `sub_${Date.now()}`;
+        const startDt = new Date(req.startDate + 'T00:00:00');
+        const endDt = new Date(req.endDate + 'T23:59:59');
+
+        await FB.saveDocMerge(['users', subEmail], {
+          subDorm: {
+            id: subId, active: true, dormId: req.requestedDormId,
+            startDate: req.startDate, endDate: req.endDate,
+            startTs: FB.Timestamp.fromDate(startDt), endTs: FB.Timestamp.fromDate(endDt),
+            replacingName: req.replacingName || ''
+          }
+        });
+        const nextSubs = [
+          ...(this.rosterDraft?.substitutions || []).filter(s => s.subEmail !== subEmail || s.dormId !== req.requestedDormId),
+          { id: subId, subEmail, subName, dormId: req.requestedDormId, startDate: req.startDate, endDate: req.endDate, replacingName: req.replacingName || '', active: true }
+        ];
+        if (this.rosterDraft) this.rosterDraft.substitutions = nextSubs;
+        await FB.saveDocMerge(['config', 'roster'], { substitutions: nextSubs });
+        await FB.saveDocMerge(['profileRequests', req.id], { status: 'APPROVED', reviewedBy: this.profile?.name || this.profile?.email });
+        await FB.logAudit(`อนุมัติคำขอนอนหอแทน: ${subName} อยู่หอ${getDorm(req.requestedDormId).short}`);
+        this.closeSheet(true);
+        this.toast('อนุมัติสิทธิ์นอนหอแทนเรียบร้อยแล้วค่ะ', 'success');
+        return;
+      }
+
+      const linkedNoEmailName = document.getElementById('selLinkNoEmail')?.value || '';
+      const ex = this.staffList.find(u => u.id === req.requesterEmail);
+      const updated = await FB.approveProfileRequest(req, ex);
+      let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+      if (linkedNoEmailName) {
+        nextNoEmail = nextNoEmail.filter(x => x.name !== linkedNoEmailName);
+      }
+      await this.syncStaffDirectoryDoc(updated, nextNoEmail);
+      await FB.syncStaffRowToSheet(
+        {
+          name: updated.name, email: updated.email, roles: updated.roles,
+          dormId: updated.dormId || '', className: updated.className || '',
+          particle: updated.particle || 'ค่ะ', active: true
+        },
+        { prevEmail: type === 'NEW_ACCESS' ? '' : req.requesterEmail, prevName: linkedNoEmailName || req.currentName || '' }
+      );
+      this.closeSheet(true);
+      this.toast('อนุมัติคำขอและซิงก์ลง StaffData เรียบร้อยแล้วค่ะ', 'success');
+    } catch (err) {
+      this.toast(`ดำเนินการไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.hideSavingPill();
+    }
+  },
+
+  async doRejectProfileRequest(reqId) {
+    const reason = document.getElementById('inpRejectReason')?.value.trim() || '';
+    this.showSavingPill('กำลังบันทึกการไม่อนุมัติ...');
+    try {
+      await FB.rejectProfileRequest(reqId, reason);
+      this.closeSheet(true);
+      this.toast('บันทึกการไม่อนุมัติคำขอแล้วค่ะ', 'info');
+    } catch (err) {
+      this.toast(`ดำเนินการไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.hideSavingPill();
+    }
+  },
+
+  filterStaffDomList(qVal) {
+    this.staffSearch = qVal;
+    const q = qVal.trim().toLowerCase();
+    const container = document.getElementById('adminStaffListContainer');
+    if (!container) return;
+    container.querySelectorAll('[data-staff-row]').forEach(el => {
+      const hay = el.getAttribute('data-hay') || '';
+      el.style.display = (!q || hay.includes(q)) ? '' : 'none';
+    });
+  },
+
+  renderStaffRowCard(u, isNoEmail = false) {
+    const roles = getUserRoles(u);
+    const roleBadges = roles.map(rid => {
+      const rm = getRoleMeta(rid);
+      if (rid === 'dorm' && u.dormId) {
+        const dm = getDorm(u.dormId);
+        const tLbl = u.dormTeam ? ` · ชุด ${esc(u.dormTeam)}` : '';
+        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px]" style="background:${dm.soft};color:${dm.main};">หอ${dm.short}${tLbl}</span>`;
+      }
+      if (rid === 'duty') {
+        const dLbl = u.dailyDutyTeam ? `เวรชุด ${esc(u.dailyDutyTeam)}` : rm.label;
+        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-orange-50 text-orange-800">${dLbl}</span>`;
+      }
+      if (rid === 'homeroom' && u.className) {
+        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-teal-50 text-teal-800">ปจช. ${esc(u.className)}</span>`;
+      }
+      return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-brand-soft text-brand">${rm.label}</span>`;
+    }).join(' ');
+
+    const subActive = !isNoEmail && isSubDormActive(u.subDorm) ? u.subDorm : null;
+    const sidBadge = u.staffId ? `<span class="px-1.5 py-0.5 rounded bg-[#EBF1F6] text-ink/80 font-bold text-[10px] tnums shrink-0">${esc(u.staffId)}</span>` : '';
+    const editKey = isNoEmail ? (`NOEMAIL:${u.staffId || u.id || u.name}`) : u.id;
+    const hay = `${u.staffId||''} ${u.name||''} ${u.id||''} ${u.className||''} ${u.dormTeam||''} ${u.dailyDutyTeam||''} ${roles.map(r=>getRoleMeta(r).label).join(' ')} ${isNoEmail ? 'ยังไม่ผูกอีเมล' : ''}`.toLowerCase();
+    const q = this.staffSearch.trim().toLowerCase();
+    const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+
+    return `
+      <div data-staff-row data-hay="${esc(hay)}" ${hide} class="p-3.5 flex items-center justify-between gap-2 ${u.active === false ? 'opacity-50' : ''}">
+        <div class="min-w-0 space-y-1">
+          <div class="flex items-center gap-1.5">
+            ${sidBadge}
+            <p class="font-semibold text-sm text-ink truncate">${esc(u.name || u.id)}</p>
+            ${isNoEmail ? '<span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold shrink-0">ไม่มีอีเมล</span>' : ''}
+          </div>
+          <p class="text-muted truncate">${isNoEmail ? 'แสดงชื่อและจัดเวรในระบบได้' : esc(u.id)}</p>
+          <div class="flex flex-wrap gap-1">
+            ${roleBadges}
+            ${subActive ? `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-purple-100 text-purple-800">นอนแทน หอ${getDorm(subActive.dormId).short}</span>` : ''}
+          </div>
+        </div>
+        <button onclick="APP.openStaffSheet('${esc(editKey)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-canvas border border-line font-semibold">แก้ไข</button>
+      </div>
+    `;
+  },
+
+  toggleBatchEditMode() {
+    this.batchEditMode = !this.batchEditMode;
+    if (this.batchEditMode) {
+      this.batchDrafts = {};
+      this.batchDirtyIds = {};
+      const tempSids = [];
+      const pickSid = (obj) => {
+        if (obj.staffId) return obj.staffId;
+        const s = this.generateNextStaffId(tempSids);
+        tempSids.push({ staffId: s });
+        return s;
+      };
+
+      this.staffList.forEach(u => {
+        const k = u.id;
+        this.batchDrafts[k] = {
+          key: k,
+          isNoEmail: false,
+          origEmail: u.id,
+          staffId: pickSid(u),
+          email: u.id,
+          name: u.name || '',
+          particle: u.particle || 'ค่ะ',
+          active: u.active !== false,
+          roles: [...getUserRoles(u)],
+          dormId: u.dormId || 'chai1',
+          dormTeam: u.dormTeam || '',
+          dailyDutyTeam: u.dailyDutyTeam || '',
+          className: u.className || ''
+        };
+      });
+
+      (this.staffDirectory?.noEmailStaff || []).forEach((x, idx) => {
+        const sid = pickSid(x);
+        const k = `NOEMAIL_${sid}_${idx}`;
+        this.batchDrafts[k] = {
+          key: k,
+          isNoEmail: true,
+          origNoEmailId: x.id || '',
+          origName: x.name || '',
+          staffId: sid,
+          email: '',
+          name: x.name || '',
+          particle: x.particle || 'ค่ะ',
+          active: x.active !== false,
+          roles: [...(x.roles || ['general'])],
+          dormId: x.dormId || 'chai1',
+          dormTeam: x.dormTeam || '',
+          dailyDutyTeam: x.dailyDutyTeam || '',
+          className: x.className || ''
+        };
+      });
+    }
+    this.render();
+  },
+
+  updateBatchField(key, field, val) {
+    if (!this.batchDrafts[key]) return;
+    this.batchDrafts[key][field] = val;
+    this.batchDirtyIds[key] = true;
+    const dot = document.getElementById(`batchDirtyDot_${key}`);
+    if (dot) dot.classList.remove('hidden');
+    const btn = document.getElementById('btnSaveBatchStaff');
+    const cnt = Object.keys(this.batchDirtyIds).length;
+    if (btn) {
+      btn.disabled = cnt === 0;
+      btn.textContent = `บันทึกที่แก้ไข (${cnt} คน)`;
+    }
+  },
+
+  toggleBatchRole(key, roleId) {
+    const d = this.batchDrafts[key];
+    if (!d) return;
+    const i = d.roles.indexOf(roleId);
+    if (i === -1) d.roles.push(roleId);
+    else if (d.roles.length > 1) d.roles.splice(i, 1);
+    else return this.toast('ต้องเลือกอย่างน้อย 1 ตำแหน่งค่ะ', 'info');
+    this.batchDirtyIds[key] = true;
+    this.render();
+  },
+
+  async saveBatchStaffEdits() {
+    const dirtyKeys = Object.keys(this.batchDirtyIds || {});
+    if (!dirtyKeys.length) return this.toast('ยังไม่มีรายการที่แก้ไขค่ะ', 'info');
+    this.showLoadingOverlay('กำลังบันทึกข้อมูลบุคลากรและตารางเวร', 'กรุณารอสักครู่...');
+    this.syncBusy = true;
+    this.render();
+    let saved = 0;
+    try {
+      const updatedEmailMap = {};
+      this.staffList.forEach(u => { updatedEmailMap[u.id] = { ...u }; });
+      let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+      const pushBatch = [];
+      const renamePairs = [];
+
+      for (const key of dirtyKeys) {
+        const d = this.batchDrafts[key];
+        if (!d || !d.name.trim()) continue;
+        const name = d.name.trim();
+        const sid = (d.staffId || '').trim() || this.generateNextStaffId();
+        const newEmail = (d.email || '').trim().toLowerCase();
+        if (newEmail && !newEmail.includes('@')) continue;
+
+        const hasDorm = d.roles.includes('dorm');
+        const hasDuty = d.roles.includes('duty');
+        const hasHr = d.roles.includes('homeroom');
+
+        const commonFields = {
+          staffId: sid,
+          name,
+          roles: [...d.roles],
+          dormId: hasDorm ? (d.dormId || 'chai1') : '',
+          dormTeam: hasDorm ? String(d.dormTeam || '').replace(/[^\d]/g, '') : '',
+          dailyDutyTeam: hasDuty ? String(d.dailyDutyTeam || '').replace(/[^\d]/g, '') : '',
+          className: hasHr ? (d.className || '').trim() : '',
+          particle: d.particle || 'ค่ะ',
+          active: Boolean(d.active)
+        };
+
+        if (newEmail) {
+          const payload = { role: d.roles[0] || 'general', ...commonFields };
+          await FB.saveDocMerge(['users', newEmail], payload);
+          if (!d.isNoEmail && d.origEmail && newEmail !== d.origEmail) {
+            await FB.saveDocMerge(['users', d.origEmail], { active: false });
+            if (updatedEmailMap[d.origEmail]) updatedEmailMap[d.origEmail].active = false;
+          }
+          if (updatedEmailMap[newEmail]?.name && updatedEmailMap[newEmail].name !== name) {
+            renamePairs.push({ oldName: updatedEmailMap[newEmail].name, newName: name });
+          }
+          updatedEmailMap[newEmail] = { id: newEmail, ...payload };
+          nextNoEmail = nextNoEmail.filter(x => String(x.staffId || '').toUpperCase() !== sid.toUpperCase() && x.name !== d.origName);
+        } else {
+          const idx = nextNoEmail.findIndex(x => (d.origNoEmailId && x.id === d.origNoEmailId) || String(x.staffId || '').toUpperCase() === sid.toUpperCase() || x.name === d.origName);
+          if (idx >= 0 && nextNoEmail[idx].name !== name) {
+            renamePairs.push({ oldName: nextNoEmail[idx].name, newName: name });
+          }
+          const rec = { id: (idx >= 0 ? nextNoEmail[idx].id : `noemail_${sid}`), ...commonFields };
+          if (idx >= 0) nextNoEmail[idx] = rec;
+          else nextNoEmail.push(rec);
+        }
+
+        pushBatch.push({
+          staffId: sid,
+          createIfMissing: true,
+          name,
+          email: newEmail,
+          rolesText: this.rolesToThaiText(d.roles),
+          dormId: commonFields.dormId,
+          dormTeam: commonFields.dormTeam,
+          dailyDutyTeam: commonFields.dailyDutyTeam,
+          className: commonFields.className,
+          particle: commonFields.particle,
+          active: commonFields.active
+        });
+        saved++;
+      }
+
+      await this.syncStaffDirectoryDoc(null, nextNoEmail);
+      await this.syncRosterFromStaffData(Object.values(updatedEmailMap), nextNoEmail, renamePairs);
+      if (pushBatch.length) await this.callBridgePushStaffBatch(pushBatch);
+      await FB.logAudit(`แก้ไขข้อมูลบุคลากรและเวรแบบ Batch Edit (${saved} คน)`);
+      this.batchEditMode = false;
+      this.batchDirtyIds = {};
+      this.toast(`บันทึกข้อมูลบุคลากรและซิงก์ชีตแล้ว ${saved} คน ค่ะ`, 'success');
+    } catch (err) {
+      this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.syncBusy = false;
+      this.hideLoadingOverlay();
+      this.render();
+    }
+  },
+
+  exportConfigBackupJson() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      version: 'v4.9.14',
+      config: this.settingsDraft || this.getCfg(),
+      roster: this.rosterDraft || this.roster || createDefaultRoster()
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `plp-config-backup-${todayISO()}.json`;
+    a.click();
+    this.toast('ดาวน์โหลดไฟล์สำรองการตั้งค่า (.json) แล้วค่ะ', 'success');
+  },
+
+  async restoreConfigBackupJson(file) {
+    if (!file) return;
+    try {
+      const txt = await file.text();
+      const parsed = JSON.parse(txt);
+      if (!parsed.config) throw new Error('ไฟล์ไม่ถูกต้อง');
+      await FB.saveDocMerge(['config', 'main'], parsed.config);
+      if (parsed.roster) await FB.saveDocMerge(['config', 'roster'], parsed.roster);
+      await FB.logAudit('กู้คืนการตั้งค่าและตารางเวรจากไฟล์ Backup JSON');
+      this.toast('กู้คืนการตั้งค่าเรียบร้อยแล้วค่ะ', 'success');
+    } catch (err) {
+      this.toast(`กู้คืนไม่สำเร็จ: ${err.message}`, 'error');
+    }
+  },
+
+  renderAdminUsers(root) {
+    if (this.usersSubTab === 'sync') {
+      const cfg = this.getCfg();
+      const sum = this.syncMeta?.summary || {};
+      const syncModeLbl = this.syncMeta?.lastStudentSyncMode === 'auto' ? 'ซิงก์อัตโนมัติ' : 'ซิงก์ด้วยมือ';
+      const isConnected = Boolean((cfg.gasBridgeUrl || '').trim());
+      const z = this.syncZonesOpen || {};
+
+      root.innerHTML = `
+        <div class="space-y-4 text-xs">
+          <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+            <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ตำแหน่ง & บุคลากร (${this.staffList.length + (this.staffDirectory?.noEmailStaff || []).length})</button>
+            <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ซิงก์ชีต & ดูแลระบบ</button>
+          </div>
+
+          <section class="soft-card p-4 space-y-3">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold text-[11px] ${isConnected ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-900 border border-amber-200'}">
+                  <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+                  ${isConnected ? 'เชื่อมต่อ Google Sheets ปกติ ✓' : 'ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต'}
+                </span>
+                <p class="text-muted mt-1.5 leading-relaxed">หากมีข้อสงสัยหรือต้องส่งมอบงานให้แอดมินคนใหม่ กดเปิดคู่มือฉบับเต็มด้านล่างได้ทันทีค่ะ</p>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="APP.openAdminManualSheet()" class="h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="book-open-check" class="w-4 h-4"></i> คู่มือดูแลระบบ (PDF)
+              </button>
+              <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
+                <i data-lucide="activity" class="w-4 h-4 text-emerald-700"></i> ทดสอบเชื่อมต่อชีต
+              </button>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" onclick="APP.exportConfigBackupJson()" class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1"><i data-lucide="download" class="w-3.5 h-3.5"></i> สำรองตั้งค่า (.json)</button>
+              <label class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5"></i> กู้คืน (.json)<input type="file" accept=".json" onchange="APP.restoreConfigBackupJson(this.files[0]);this.value='';" class="hidden" /></label>
+            </div>
+
+            <div class="pt-1 border-t border-line/70">
+              <button type="button" onclick="APP.syncZonesOpen.advanced=!APP.syncZonesOpen.advanced;APP.render();" class="w-full py-1.5 flex items-center justify-between text-muted font-semibold">
+                <span class="flex items-center gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5"></i> ตั้งค่าการเชื่อมต่อขั้นสูง (ห้ามแก้ถ้าไม่เปลี่ยนบัญชี)</span>
+                <span>${z.advanced || !isConnected ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+              </button>
+              ${(z.advanced || !isConnected) ? `
+                <div class="mt-2 p-3 rounded-2xl bg-canvas border border-line space-y-2.5">
+                  <p class="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2">คำเตือน: ช่องนี้ใช้เชื่อมเว็บกับ Google Sheets ควรเปลี่ยนเฉพาะเมื่อย้ายไปใช้บัญชี Google ของแอดมินคนใหม่เท่านั้นค่ะ</p>
+                  <div><label class="text-muted block mb-1">ลิงก์เชื่อมชีต (GAS Web App URL)</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+                  <div><label class="text-muted block mb-1">รหัสลับเชื่อมชีต (Bridge Secret)</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+                  <button onclick="APP.saveBridgeConnectionOnly()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-brand text-white font-display font-bold text-xs">บันทึกลิงก์และทดสอบการเชื่อมต่อ</button>
+                </div>
+              ` : ''}
+            </div>
+          </section>
+
+          <section class="soft-card p-4 space-y-3.5">
+            <div class="flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
+              <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดภาคเรียน</h2>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
+              <div>
+                <h3 class="font-display font-bold text-sm text-ink">1. อัปเดตรายชื่อนักเรียน รูปถ่าย ยา และน้ำหนักตัว</h3>
+                <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> มีนักเรียนย้ายเข้า–ออก, เปลี่ยนยาประจำตัว หรือแก้ข้อมูลในชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันที (ปกติระบบซิงก์อัตโนมัติใน 3–5 นาที)</p>
+              </div>
+              ${this.syncMeta ? `
+                <div class="bg-emerald-50/80 rounded-xl p-2.5 text-emerald-950 space-y-0.5 tnums">
+                  <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
+                  <p class="text-[10.5px] text-emerald-900">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
+                </div>
+              ` : ''}
+              <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
+            </div>
+
+            <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
+              <div>
+                <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์รายชื่อครู ตำแหน่ง และชุดเวร (สองทางอิง staffId)</h3>
+                <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> แก้ไขชื่อครู ตำแหน่ง หรือชุดเวรในชีต <code>StaffData</code> (หากแก้ในหน้าตำแหน่งของเว็บแอป ระบบอัปเดตลงชีตให้อัตโนมัติ)</p>
+              </div>
+              <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs active:scale-[0.98] transition">ดึงข้อมูลจาก StaffData (ตรวจเทียบก่อนนำเข้า)</button>
+              <button onclick="APP.openMigrateRosterToStaffSheet()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">ย้ายตารางเวรเดิมในแอปลง StaffData (จับคู่ staffId ครั้งเดียว)</button>
+              <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white font-semibold text-ink">ส่งรายชื่อครูและชุดเวรทั้งหมดลง StaffData</button>
+            </div>
+          </section>
+
+          <section class="soft-card p-4 bg-amber-50/50 space-y-3">
+            <button type="button" onclick="APP.syncZonesOpen.repair=!APP.syncZonesOpen.repair;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                  <h2 class="font-display font-bold text-sm text-amber-950">งานซ่อมแซม / ดึงข้อมูลเฉพาะกิจ</h2>
+                </div>
+                <p class="text-amber-900/80 mt-0.5">ปกติระบบทำให้อัตโนมัติ ใช้โซนนี้เฉพาะเมื่อข้อมูลในแอปกับชีตไม่ตรงกัน</p>
+              </div>
+              <span class="shrink-0 text-amber-800 font-bold">${z.repair ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+            </button>
+
+            ${z.repair ? `
+              <div class="space-y-3 pt-2 border-t border-amber-200/70">
+                <button onclick="APP.syncInfirmaryByMode('today')" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs">ดึงข้อมูลเรือนพยาบาลเฉพาะวันนี้ (เร็ว & ประหยัดสุด)</button>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-semibold text-ink">ดึงข้อมูลเรือนพยาบาลเจาะจงช่วงวันที่</p>
+                  <div class="grid grid-cols-2 gap-2">
+                    <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
+                    <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
+                  </div>
+                  <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-canvas font-semibold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-semibold text-emerald-950">คำนวณสรุปกราฟสถิติรายเดือนใหม่ทั้งหมด</p>
+                  <p class="text-muted leading-snug">กดเมื่อพบว่าตัวเลขบนกราฟไม่ตรงกับจำนวนเคสจริง (ช่วยลดโควตา Firebase Reads ได้ถึง 95%)</p>
+                  <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-600 text-white font-display font-bold text-xs">สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</button>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-semibold text-rose-950">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ (แอป ↔ ชีต)</p>
+                  <p class="text-muted leading-snug">เทียบเคสเรือนพยาบาล ทะเบียนในแอป และแท็บ <code>PathogenLogs</code> ในชีต ล้างรายการค้างและซิงก์ให้ตรงกันทั้งหมด (รวมรายการเก่าที่คัดด้วย Gemini)</p>
+                  <button onclick="APP.previewPathogenDataRepair()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-rose-600 text-white font-display font-bold text-xs">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ</button>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-semibold text-indigo-950">นำเข้าประวัติเช็คชื่อจากไฟล์ Excel (.xlsx)</p>
+                  <p class="text-muted leading-snug">รองรับไฟล์สำรอง 5 แท็บ (<code>เช็คชื่อรายวัน</code> · <code>ยืนยันแต่ละขั้น</code> · <code>ป้อมยาม</code> · <code>ผู้มารับ</code> · <code>dormlog</code>) ตรวจจับรหัส/อีเมล เช็คข้อมูลผิดปกติ และแกะโน้ตรายคน 4 ชั้นก่อนนำเข้า</p>
+                  <label class="w-full h-10 rounded-xl bg-indigo-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${this.syncBusy?'opacity-50 pointer-events-none':''}">
+                    <i data-lucide="file-up" class="w-4 h-4"></i> เลือกไฟล์ Excel เช็คชื่อ (.xlsx)
+                    <input type="file" accept=".xlsx,.xls" onchange="APP.handleAttendanceExcelFile(this.files[0]);this.value='';" class="hidden" />
+                  </label>
+                </div>
+              </div>
+            ` : ''}
+          </section>
+
+          <section class="soft-card p-4 bg-rose-50/50 space-y-3">
+            <button type="button" onclick="APP.syncZonesOpen.danger=!APP.syncZonesOpen.danger;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                  <h2 class="font-display font-bold text-sm text-rose-950">งานปีละครั้ง / ปิดปีการศึกษา</h2>
+                </div>
+                <p class="text-rose-900/80 mt-0.5">เครื่องมือจัดการฐานข้อมูลระยะยาว (มีการยืนยัน 2 ขั้นตอนก่อนทำงาน)</p>
+              </div>
+              <span class="shrink-0 text-rose-800 font-bold">${z.danger ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
+            </button>
+
+            ${z.danger ? `
+              <div class="space-y-3 pt-2 border-t border-rose-200/70">
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-display font-bold text-sm text-rose-900">0. รีเซตข้อมูลแบบคัสตอม (Custom Reset)</p>
+                  <p class="text-muted leading-snug">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะรายการที่ต้องการได้อย่างละเอียด</p>
+                  <button type="button" onclick="APP.openCustomResetSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือรีเซตข้อมูลแบบคัสตอม</button>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-display font-bold text-sm text-rose-900">1. ปิดปีการศึกษา & ล้างข้อมูลรายวันปีเก่า (Year-End Archive)</p>
+                  <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าโดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
+                  <button onclick="APP.openYearEndArchiveSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือปิดปีการศึกษา</button>
+                </div>
+
+                <div class="p-3 rounded-2xl bg-white space-y-2">
+                  <p class="font-semibold text-amber-950">2. นำเข้าประวัติเรือนพยาบาลย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว)</p>
+                  <p class="text-muted leading-snug">อ่านทุกแถวจากแท็บเดิมและแท็บ App มาใส่ในระบบ (ใช้เฉพาะตอนติดตั้งครั้งแรกหรือหลังล้างข้อมูล)</p>
+                  <button onclick="APP.syncInfirmaryByMode('all')" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold text-xs">ยืนยันนำเข้าประวัติทั้งหมด</button>
+                </div>
+              </div>
+            ` : ''}
+          </section>
+        </div>
+      `;
+      return;
+    }
+
+    const noEmailList = (this.staffDirectory?.noEmailStaff || []).map(x => ({ ...x, _isNoEmail: true }));
+    const emailList = this.staffList.map(u => ({ ...u, _isNoEmail: false }));
+    const combinedStaff = [...emailList, ...noEmailList];
+    const totalStaff = combinedStaff.length;
+
+    const roleGroups = [
+      { key: 'exec', label: 'ผู้บริหาร', color: '#3B5B8C', items: combinedStaff.filter(u => userHasRole(u, 'exec')) },
+      { key: 'nurse', label: 'ครูพยาบาล', color: '#256F8A', items: combinedStaff.filter(u => userHasRole(u, 'nurse')) },
+      ...DORMS.map(dm => ({
+        key: `dorm_${dm.id}`,
+        label: `ครูหอนอน · หอ${dm.full}`,
+        color: dm.main,
+        items: combinedStaff.filter(u => (getUserRoles(u).includes('dorm') && u.dormId === dm.id) || (!u._isNoEmail && isSubDormActive(u.subDorm) && u.subDorm.dormId === dm.id))
+      })),
+      { key: 'homeroom', label: 'ครูประจำชั้น', color: '#2D6E6B', items: combinedStaff.filter(u => getUserRoles(u).includes('homeroom')) },
+      { key: 'duty_sport', label: 'ครูเวรประจำวัน / ครูกีฬาฯ', color: '#C86A2B', items: combinedStaff.filter(u => getUserRoles(u).includes('duty') || getUserRoles(u).includes('sport')) },
+      { key: 'clerk', label: 'ครูธุรการ', color: '#475569', items: combinedStaff.filter(u => getUserRoles(u).includes('clerk')) },
+      { key: 'admin', label: 'ผู้ดูแลระบบ', color: '#2C3E50', items: combinedStaff.filter(u => getUserRoles(u).includes('admin')) },
+      { key: 'general', label: 'ครูทั่วไป', color: '#347A58', items: combinedStaff.filter(u => getUserRoles(u).includes('general')) }
+    ].filter(g => g.items.length > 0);
+
+    const dutyGroups = [
+      ...DORMS.map(dm => ({
+        key: `wdorm_${dm.id}`,
+        label: `เวรหอนอน · หอ${dm.full}`,
+        color: dm.main,
+        items: combinedStaff
+          .filter(u => u.dormId === dm.id && (getUserRoles(u).includes('dorm') || u.dormTeam))
+          .sort((a, b) => String(a.dormTeam || '99').localeCompare(String(b.dormTeam || '99'), undefined, { numeric: true }))
+      })),
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({
+        key: `wduty_${n}`,
+        label: `เวรประจำวัน · ชุดที่ ${n}`,
+        color: '#C86A2B',
+        items: combinedStaff.filter(u => String(u.dailyDutyTeam || '').replace(/[^\d]/g, '') === String(n))
+      }))
+    ].filter(g => g.items.length > 0);
+
+    const activeGroups = this.staffViewMode === 'duty' ? dutyGroups : roleGroups;
+
+    root.innerHTML = `
+      <div class="space-y-3.5 text-xs">
+        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
+          <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ตำแหน่ง & บุคลากร (${totalStaff})</button>
+          <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ซิงก์ชีต & ดูแลระบบ</button>
+        </div>
+
+        ${this.profileRequests.length ? `
+          <section class="soft-card plp-elevated bg-amber-50 p-4 space-y-2.5">
+            <h2 class="font-display font-bold text-sm text-amber-950 flex items-center gap-1.5">
+              <i data-lucide="bell-ring" class="w-4 h-4 text-amber-700"></i> คำขอแก้ไขข้อมูลรออนุมัติ (${this.profileRequests.length})
+            </h2>
+            ${this.profileRequests.map(req => `
+              <div class="bg-white rounded-2xl p-3 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <p class="font-bold text-sm text-ink truncate">${esc(req.currentName || req.requesterEmail)}</p>
+                  <p class="text-amber-800 truncate">${req.requestType==='SUB_DORM' ? `ขอนอนหอแทน: หอ${getDorm(req.requestedDormId).short} (${formatThaiDate(req.startDate)}–${formatThaiDate(req.endDate)})` : req.requestType==='NEW_ACCESS' ? `ขอสิทธิ์ใหม่: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}` : `ขอแก้เป็น: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`}</p>
+                </div>
+                <button onclick="APP.openApproveRequestSheet('${esc(req.id)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 text-white font-semibold">ตรวจสอบ</button>
+              </div>
+            `).join('')}
+          </section>
+        ` : ''}
+
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="APP.openStaffSheet(null)" class="h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs">+ เพิ่มบุคลากร</button>
+          <button type="button" onclick="APP.toggleBatchEditMode()" class="h-11 rounded-2xl font-bold text-xs transition ${this.batchEditMode ? 'bg-amber-600 text-white' : 'bg-white text-ink'}">${this.batchEditMode ? 'ออกจากแก้ไขหลายคน' : 'แก้ไขหลายคน (Batch)'}</button>
+        </div>
+
+        <!-- แถบซิงก์ชีตด่วนสำหรับหน้าตำแหน่ง -->
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="h-9 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px] flex items-center justify-center gap-1">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> ดึงอัปเดตจากชีต
+          </button>
+          <button type="button" onclick="APP.openMigrateRosterToStaffSheet()" ${this.syncBusy?'disabled':''} class="h-9 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 font-bold text-[11px] flex items-center justify-center gap-1">
+            <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i> ย้ายเวรเดิมลงชีต
+          </button>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <div class="plp-search-wrap flex-1">
+            <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input id="adminStaffSearchInp" type="search" value="${esc(this.staffSearch)}" oninput="const cb=document.getElementById('adminStaffSearchClr');if(cb)cb.classList.toggle('hidden',!this.value);APP.filterStaffDomList(this.value)" placeholder="ค้นหา ID ชื่อครู อีเมล หรือชุดเวร..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-10 text-sm outline-none" />
+            <button id="adminStaffSearchClr" type="button" aria-label="ล้างคำค้นหา" onclick="const i=document.getElementById('adminStaffSearchInp');if(i){i.value='';i.dispatchEvent(new Event('input'));i.focus();}" class="plp-search-clear ${this.staffSearch ? '' : 'hidden'}">×</button>
+          </div>
+          <button onclick="APP.staffViewMode=APP.staffViewMode==='grouped'?'duty':APP.staffViewMode==='duty'?'all':'grouped';APP.render();" class="shrink-0 h-11 px-3 rounded-2xl bg-white font-semibold text-ink">
+            ${this.staffViewMode === 'grouped' ? 'ดูตามเวร' : this.staffViewMode === 'duty' ? 'ดูรวม' : 'ตามตำแหน่ง'}
+          </button>
+        </div>
+
+        ${this.batchEditMode ? (() => {
+          const SHORT_ROLES = [
+            ['dorm','หอ'],['homeroom','ปจช.'],['duty','เวร'],['sport','กีฬา'],
+            ['nurse','พยบ.'],['exec','บริหาร'],['clerk','ธุรการ'],['general','ทั่วไป'],['admin','แอดมิน']
+          ];
+          const dirtyCnt = Object.keys(this.batchDirtyIds || {}).length;
+          return `
+            <div class="space-y-2.5">
+              <button id="btnSaveBatchStaff" type="button" onclick="APP.saveBatchStaffEdits()" ${dirtyCnt && !this.syncBusy ? '' : 'disabled'} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
+                บันทึกที่แก้ไข (${dirtyCnt} คน)
+              </button>
+              ${Object.values(this.batchDrafts).map(bd => {
+                const isDirty = Boolean(this.batchDirtyIds[bd.key]);
+                const hasDorm = bd.roles.includes('dorm');
+                const hasDuty = bd.roles.includes('duty');
+                const hasHr = bd.roles.includes('homeroom');
+                return `
+                  <div class="soft-card p-3.5 space-y-2">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <div class="flex items-center gap-1.5 min-w-0 flex-1">
+                        <span id="batchDirtyDot_${esc(bd.key)}" class="w-2 h-2 rounded-full bg-amber-500 shrink-0 ${isDirty ? '' : 'hidden'}"></span>
+                        <input type="text" value="${esc(bd.staffId)}" oninput="APP.updateBatchField('${esc(bd.key)}','staffId',this.value)" placeholder="ID" class="w-16 h-9 bg-[#EBF1F6] rounded-xl px-2 font-bold text-xs text-center text-ink outline-none tnums shrink-0" />
+                        <input type="text" value="${esc(bd.name)}" oninput="APP.updateBatchField('${esc(bd.key)}','name',this.value)" placeholder="ชื่อ–สกุล" class="flex-1 min-w-0 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-bold text-xs text-ink outline-none" />
+                      </div>
+                      <select onchange="APP.updateBatchField('${esc(bd.key)}','particle',this.value)" class="h-9 bg-[#EBF1F6] rounded-xl px-2 font-bold text-xs outline-none"><option value="ค่ะ" ${bd.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${bd.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                      <label class="flex items-center gap-1 text-[11px] font-bold shrink-0"><input type="checkbox" ${bd.active?'checked':''} onchange="APP.updateBatchField('${esc(bd.key)}','active',this.checked)" class="w-4 h-4 accent-emerald-600" />ใช้งาน</label>
+                    </div>
+                    <input type="email" value="${esc(bd.email)}" oninput="APP.updateBatchField('${esc(bd.key)}','email',this.value)" placeholder="อีเมล Google (เว้นว่างได้)" class="w-full h-8 bg-[#F2F7FD] rounded-xl px-2.5 text-xs text-muted outline-none" />
+                    <div class="flex flex-wrap gap-1">
+                      ${SHORT_ROLES.map(([rid, lbl]) => {
+                        const on = bd.roles.includes(rid);
+                        return `<button type="button" onclick="APP.toggleBatchRole('${esc(bd.key)}','${rid}')" class="px-2.5 h-7 rounded-full text-[10.5px] font-bold transition ${on ? 'bg-[#203A3C] text-white' : 'bg-[#EBF1F6] text-muted'}">${on ? '✓ ' : ''}${lbl}</button>`;
+                      }).join('')}
+                    </div>
+                    ${(hasDorm || hasDuty || hasHr) ? `
+                      <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                        ${hasDorm ? `
+                          <div class="flex gap-1">
+                            <select onchange="APP.updateBatchField('${esc(bd.key)}','dormId',this.value)" class="flex-1 h-8 bg-[#EBF1F6] rounded-xl px-1.5 text-[11px] font-bold outline-none">${DORMS.map(dm => `<option value="${dm.id}" ${bd.dormId===dm.id?'selected':''}>หอ${dm.short}</option>`).join('')}</select>
+                            <input type="text" inputmode="numeric" value="${esc(bd.dormTeam)}" oninput="APP.updateBatchField('${esc(bd.key)}','dormTeam',this.value)" placeholder="ชุด" class="w-11 h-8 bg-[#EBF1F6] rounded-xl px-1 text-[11px] font-bold text-center outline-none tnums" />
+                          </div>
+                        ` : '<div></div>'}
+                        ${hasDuty ? `
+                          <select onchange="APP.updateBatchField('${esc(bd.key)}','dailyDutyTeam',this.value)" class="h-8 bg-[#EBF1F6] rounded-xl px-1.5 text-[11px] font-bold outline-none">
+                            <option value="">เวรประจำวัน</option>
+                            ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${String(bd.dailyDutyTeam)===String(n)?'selected':''}>เวรชุด ${n}</option>`).join('')}
+                          </select>
+                        ` : '<div></div>'}
+                        ${hasHr ? `<input type="text" value="${esc(bd.className)}" oninput="APP.updateBatchField('${esc(bd.key)}','className',this.value)" placeholder="ห้องเรียน" class="h-8 bg-[#EBF1F6] rounded-xl px-2 text-[11px] font-bold outline-none" />` : '<div></div>'}
+                      </div>
+                    ` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `;
+        })() : `
+        <div id="adminStaffListContainer" class="space-y-3">
+          ${this.staffViewMode !== 'all' ? activeGroups.map(g => {
+            const collapsed = Boolean(this.collapsedGroups[g.key]);
+            return `
+              <div class="soft-card overflow-hidden">
+                <button type="button" onclick="APP.collapsedGroups['${g.key}']=!APP.collapsedGroups['${g.key}'];APP.render();" class="w-full px-4 py-3 flex items-center justify-between text-left bg-[#EBF1F6]/70">
+                  <div class="flex items-center gap-2 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.color};"></span>
+                    <span class="font-display font-bold text-sm text-ink truncate">${esc(g.label)}</span>
+                    <span class="px-2 py-0.5 rounded-full bg-white text-[11px] font-bold text-muted tnums">${g.items.length}</span>
+                  </div>
+                  <i data-lucide="${collapsed ? 'chevron-down' : 'chevron-up'}" class="w-4 h-4 text-muted shrink-0"></i>
+                </button>
+                ${!collapsed ? `<div class="divide-y divide-line/60">${g.items.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}</div>` : ''}
+              </div>
+            `;
+          }).join('') : `
+            <div class="soft-card divide-y divide-line/60 overflow-hidden">
+              ${combinedStaff.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}
+            </div>
+          `}
+        </div>
+        `}
+      </div>
+    `;
+  },
+
+  openStaffSheet(key = null) {
+    if (key && key.startsWith('NOEMAIL:')) {
+      const targetKey = key.slice(8);
+      const ex = (this.staffDirectory?.noEmailStaff || []).find(x => x.staffId === targetKey || x.id === targetKey || x.name === targetKey);
+      this.staffFormDraft = {
+        isEdit: true, isNoEmailOrigin: true, origEmail: '', origNoEmailId: ex?.id || '', origName: ex?.name || targetKey,
+        staffId: ex?.staffId || this.generateNextStaffId(),
+        email: '', name: ex?.name || targetKey,
+        roles: [...(ex?.roles || ['general'])],
+        dormId: ex?.dormId || 'chai1',
+        dormTeam: ex?.dormTeam || '',
+        dailyDutyTeam: ex?.dailyDutyTeam || '',
+        className: ex?.className || '',
+        particle: ex?.particle || 'ค่ะ',
+        active: ex?.active !== false
+      };
+    } else {
+      const ex = key ? this.staffList.find(u => u.id === key) : null;
+      this.staffFormDraft = ex
+        ? {
+            isEdit: true, isNoEmailOrigin: false, origEmail: ex.id, origNoEmailId: '', origName: ex.name || '',
+            staffId: ex.staffId || this.generateNextStaffId(),
+            email: ex.id, name: ex.name || '',
+            roles: [...getUserRoles(ex)],
+            dormId: ex.dormId || 'chai1',
+            dormTeam: ex.dormTeam || '',
+            dailyDutyTeam: ex.dailyDutyTeam || '',
+            className: ex.className || '',
+            particle: ex.particle || 'ค่ะ',
+            active: ex.active !== false
+          }
+        : {
+            isEdit: false, isNoEmailOrigin: false, origEmail: '', origNoEmailId: '', origName: '',
+            staffId: this.generateNextStaffId(),
+            email: '', name: '',
+            roles: ['general'],
+            dormId: 'chai1',
+            dormTeam: '',
+            dailyDutyTeam: '',
+            className: '',
+            particle: 'ค่ะ',
+            active: true
+          };
+    }
+    this.renderStaffSheet();
+  },
+
+  toggleStaffRoleOption(roleId) {
+    const arr = this.staffFormDraft.roles;
+    const i = arr.indexOf(roleId);
+    if (i === -1) arr.push(roleId);
+    else if (arr.length > 1) arr.splice(i, 1);
+    else return this.toast('ต้องเลือกอย่างน้อย 1 ตำแหน่งค่ะ', 'info');
+    this.renderStaffSheet();
+  },
+
+  renderStaffSheet() {
+    const d = this.staffFormDraft;
+    const hasDorm = d.roles.includes('dorm');
+    const hasDuty = d.roles.includes('duty');
+    const hasHomeroom = d.roles.includes('homeroom');
+
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div>
+          <h3 class="font-display font-bold text-base">${d.isEdit ? 'แก้ไขตำแหน่งและชุดเวรบุคลากร' : 'เพิ่มบุคลากรและกำหนดตำแหน่ง'}</h3>
+          <p class="text-xs text-muted">บันทึกแล้วอัปเดตทั้งหน้าเว็บ ตารางเวร และชีต StaffData ทันที</p>
+        </div>
+        <button onclick="APP.requestCloseSheet()" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs">
+        <div class="grid grid-cols-3 gap-2">
+          <div>
+            <label class="text-muted block mb-1">รหัสครู (staffId) *</label>
+            <input type="text" value="${esc(d.staffId)}" oninput="APP.staffFormDraft.staffId=this.value.trim();" placeholder="T001" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 font-bold text-sm outline-none tnums" />
+          </div>
+          <div class="col-span-2">
+            <label class="text-muted block mb-1">อีเมล Google (เว้นว่างได้)</label>
+            <input type="email" value="${esc(d.email)}" oninput="APP.staffFormDraft.email=this.value.trim().toLowerCase();" placeholder="name@gmail.com" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2">
+          <div class="col-span-2"><label class="text-muted block mb-1">ชื่อ–สกุล *</label><input type="text" value="${esc(d.name)}" oninput="APP.staffFormDraft.name=this.value;" placeholder="เช่น ครูสมชาย ใจกว้าง" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" /></div>
+          <div><label class="text-muted block mb-1">คำลงท้าย</label><select onchange="APP.staffFormDraft.particle=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-2 text-sm outline-none"><option value="ค่ะ" ${d.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${d.particle==='ครับ'?'selected':''}>ครับ</option></select></div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="font-bold text-ink block">ตำแหน่งหน้าที่ (เลือกได้หลายข้อ)</label>
+          <div class="grid grid-cols-2 gap-1.5">
+            ${ROLES.map(r => {
+              const on = d.roles.includes(r.id);
+              return `
+                <button type="button" onclick="APP.toggleStaffRoleOption('${r.id}')" class="p-2.5 rounded-2xl border text-left flex items-center gap-2 transition ${on ? 'text-white border-transparent' : 'bg-canvas text-ink border-line'}" style="${on ? `background:${r.color};` : ''}">
+                  <i data-lucide="${on ? 'check-square' : 'square'}" class="w-4 h-4 shrink-0"></i>
+                  <span class="font-semibold truncate">${r.label}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        ${hasDorm ? `
+          <div class="grid grid-cols-3 gap-2 p-3 rounded-2xl bg-canvas/80 border border-line">
+            <div class="col-span-2">
+              <label class="font-semibold text-ink block mb-1">หอนอนที่รับผิดชอบ</label>
+              <select onchange="APP.staffFormDraft.dormId=this.value;" class="w-full h-10 bg-white border border-line rounded-xl px-2.5 text-sm outline-none">
+                ${DORMS.map(dm => `<option value="${dm.id}" ${d.dormId===dm.id?'selected':''}>หอ${dm.full}</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="font-semibold text-ink block mb-1">ชุดเวรหอ</label>
+              <input type="text" inputmode="numeric" value="${esc(d.dormTeam)}" oninput="APP.staffFormDraft.dormTeam=this.value;" placeholder="เช่น 1" class="w-full h-10 bg-white border border-line rounded-xl px-2.5 text-sm font-bold text-center outline-none tnums" />
+            </div>
+          </div>
+        ` : ''}
+
+        ${hasDuty ? `
+          <div class="p-3 rounded-2xl bg-orange-50/70 border border-orange-200">
+            <label class="font-semibold text-orange-950 block mb-1">ชุดเวรประจำวัน (ชุดที่ 1–9)</label>
+            <select onchange="APP.staffFormDraft.dailyDutyTeam=this.value;" class="w-full h-10 bg-white border border-orange-200 rounded-xl px-3 text-sm font-bold outline-none">
+              <option value="">-- ยังไม่กำหนดชุดเวรประจำวัน --</option>
+              ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${String(d.dailyDutyTeam)===String(n)?'selected':''}>เวรประจำวัน ชุดที่ ${n}</option>`).join('')}
+            </select>
+          </div>
+        ` : ''}
+
+        ${hasHomeroom ? `
+          <div>
+            <label class="font-semibold text-ink block mb-1">ห้องเรียนที่ประจำชั้น (หรือชื่อห้องคละ)</label>
+            <input type="text" value="${esc(d.className)}" oninput="APP.staffFormDraft.className=this.value;" placeholder="เช่น ป.6/1 หรือ ออทิสติก 1" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 text-sm outline-none" />
+          </div>
+        ` : ''}
+
+        <label class="flex items-center justify-between p-3 rounded-2xl bg-canvas border border-line font-semibold">
+          <span>เปิดใช้งานสิทธิ์เข้าสู่ระบบ / แสดงในตารางเวร</span>
+          <input type="checkbox" ${d.active?'checked':''} onchange="APP.staffFormDraft.active=this.checked;" class="w-5 h-5 accent-emerald-600" />
+        </label>
+      </div>
+      <div class="p-4 bg-white border-t border-line sheet-safe-pb shrink-0 flex gap-2">
+        ${d.isNoEmailOrigin ? `<button onclick="APP.deleteNoEmailStaff('${esc(d.origNoEmailId || d.staffId || d.origName)}')" class="h-12 px-4 rounded-2xl bg-rose-50 text-rose-700 font-semibold text-xs">ลบชื่อ</button>` : ''}
+        <button onclick="APP.saveStaffForm()" class="flex-1 h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">บันทึกและซิงก์ StaffData</button>
+      </div>
+    `, true, false, true);
+  },
+
+  async deleteNoEmailStaff(origKey) {
+    if (this.saving) return;
+    this.saving = true;
+    this.showSavingPill('กำลังลบรายชื่อบุคลากร...');
+    try {
+      const target = (this.staffDirectory?.noEmailStaff || []).find(x => x.id === origKey || x.staffId === origKey || x.name === origKey);
+      const nextNoEmail = (this.staffDirectory?.noEmailStaff || []).filter(x => x !== target);
+      await this.syncStaffDirectoryDoc(null, nextNoEmail);
+      await this.syncRosterFromStaffData(null, nextNoEmail, []);
+      this.closeSheet(true);
+      if (target?.staffId) {
+        await this.callBridgePushStaffBatch([{ staffId: target.staffId, active: false }]);
+      }
+      this.toast('ลบรายชื่อออกจากระบบและปิดใช้งานใน StaffData แล้วค่ะ', 'info');
+    } catch (err) {
+      this.toast(`ลบรายชื่อไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  async saveStaffForm() {
+    if (this.saving) return;
+    const d = this.staffFormDraft;
+    const staffId = (d.staffId || '').trim() || this.generateNextStaffId();
+    const name = (d.name || '').trim();
+    const email = (d.email || '').trim().toLowerCase();
+    if (!name) return this.toast('กรุณากรอกชื่อ–สกุลให้ครบค่ะ', 'error');
+    if (email && !email.includes('@')) return this.toast('รูปแบบอีเมลไม่ถูกต้องค่ะ', 'error');
+
+    this.saving = true;
+    this.showSavingPill('กำลังบันทึกตำแหน่งและซิงก์ StaffData...');
+    try {
+      const roles = d.roles.length ? d.roles : ['general'];
+      const hasDorm = roles.includes('dorm');
+      const hasDuty = roles.includes('duty');
+      const hasHr = roles.includes('homeroom');
+
+      const commonFields = {
+        staffId,
+        name,
+        roles,
+        dormId: hasDorm ? d.dormId : '',
+        dormTeam: hasDorm ? String(d.dormTeam || '').replace(/[^\d]/g, '') : '',
+        dailyDutyTeam: hasDuty ? String(d.dailyDutyTeam || '').replace(/[^\d]/g, '') : '',
+        className: hasHr ? d.className.trim() : '',
+        particle: d.particle || 'ค่ะ',
+        active: Boolean(d.active)
+      };
+
+      const renamePairs = (d.origName && d.origName !== name) ? [{ oldName: d.origName, newName: name }] : [];
+      const updatedEmailMap = {};
+      this.staffList.forEach(u => { updatedEmailMap[u.id] = { ...u }; });
+      let nextNoEmail = [...(this.staffDirectory?.noEmailStaff || [])];
+
+      if (email) {
+        const payload = { role: roles[0], ...commonFields };
+        await FB.saveDocMerge(['users', email], payload);
+        if (!d.isNoEmailOrigin && d.origEmail && d.origEmail !== email) {
+          await FB.saveDocMerge(['users', d.origEmail], { active: false });
+          if (updatedEmailMap[d.origEmail]) updatedEmailMap[d.origEmail].active = false;
+        }
+        updatedEmailMap[email] = { id: email, ...payload };
+        nextNoEmail = nextNoEmail.filter(x =>
+          String(x.staffId || '').toUpperCase() !== staffId.toUpperCase() &&
+          x.id !== d.origNoEmailId &&
+          x.name !== d.origName
+        );
+        await this.syncStaffDirectoryDoc({ email, ...payload }, nextNoEmail);
+      } else {
+        if (!d.isNoEmailOrigin && d.origEmail) {
+          await FB.saveDocMerge(['users', d.origEmail], { active: false });
+          if (updatedEmailMap[d.origEmail]) updatedEmailMap[d.origEmail].active = false;
+        }
+        nextNoEmail = nextNoEmail.filter(x =>
+          String(x.staffId || '').toUpperCase() !== staffId.toUpperCase() &&
+          x.id !== d.origNoEmailId &&
+          x.name !== d.origName
+        );
+        const item = { id: d.origNoEmailId || `noemail_${staffId}`, ...commonFields };
+        nextNoEmail.push(item);
+        await this.syncStaffDirectoryDoc(null, nextNoEmail);
+      }
+
+      await this.syncRosterFromStaffData(Object.values(updatedEmailMap), nextNoEmail, renamePairs);
+      this.closeSheet(true);
+
+      const sheetRes = await this.callBridgePushStaffBatch([{
+        staffId,
+        createIfMissing: true,
+        name,
+        email,
+        rolesText: this.rolesToThaiText(roles),
+        dormId: commonFields.dormId,
+        dormTeam: commonFields.dormTeam,
+        dailyDutyTeam: commonFields.dailyDutyTeam,
+        className: commonFields.className,
+        particle: commonFields.particle,
+        active: commonFields.active
+      }]);
+
+      await FB.logAudit(`บันทึกตำแหน่ง [${staffId}] ${name} → ${this.rolesToThaiText(roles)}`);
+      this.toast(
+        sheetRes.sheetOk ? `บันทึก [${staffId}] ${name} และซิงก์ลง StaffData เรียบร้อยแล้วค่ะ` : 'บันทึกในระบบเรียบร้อยแล้วค่ะ',
+        'success'
+      );
+    } catch (err) {
+      this.toast(`บันทึกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  renderAdminAudit(root) {
+    const unlockEntries = Object.entries(this.unlocks || {});
+    const retryQueue = FB.getRetryQueue();
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        ${retryQueue.length ? `
+          <section class="soft-card plp-elevated bg-rose-50 p-4 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <h2 class="font-display font-bold text-sm text-rose-900">คิวส่งลงตารางที่รอสัญญาณ (${retryQueue.length} รายการ)</h2>
+                <p class="text-rose-800">ระบบจะส่งให้อัตโนมัติเมื่อเน็ตพร้อม หรือกดส่งทันทีด้านขวา</p>
+              </div>
+              <button onclick="APP.manualFlushRetryQueue()" class="shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 text-white font-semibold">ส่งซ้ำตอนนี้</button>
+            </div>
+          </section>
+        ` : ''}
+
+        <div class="grid grid-cols-2 gap-2.5">
+          <button onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 bg-sky-50 text-left space-y-1 active:scale-[0.98] transition">
+            <span class="w-8 h-8 rounded-xl bg-sky-700 text-white flex items-center justify-center"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
+            <p class="font-display font-bold text-sm text-sky-950 pt-1">คู่มือดูแลระบบ</p>
+            <p class="text-[11px] text-sky-900/80">ส่งมอบงาน & พิมพ์ PDF</p>
+          </button>
+          <button onclick="APP.openYearEndArchiveSheet()" class="soft-card p-3.5 bg-rose-50 text-left space-y-1 active:scale-[0.98] transition">
+            <span class="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center"><i data-lucide="archive" class="w-4 h-4"></i></span>
+            <p class="font-display font-bold text-sm text-rose-950 pt-1">ปิดปีการศึกษา</p>
+            <p class="text-[11px] text-rose-900/80">ล้างข้อมูลรายวันปีเก่า</p>
+          </button>
+        </div>
+
+        <section class="soft-card p-4 space-y-3">
+          <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock)</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
+          ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
+        </section>
+        <section class="soft-card p-4 space-y-2.5">
+          <h2 class="font-bold text-sm text-ink">ประวัติการทำงานล่าสุด</h2>
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${[['all','ทั้งหมด'],['flag','แจ้งเตือน'],['staff','บุคลากร'],['sync','ซิงก์ชีต']].map(([fk, fl]) => `
+              <button type="button" onclick="APP.auditFilter='${fk}';APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] ${this.auditFilter===fk?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${fl}</button>
+            `).join('')}
+          </div>
+          <div class="space-y-2">
+            ${this.auditLogs.filter(a => {
+              const act = String(a.action || '');
+              if (this.auditFilter === 'flag') return Boolean(a.flag);
+              if (this.auditFilter === 'staff') return act.includes('สิทธิ์') || act.includes('บุคลากร') || act.includes('นอนหอแทน');
+              if (this.auditFilter === 'sync') return act.includes('ซิงก์') || act.includes('StaffData') || act.includes('StudentData');
+              return true;
+            }).map(a => `<div class="p-3 rounded-2xl ${a.flag?'bg-amber-50':'bg-[#F2F7FD]'}"><div class="flex justify-between"><b>${esc(a.actor||'-')}</b><span class="text-muted tnums">${formatTimestamp(a.createdAt)}</span></div><p class="mt-0.5">${esc(a.action)}</p></div>`).join('') || '<p class="text-center text-muted py-4">ไม่พบประวัติในตัวกรองนี้</p>'}
+          </div>
+        </section>
+      </div>
+    `;
+  },
+
+
+  /* ======================================================================
+   * คู่มือดูแลระบบ & คู่มือแต่ละบทบาท (พิมพ์ PDF ได้)
+   * ====================================================================== */
+  buildAdminManualHTML() {
+    const cfg = this.getCfg();
+    const admins = (this.staffList || []).filter(u => userHasRole(u, 'admin') && u.active !== false);
+    const adminNames = admins.map(a => `${a.name || '-'} (${a.id})`).join(', ') || this.profile?.email || '-';
+    const gasUrl = cfg.gasBridgeUrl ? cfg.gasBridgeUrl : 'ยังไม่ได้ตั้งค่า';
+    const lastSync = this.syncMeta?.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : '-';
+    const sum = this.syncMeta?.summary || {};
+    const appUrl = window.location.origin + window.location.pathname;
+
+    return `
+      <div class="space-y-4 text-xs text-ink leading-relaxed">
+        <div class="manual-break p-4 rounded-2xl border border-slate-300 bg-slate-50 space-y-1">
+          <p class="text-[11px] font-semibold text-slate-600">เอกสารคู่มือผู้ดูแลระบบและส่งมอบงาน (Admin Handover Manual · v4.9.14)</p>
+          <h1 class="font-display font-bold text-lg text-ink">PLP Care — ระบบดูแลนักเรียน</h1>
+          <p class="text-slate-700">${esc(cfg.schoolName)} · ปีการศึกษา ${esc(cfg.academicYear)} ภาคเรียนที่ ${esc(cfg.term)}</p>
+          <p class="text-[11px] text-slate-500">จัดพิมพ์เมื่อ: ${formatThaiDate(todayISO(), true)} · ผู้ดูแลระบบปัจจุบัน: ${esc(adminNames)}</p>
+        </div>
+
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">1. แผนผังระบบและที่อยู่ทรัพยากรหลัก (System Map)</h2>
+          <p>ระบบนี้ทำงานแบบ <b>ไม่เสียค่าใช้จ่ายรายเดือน (No-Cost Architecture)</b> โดยเชื่อม 4 ส่วนเข้าด้วยกัน:</p>
+          <div class="grid grid-cols-1 gap-1.5 bg-canvas p-3 rounded-xl border border-line">
+            <p>• <b>1) หน้าเว็บแอป (GitHub Pages):</b> เก็บไฟล์โค้ดหน้าเว็บ (<code>index.html</code> และโฟลเดอร์ <code>js/</code>, <code>css/</code>) — ลิงก์ใช้งาน: <span class="break-all font-semibold">${esc(appUrl)}</span></p>
+            <p>• <b>2) ฐานข้อมูลและล็อกอิน (Firebase):</b> จัดการการล็อกอิน Google และเก็บข้อมูลประจำวัน — Project ID: <b>${esc(FB.projectId || 'ตรวจสอบใน js/firebase-core.js')}</b></p>
+            <p>• <b>3) คลังข้อมูลถาวร (Google Sheets):</b> ไฟล์ <code>StudentData</code>, <code>StaffData</code> และชีตเรือนพยาบาล (<code>บันทึกเจ็บป่วย_App</code> + <code>PathogenLogs</code>)</p>
+            <p>• <b>4) ตัวเชื่อมข้อมูล (Google Apps Script / Code.gs v4.5.2):</b> สะพานรับ–ส่งข้อมูล — ลิงก์ปัจจุบัน: <span class="break-all text-slate-700">${esc(gasUrl)}</span></p>
+            <p>• <b>สถานะซิงก์ล่าสุด:</b> ${esc(lastSync)} (นักเรียนทั้งหมด ${sum.total || 0} คน)</p>
+          </div>
+        </section>
+
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">2. ปฏิทินงานดูแลระบบ (Maintenance Schedule)</h2>
+          <ul class="space-y-1.5 pl-4 list-disc">
+            <li><b>งานรายวัน / ตามคำขอ:</b> อนุมัติคำขอแก้ไขข้อมูล/ขอนอนหอแทนในแท็บ <b>บุคลากร</b>, ปลดล็อกแก้ย้อนหลัง (กรณีล็อกอัตโนมัติหลังเที่ยงคืน) และใช้ <b>โหมดทดลอง (Sandbox)</b> เพื่ออบรมครูใหม่โดยไม่กระทบข้อมูลจริง</li>
+            <li><b>งานเปิดภาคเรียน (เทอมละ 1 ครั้ง):</b> เปลี่ยนภาคเรียนและเพิ่มปฏิทินวันหยุด → อัปเดต <code>StudentData</code> แล้วกดซิงก์ → ตั้งชุดเวรและสร้างรอบเวรในแท็บ <b>ตารางเวรหอ</b></li>
+            <li><b>งานปิดปีการศึกษา (ปีละ 1 ครั้ง):</b> ส่งออก Excel เก็บสำรองก่อน แล้วใช้ <b>Year-End Archive</b> ล้างข้อมูลรายวันปีเก่าออกเพื่อคุมโควตาฟรี</li>
+          </ul>
+        </section>
+
+        <section class="manual-break p-4 rounded-2xl border border-line bg-white space-y-2">
+          <h2 class="font-display font-bold text-sm text-sky-900 border-b border-line pb-1.5">3. เช็กลิสต์ส่งมอบสิทธิ์เมื่อเปลี่ยนมือผู้ดูแลระบบ (Handover Checklist)</h2>
+          <ol class="list-decimal pl-4 space-y-1.5">
+            <li><b>สิทธิ์ในตัวเว็บแอป:</b> เพิ่มอีเมลแอดมินใหม่ในแท็บ <b>บุคลากร</b> และติ๊กตำแหน่ง <b>ผู้ดูแลระบบ</b></li>
+            <li><b>สิทธิ์ฐานข้อมูล (Firebase Console):</b> เข้า <i>Project Settings → Users and permissions</i> → เพิ่มอีเมลแอดมินใหม่เป็นระดับ <b>Owner</b></li>
+            <li><b>สิทธิ์โค้ดหน้าเว็บ (GitHub):</b> เข้า Repo → <i>Settings → Collaborators</i> → เพิ่มบัญชี GitHub ของแอดมินใหม่</li>
+            <li><b>สิทธิ์ Google Sheets & Drive:</b> แชร์สิทธิ์ <b>Editor</b> บนไฟล์ <code>StudentData</code>, ชีตเรือนพยาบาล และโฟลเดอร์รูปถ่ายนักเรียน</li>
+            <li><b>โอนการทำงาน Apps Script:</b> ให้แอดมินใหม่เปิด Apps Script → <b>Deploy → New deployment</b> (Execute as: <b>Me</b>, Who has access: <b>Anyone</b>) → วาง URL ใหม่และรัน <code>setupAutoSyncTriggers</code> 1 ครั้ง</li>
+          </ol>
+        </section>
+      </div>
+    `;
+  },
+
+  openAdminManualSheet() {
+    const html = this.buildAdminManualHTML();
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-display font-bold text-base text-ink truncate">คู่มือดูแลระบบ & ส่งมอบงานแอดมิน</h3>
+          <p class="text-xs text-muted">อ่านง่ายสำหรับแอดมินมือใหม่ · สั่งพิมพ์เป็น PDF เข้าแฟ้มได้ทันที</p>
+        </div>
+        <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 bg-canvas overflow-y-auto flex-1">${html}</div>
+      <div class="p-4 bg-white border-t border-line shrink-0 sheet-safe-pb flex gap-2">
+        <button onclick="APP.closeSheet(true)" class="px-4 h-12 rounded-2xl bg-canvas border border-line font-semibold text-xs">ปิด</button>
+        <button onclick="APP.printAdminManual()" class="flex-1 h-12 rounded-2xl bg-sky-700 text-white font-display font-bold text-sm flex items-center justify-center gap-2 shadow-sm">
+          <i data-lucide="printer" class="w-4 h-4"></i> พิมพ์ / บันทึกเป็น PDF
+        </button>
+      </div>
+    `, false, true, false);
+  },
+
+  printAdminManual() {
+    const area = document.getElementById('manualPrintArea');
+    if (!area) return;
+    area.innerHTML = this.buildAdminManualHTML();
+    document.body.classList.add('printing-manual');
+    const cleanup = () => {
+      document.body.classList.remove('printing-manual');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1500);
+    }, 120);
+  },
+
+
+  async manualFlushRetryQueue() {
+    this.toast('กำลังส่งข้อมูลที่ค้างไว้ลงตาราง...', 'info');
+    const res = await FB.flushRetryQueue();
+    if (res.synced > 0) this.toast(`ส่งลงตารางสำเร็จ ${res.synced} รายการ`, 'success');
+    else this.toast('ยังส่งไม่ได้ กรุณาตรวจสอบสัญญาณอินเทอร์เน็ตค่ะ', 'error');
+    this.render();
+  },
+
+  openUnlockSheet() {
+    const d1 = addDaysISO(todayISO(), -1);
+    this.unlockFormDraft = { date: d1, targetId: 'all', note: 'ปลดล็อกแก้ไขย้อนหลังชั่วคราว' };
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line flex items-center justify-between"><h3 class="font-display font-bold text-base">ปลดล็อกแก้ย้อนหลัง</h3><button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button></div>
+      <div class="p-4 space-y-3 text-xs">
+        <div><label class="text-muted block mb-1">วันที่</label><input type="date" value="${d1}" onchange="APP.unlockFormDraft.date=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none" /></div>
+        <div><label class="text-muted block mb-1">หน่วยงาน / หอนอน</label><select onchange="APP.unlockFormDraft.targetId=this.value;" class="w-full h-11 bg-canvas border border-line rounded-2xl px-3 outline-none"><option value="all">ทุกหน่วยงาน (ทั้งโรงเรียน)</option><option value="nurse">เรือนพยาบาล</option><option value="duty">ครูเวรประจำวัน / ป้อมยาม / กีฬา</option><option value="homeroom">ครูประจำชั้น</option>${DORMS.map(d=>`<option value="${d.id}">หอ${d.full}</option>`).join('')}</select></div>
+      </div>
+      <div class="p-4 bg-white border-t border-line sheet-safe-pb"><button onclick="APP.confirmUnlock()" class="w-full h-12 rounded-2xl bg-brand text-white font-display font-bold text-sm">ยืนยันปลดล็อก</button></div>
+    `, false, false, false);
+  },
+
+  async confirmUnlock() {
+    if (this.saving) return;
+    const d = this.unlockFormDraft;
+    const key = `${d.date}_${d.targetId}`;
+    const labelMap = { all: 'ทุกหน่วยงาน', nurse: 'เรือนพยาบาล', duty: 'ครูเวร/ป้อมยาม/กีฬา', homeroom: 'ครูประจำชั้น' };
+    const targetLabel = labelMap[d.targetId] || `หอ${getDorm(d.targetId).full}`;
+    this.saving = true;
+    this.showSavingPill('กำลังบันทึกการปลดล็อก...');
+    try {
+      const nextItems = { ...(this.unlocks || {}), [key]: { date: d.date, targetId: d.targetId, targetLabel, note: d.note, by: this.profile.name || this.profile.email } };
+      await FB.setDocPath(['config', 'unlocks'], { items: nextItems });
+      this.closeSheet(true);
+      this.toast('ปลดล็อกแก้ไขย้อนหลังแล้วค่ะ', 'success');
+    } catch (err) {
+      this.toast(`ปลดล็อกไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this.saving = false;
+      this.hideSavingPill();
+    }
+  },
+
+  async revokeUnlock(key) {
+    const nextItems = { ...(this.unlocks || {}) };
+    delete nextItems[key];
+    await FB.setDocPath(['config', 'unlocks'], { items: nextItems });
+    this.toast('ปิดสิทธิ์ปลดล็อกแล้วค่ะ', 'info');
+  }
+};
