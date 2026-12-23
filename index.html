@@ -474,7 +474,7 @@
       myProfileRequests: [],
       auditLogs: [],
 
-      adminTab: 'settings',
+      adminTab: 'overview',
       usersSubTab: 'staff',
       staffViewMode: 'grouped',
       collapsedGroups: {},
@@ -524,10 +524,10 @@
         if (this._adminModulesLoaded) return true;
         if (!this._adminModulesPromise) {
           this._adminModulesPromise = Promise.all([
-            import('./js/role-admin.js?v=4.9.16'),
-            import('./js/admin-sheet-sync.js?v=4.9.16'),
-            import('./js/admin-excel-import.js?v=4.9.16'),
-            import('./js/admin-maintenance.js?v=4.9.16')
+            import('./js/role-admin.js?v=4.9.17'),
+            import('./js/admin-sheet-sync.js?v=4.9.17'),
+            import('./js/admin-excel-import.js?v=4.9.17'),
+            import('./js/admin-maintenance.js?v=4.9.17')
           ]).then(([mAdmin, mSync, mExcel, mMaint]) => {
             Object.assign(
               this,
@@ -1210,7 +1210,7 @@
       refreshChrome() {
         if (!this.profile) return;
         const mod = this.getActiveModule();
-        const theme = mod ? mod.getTheme() : { main: '#2C3E50', dark: '#1A2633', soft: '#EEF2F6', border: '#CBD5E1', title: 'ผู้ดูแลระบบ', icon: 'settings' };
+        const theme = mod ? mod.getTheme() : { main: '#3F8897', dark: '#203A3C', soft: '#E6F1F4', border: '#C3DCE2', title: 'ผู้ดูแลระบบ', icon: 'settings' };
 
         document.getElementById('headerTitle').textContent = theme.title;
         const dot = document.getElementById('headerDot');
@@ -1220,26 +1220,34 @@
         document.getElementById('unsavedTopChip').classList.toggle('hidden', !dirty);
 
         let barCfg = null;
-        if (this.viewRole === 'admin' && (this.adminTab === 'settings' || this.adminTab === 'roster')) {
-          const isSet = this.adminTab === 'settings';
-          const dFlag = isSet ? this.settingsDirty : this.rosterDirty;
-          barCfg = {
-            dirty: dFlag,
-            sub: dFlag ? 'มีการแก้ไขที่ยังไม่บันทึก' : 'พร้อมใช้งาน',
-            title: isSet ? 'ตั้งค่าเวลา เกณฑ์ และกลุ่มอาการ' : 'ตารางเวรและครูนอนหอแทนทั้ง 6 หอ',
-            btnLabel: dFlag ? (isSet ? 'บันทึกการตั้งค่า' : 'บันทึกตารางเวร') : 'บันทึกแล้ว',
-            onClick: isSet ? 'APP.saveSettings()' : 'APP.saveRoster()'
-          };
+        if (this.viewRole === 'admin') {
+          if (this.settingsDirty) {
+            barCfg = {
+              dirty: true,
+              sub: 'มีการแก้ไขที่ยังไม่บันทึก',
+              title: 'มีการแก้ไขการตั้งค่าระบบ',
+              btnLabel: 'บันทึกการตั้งค่า',
+              onClick: 'APP.saveSettings()'
+            };
+          } else if (this.rosterDirty) {
+            barCfg = {
+              dirty: true,
+              sub: 'มีการแก้ไขที่ยังไม่บันทึก',
+              title: 'มีการแก้ไขตารางเวรหอนอน',
+              btnLabel: 'บันทึกตารางเวร',
+              onClick: 'APP.saveRoster()'
+            };
+          }
         } else if (mod) {
           barCfg = mod.getFixedBarConfig();
         }
 
-        const pendingReqBadge = this.profileRequests.length;
+        const adminInboxBadge = this.profileRequests.length + FB.getRetryQueue().length;
         const navItems = mod ? mod.getNavItems() : [
-          { id: 'settings', label: 'เวลาและเกณฑ์', icon: 'sliders-horizontal' },
-          { id: 'roster', label: 'ตารางเวรหอ', icon: 'calendar-range' },
-          { id: 'users', label: 'บุคลากร/ซิงก์', icon: 'user-cog', badge: pendingReqBadge || this.staffList.length, red: pendingReqBadge > 0 },
-          { id: 'audit', label: 'ปลดล็อก/ประวัติ', icon: 'shield-check', badge: FB.getRetryQueue().length }
+          { id: 'overview', label: 'ภาพรวม', icon: 'layout-dashboard', badge: adminInboxBadge, red: adminInboxBadge > 0 },
+          { id: 'roster', label: 'ตารางเวร', icon: 'calendar-range' },
+          { id: 'users', label: 'บุคลากร', icon: 'users' },
+          { id: 'system', label: 'ระบบ', icon: 'sliders-horizontal' }
         ];
 
         const showNav = navItems.length > 0;
@@ -1335,10 +1343,10 @@
           `;
           this.ensureAdminModules().then(ok => { if (ok) this.scheduleRender(); });
         } else {
-          if (this.adminTab === 'settings') this.renderAdminSettings(root);
+          if (this.adminTab === 'system' || this.adminTab === 'settings') this.renderAdminSystem(root);
           else if (this.adminTab === 'roster') this.renderAdminRoster(root);
           else if (this.adminTab === 'users') this.renderAdminUsers(root);
-          else this.renderAdminAudit(root);
+          else this.renderAdminOverview(root);
         }
 
         if (window.lucide) lucide.createIcons();
