@@ -288,10 +288,12 @@
       body.printing-manual #toastArea { display: none !important; }
       body.printing-manual #manualPrintArea {
         display: block !important;
-        padding: 4mm 6mm;
-        font-size: 12px;
-        line-height: 1.55;
+        padding: 2mm 4mm;
+        font-size: 11.5px;
+        line-height: 1.5;
       }
+      body.printing-manual #manualPrintArea table { width: 100%; border-collapse: collapse; }
+      body.printing-manual #manualPrintArea th, body.printing-manual #manualPrintArea td { border: 1px solid #cbd5e1; padding: 4px 6px; }
       body.printing-manual .manual-break { break-inside: avoid; page-break-inside: avoid; }
     }
   </style>
@@ -426,7 +428,7 @@
     import { DormRole } from './js/role-dorm.js?v=4.9.14';
     import { DutyRole } from './js/role-duty.js?v=4.9.14';
     import { HomeroomRole } from './js/role-homeroom.js?v=4.9.14';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.14';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.18';
     import { GovRole } from './js/role-gov.js?v=4.9.14';
 
     window.ROLE_DORM = DormRole;
@@ -524,10 +526,10 @@
         if (this._adminModulesLoaded) return true;
         if (!this._adminModulesPromise) {
           this._adminModulesPromise = Promise.all([
-            import('./js/role-admin.js?v=4.9.17'),
-            import('./js/admin-sheet-sync.js?v=4.9.17'),
-            import('./js/admin-excel-import.js?v=4.9.17'),
-            import('./js/admin-maintenance.js?v=4.9.17')
+            import('./js/role-admin.js?v=4.9.18'),
+            import('./js/admin-sheet-sync.js?v=4.9.18'),
+            import('./js/admin-excel-import.js?v=4.9.18'),
+            import('./js/admin-maintenance.js?v=4.9.18')
           ]).then(([mAdmin, mSync, mExcel, mMaint]) => {
             Object.assign(
               this,
