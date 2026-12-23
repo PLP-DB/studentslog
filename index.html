@@ -4831,14 +4831,182 @@
         return results;
       },
 
+      getDormlogStudentLabel(s) {
+        if (!s) return '';
+        return `${s.nickname ? s.nickname + ' · ' : ''}${s.fullNameNoTitle || s.fullName || s.id}${s.className ? ' (' + s.className + ')' : ''}`;
+      },
+
+      getDormlogStudentsOrdered(dormId, candidates = []) {
+        const p = this._attImportPlan;
+        const raw = (p?.studentsByDorm?.[dormId] || []).slice().sort((a, b) =>
+          (a.nickname || a.fullNameNoTitle || '').localeCompare(b.nickname || b.fullNameNoTitle || '', 'th')
+        );
+        const candSet = new Set(candidates || []);
+        if (!candSet.size) return raw;
+        return [...raw.filter(s => candSet.has(s.id)), ...raw.filter(s => !candSet.has(s.id))];
+      },
+
+      getDormlogStats() {
+        const p = this._attImportPlan;
+        if (!p) return { activeDays: 0, totalDays: 0, deletedDays: 0, generalDays: 0, splitDays: 0, activeNotesInc: 0, activeNotesTotal: 0 };
+        const dlDays = p.dormlogDays || [];
+        const dlNotes = p.dormlogStudentNotes || [];
+        const splitKeys = new Set(dlDays.filter(d => d.mode === 'split').map(d => d.key));
+        const activeNotes = dlNotes.filter(x => splitKeys.has(x.dayKey || `${x.date}_${x.dormId}`));
+        const activeNotesInc = activeNotes.filter(x => x.include && x.sid).length;
+        const deletedDays = dlDays.filter(d => d.mode === 'delete').length;
+        const generalDays = dlDays.filter(d => d.mode === 'general').length;
+        const splitDays = splitKeys.size;
+        return {
+          activeDays: dlDays.length - deletedDays,
+          totalDays: dlDays.length,
+          deletedDays,
+          generalDays,
+          splitDays,
+          activeNotesInc,
+          activeNotesTotal: activeNotes.length
+        };
+      },
+
+      openDormlogStuDropdown(idx, showAllOnFocus = false) {
+        const p = this._attImportPlan;
+        const item = p?.dormlogStudentNotes?.[idx];
+        if (!item) return;
+        document.querySelectorAll('[id^="dlStuList_"]').forEach(el => {
+          if (el.id !== `dlStuList_${idx}`) el.classList.add('hidden');
+        });
+        const inp = document.getElementById(`dlStuSearch_${idx}`);
+        if (showAllOnFocus && inp && item.sid) {
+          try { inp.select(); } catch (_) {}
+        }
+        this.filterDormlogStuDropdown(idx, showAllOnFocus ? '' : (inp?.value || ''));
+      },
+
+      filterDormlogStuDropdown(idx, rawQuery) {
+        const p = this._attImportPlan;
+        const item = p?.dormlogStudentNotes?.[idx];
+        const listEl = document.getElementById(`dlStuList_${idx}`);
+        if (!item || !listEl) return;
+
+        const q = String(rawQuery || '').trim().toLowerCase();
+        const pQ = this.normalizeThaiPhonetic(q);
+        const candSet = new Set(item.candidates || []);
+        const ordered = this.getDormlogStudentsOrdered(item.dormId, item.candidates);
+
+        const filtered = q
+          ? ordered.filter(s => {
+              const hay = `${s.nickname || ''} ${s.fullNameNoTitle || ''} ${s.fullName || ''} ${s.className || ''} ${s.id || ''}`.toLowerCase();
+              if (hay.includes(q)) return true;
+              if (pQ && pQ.length >= 2) {
+                const pNick = this.normalizeThaiPhonetic(s.nickname || '');
+                const pFull = this.normalizeThaiPhonetic(s.fullNameNoTitle || s.fullName || '');
+                if ((pNick && pNick.includes(pQ)) || (pFull && pFull.includes(pQ))) return true;
+              }
+              return false;
+            })
+          : ordered;
+
+        if (!filtered.length) {
+          listEl.innerHTML = `<p class="px-3 py-2.5 text-[11px] text-muted text-center">ไม่พบนักเรียนที่ตรงกับ "${esc(rawQuery)}" ในหอ${esc(getDorm(item.dormId).short)}</p>`;
+        } else {
+          listEl.innerHTML = filtered.map(s => {
+            const isSel = item.sid === s.id;
+            const star = candSet.has(s.id) ? '<span class="text-amber-600 font-bold mr-1">★</span>' : '';
+            const lbl = this.getDormlogStudentLabel(s);
+            return `
+              <button type="button" onmousedown="event.preventDefault()" onclick="APP.selectDormlogStuOption(${idx}, '${esc(s.id)}')" class="w-full px-2.5 py-2 text-left text-xs flex items-center justify-between gap-2 transition ${isSel ? 'bg-[#E6F1F4] text-[#203A3C] font-bold' : 'bg-white hover:bg-[#F2F7FD] text-ink'}">
+                <span class="truncate">${star}${esc(lbl)}</span>
+                ${isSel ? '<span class="text-emerald-700 font-bold shrink-0">✓</span>' : ''}
+              </button>
+            `;
+          }).join('');
+        }
+        listEl.classList.remove('hidden');
+      },
+
+      closeDormlogStuDropdown(idx) {
+        const p = this._attImportPlan;
+        const item = p?.dormlogStudentNotes?.[idx];
+        const listEl = document.getElementById(`dlStuList_${idx}`);
+        if (listEl) listEl.classList.add('hidden');
+        const inp = document.getElementById(`dlStuSearch_${idx}`);
+        if (inp && item) {
+          const st = item.sid ? (p.studentsByDorm?.[item.dormId] || []).find(s => s.id === item.sid) : null;
+          inp.value = st ? this.getDormlogStudentLabel(st) : '';
+        }
+      },
+
+      selectDormlogStuOption(idx, sid) {
+        const p = this._attImportPlan;
+        const item = p?.dormlogStudentNotes?.[idx];
+        if (!item) return;
+        item.sid = String(sid || '').trim();
+        item.include = Boolean(item.sid);
+        if (item.sid) {
+          p.opts.importDormlogStudent = true;
+          if (item.confidence !== 'exact') {
+            item.confidence = 'custom';
+            item.badge = 'เลือกชื่อแล้ว';
+            const bEl = document.getElementById(`dlNoteBadge_${idx}`);
+            if (bEl) {
+              bEl.textContent = item.badge;
+              bEl.className = 'px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 bg-sky-100 text-sky-900';
+            }
+          }
+        }
+
+        const st = item.sid ? (p.studentsByDorm?.[item.dormId] || []).find(s => s.id === item.sid) : null;
+        const inp = document.getElementById(`dlStuSearch_${idx}`);
+        if (inp) {
+          inp.value = st ? this.getDormlogStudentLabel(st) : '';
+          inp.blur();
+        }
+        const clearBtn = document.getElementById(`dlStuClear_${idx}`);
+        if (clearBtn) clearBtn.classList.toggle('hidden', !item.sid);
+        const listEl = document.getElementById(`dlStuList_${idx}`);
+        if (listEl) listEl.classList.add('hidden');
+
+        const cb = document.getElementById(`dlNoteCb_${idx}`);
+        const card = document.getElementById(`dlNoteCard_${idx}`);
+        if (cb) cb.checked = item.include;
+        if (card) card.style.opacity = item.include ? '1' : '0.58';
+        this.refreshDormlogBadgesDom();
+      },
+
+      clearDormlogStuSelection(idx) {
+        const p = this._attImportPlan;
+        const item = p?.dormlogStudentNotes?.[idx];
+        if (!item) return;
+        item.sid = '';
+        item.include = false;
+        const inp = document.getElementById(`dlStuSearch_${idx}`);
+        if (inp) {
+          inp.value = '';
+          try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
+        }
+        const clearBtn = document.getElementById(`dlStuClear_${idx}`);
+        if (clearBtn) clearBtn.classList.add('hidden');
+        const cb = document.getElementById(`dlNoteCb_${idx}`);
+        const card = document.getElementById(`dlNoteCard_${idx}`);
+        if (cb) cb.checked = false;
+        if (card) card.style.opacity = '0.58';
+        this.openDormlogStuDropdown(idx, true);
+        this.refreshDormlogBadgesDom();
+      },
+
       toggleDormlogNoteItem(idx, checked) {
         const p = this._attImportPlan;
         if (!p || !p.dormlogStudentNotes?.[idx]) return;
         const item = p.dormlogStudentNotes[idx];
         if (checked && !item.sid) {
-          this.toast('กรุณาเลือกชื่อนักเรียนในรายการนี้ก่อนติ๊กนำเข้าค่ะ', 'info');
+          this.toast('กรุณาค้นหาและเลือกชื่อนักเรียนก่อนติ๊กนำเข้าค่ะ', 'info');
           const cb = document.getElementById(`dlNoteCb_${idx}`);
           if (cb) cb.checked = false;
+          const inp = document.getElementById(`dlStuSearch_${idx}`);
+          if (inp) {
+            try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
+            this.openDormlogStuDropdown(idx, true);
+          }
           return;
         }
         item.include = Boolean(checked);
@@ -4847,24 +5015,17 @@
         this.refreshDormlogBadgesDom();
       },
 
-      setDormlogNoteStudent(idx, sid) {
-        const p = this._attImportPlan;
-        if (!p || !p.dormlogStudentNotes?.[idx]) return;
-        const item = p.dormlogStudentNotes[idx];
-        item.sid = String(sid || '').trim();
-        item.include = Boolean(item.sid);
-        const cb = document.getElementById(`dlNoteCb_${idx}`);
-        const card = document.getElementById(`dlNoteCard_${idx}`);
-        if (cb) cb.checked = item.include;
-        if (card) card.style.opacity = item.include ? '1' : '0.58';
-        this.refreshDormlogBadgesDom();
-      },
-
       setDormlogNotePeriod(idx, period) {
         const p = this._attImportPlan;
         if (!p || !p.dormlogStudentNotes?.[idx]) return;
-        p.dormlogStudentNotes[idx].period = period === 'evening' ? 'evening' : 'morning';
-        this.renderAttendanceExcelImportSheet();
+        const nextP = period === 'evening' ? 'evening' : 'morning';
+        p.dormlogStudentNotes[idx].period = nextP;
+        const btn = document.getElementById(`dlPeriodBtn_${idx}`);
+        if (btn) {
+          btn.textContent = `${nextP === 'morning' ? 'เช้า' : 'เย็น'} ⇄`;
+          btn.className = `px-2 py-0.5 rounded-lg font-bold text-[10px] ${nextP === 'morning' ? 'bg-amber-50 text-amber-900 border border-amber-200' : 'bg-indigo-50 text-indigo-900 border border-indigo-200'}`;
+          btn.setAttribute('onclick', `APP.setDormlogNotePeriod(${idx}, '${nextP === 'morning' ? 'evening' : 'morning'}')`);
+        }
       },
 
       setDormlogNoteText(idx, val) {
@@ -4873,13 +5034,66 @@
         p.dormlogStudentNotes[idx].noteText = String(val || '');
       },
 
+      setDormlogDayMode(dayKey, nextMode) {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
+        if (!dlDay) return;
+
+        if (nextMode === 'delete') {
+          if (dlDay.mode !== 'delete') dlDay.prevMode = dlDay.mode || 'general';
+          dlDay.mode = 'delete';
+        } else if (nextMode === 'general') {
+          dlDay.mode = 'general';
+        } else if (nextMode === 'split') {
+          dlDay.mode = 'split';
+          const existingChildren = (p.dormlogStudentNotes || []).filter(x => (x.dayKey || `${x.date}_${x.dormId}`) === dayKey);
+          if (!existingChildren.length) {
+            if (Array.isArray(dlDay.autoNotesBackup) && dlDay.autoNotesBackup.length) {
+              dlDay.autoNotesBackup.forEach(x => p.dormlogStudentNotes.push(JSON.parse(JSON.stringify(x))));
+            } else {
+              const lastEnt = dlDay.entries[dlDay.entries.length - 1];
+              const defPeriod = (lastEnt?.timeHHMM && lastEnt.timeHHMM >= '15:00') ? 'evening' : 'morning';
+              p.dormlogStudentNotes.push({
+                id: `dl_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                dayKey,
+                date: dlDay.date,
+                dormId: dlDay.dormId,
+                period: defPeriod,
+                sid: '',
+                tier: 0,
+                confidence: 'custom',
+                badge: 'กำหนดเอง',
+                matchedToken: '',
+                candidates: [],
+                rawSnippet: '',
+                noteText: '',
+                include: false
+              });
+            }
+          }
+          p.opts.importDormlogStudent = true;
+        }
+        this.refreshDormlogPanelDom();
+      },
+
+      restoreDeletedDormlogDay(dayKey) {
+        const p = this._attImportPlan;
+        if (!p) return;
+        const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
+        if (!dlDay) return;
+        this.setDormlogDayMode(dayKey, dlDay.prevMode || 'general');
+      },
+
       addCustomDormlogNote(dayKey) {
         const p = this._attImportPlan;
         if (!p) return;
         const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
         if (!dlDay) return;
+        dlDay.mode = 'split';
         const lastEnt = dlDay.entries[dlDay.entries.length - 1];
         const defPeriod = (lastEnt?.timeHHMM && lastEnt.timeHHMM >= '15:00') ? 'evening' : 'morning';
+        const newIdx = p.dormlogStudentNotes.length;
         p.dormlogStudentNotes.push({
           id: `dl_custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           dayKey,
@@ -4897,24 +5111,23 @@
           include: false
         });
         p.opts.importDormlogStudent = true;
-        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
-        this.renderAttendanceExcelImportSheet();
+        this.refreshDormlogPanelDom(newIdx);
       },
 
       removeDormlogNoteItem(idx) {
         const p = this._attImportPlan;
         if (!p || !Array.isArray(p.dormlogStudentNotes)) return;
+        const removed = p.dormlogStudentNotes[idx];
         p.dormlogStudentNotes.splice(idx, 1);
-        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
-        this.renderAttendanceExcelImportSheet();
-      },
-
-      rejectDormlogDaySuggestions(dayKey) {
-        const p = this._attImportPlan;
-        if (!p || !Array.isArray(p.dormlogStudentNotes)) return;
-        p.dormlogStudentNotes = p.dormlogStudentNotes.filter(x => x.dayKey !== dayKey);
-        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
-        this.renderAttendanceExcelImportSheet();
+        if (removed) {
+          const dk = removed.dayKey || `${removed.date}_${removed.dormId}`;
+          const remain = p.dormlogStudentNotes.filter(x => (x.dayKey || `${x.date}_${x.dormId}`) === dk);
+          if (!remain.length) {
+            const dlDay = (p.dormlogDays || []).find(d => d.key === dk);
+            if (dlDay && dlDay.mode === 'split') dlDay.mode = 'general';
+          }
+        }
+        this.refreshDormlogPanelDom();
       },
 
       restoreDormlogDaySuggestions(dayKey) {
@@ -4922,19 +5135,21 @@
         if (!p) return;
         const dlDay = (p.dormlogDays || []).find(d => d.key === dayKey);
         if (!dlDay || !Array.isArray(dlDay.autoNotesBackup) || !dlDay.autoNotesBackup.length) return;
-        p.dormlogStudentNotes = p.dormlogStudentNotes.filter(x => x.dayKey !== dayKey);
+        p.dormlogStudentNotes = p.dormlogStudentNotes.filter(x => (x.dayKey || `${x.date}_${x.dormId}`) !== dayKey);
         dlDay.autoNotesBackup.forEach(x => {
           p.dormlogStudentNotes.push(JSON.parse(JSON.stringify(x)));
         });
+        dlDay.mode = 'split';
         p.opts.importDormlogStudent = true;
-        p.counts.dormlogNotesCount = p.dormlogStudentNotes.length;
-        this.renderAttendanceExcelImportSheet();
+        this.refreshDormlogPanelDom();
       },
 
       setAllDormlogNotes(mode) {
         const p = this._attImportPlan;
         if (!p || !Array.isArray(p.dormlogStudentNotes)) return;
+        const splitKeys = new Set((p.dormlogDays || []).filter(d => d.mode === 'split').map(d => d.key));
         p.dormlogStudentNotes.forEach((item, idx) => {
+          if (!splitKeys.has(item.dayKey || `${item.date}_${item.dormId}`)) return;
           if (mode === 'all') item.include = Boolean(item.sid);
           else if (mode === 'exact') item.include = Boolean(item.sid && item.confidence === 'exact');
           else item.include = false;
@@ -4949,12 +5164,253 @@
       refreshDormlogBadgesDom() {
         const p = this._attImportPlan;
         if (!p) return;
-        const list = p.dormlogStudentNotes || [];
-        const inc = list.filter(x => x.include && x.sid).length;
+        const st = this.getDormlogStats();
+        p.counts.dormlogNotesCount = st.activeNotesTotal;
         const badge = document.getElementById('attDormlogBadge');
-        if (badge) badge.textContent = `นำเข้า ${inc}/${list.length} โน้ต`;
-        const optLbl = document.getElementById('optDormlogStuCnt');
-        if (optLbl) optLbl.textContent = `${inc}/${list.length}`;
+        if (badge) badge.textContent = `นำเข้า ${st.activeNotesInc}/${st.activeNotesTotal} โน้ต`;
+        const optDaily = document.getElementById('optDormlogDailyCnt');
+        if (optDaily) optDaily.textContent = `${st.activeDays}/${st.totalDays}`;
+        const optStu = document.getElementById('optDormlogStuCnt');
+        if (optStu) optStu.textContent = `${st.activeNotesInc}/${st.activeNotesTotal}`;
+        const bannerDaily = document.getElementById('attDormlogBannerDaily');
+        if (bannerDaily) bannerDaily.textContent = `นำเข้า dailyNote ${st.activeDays}/${st.totalDays} หอ×วัน`;
+        const bannerStu = document.getElementById('attDormlogBannerStu');
+        if (bannerStu) bannerStu.textContent = `โน้ตรายคน ${st.activeNotesInc}/${st.activeNotesTotal} รายการ${st.deletedDays ? ` · ลบ ${st.deletedDays}` : ''}`;
+      },
+
+      toggleDormlogPanelOpen() {
+        this._attImportOpen.dormlog = !this._attImportOpen.dormlog;
+        this.refreshDormlogPanelDom();
+      },
+
+      setDormlogFilterMode(fMode) {
+        this._attImportDormlogFilter = fMode;
+        this._attImportShowAll.dormlog = false;
+        this.refreshDormlogPanelDom();
+      },
+
+      showAllDormlogCards() {
+        this._attImportShowAll.dormlog = true;
+        this.refreshDormlogPanelDom();
+      },
+
+      refreshDormlogPanelDom(focusStudentIdx = -1) {
+        const host = document.getElementById('attDormlogPanelHost');
+        if (!host) return this.renderAttendanceExcelImportSheet();
+        const bodyEl = document.getElementById('attImportScrollBody');
+        const savedScroll = bodyEl ? bodyEl.scrollTop : 0;
+
+        host.innerHTML = this.buildDormlogReviewHtml();
+        if (window.lucide) lucide.createIcons();
+        this.refreshDormlogBadgesDom();
+
+        if (bodyEl) {
+          bodyEl.scrollTop = savedScroll;
+          requestAnimationFrame(() => {
+            const b2 = document.getElementById('attImportScrollBody');
+            if (b2) b2.scrollTop = savedScroll;
+            if (focusStudentIdx >= 0) {
+              const inp = document.getElementById(`dlStuSearch_${focusStudentIdx}`);
+              if (inp) {
+                try { inp.focus({ preventScroll: true }); } catch (_) { inp.focus(); }
+                this.openDormlogStuDropdown(focusStudentIdx, true);
+              }
+            }
+          });
+        }
+      },
+
+      buildDormlogReviewHtml() {
+        const p = this._attImportPlan;
+        if (!p || !p.counts.dormlogRows) return '';
+        const op = this._attImportOpen;
+        const sa = this._attImportShowAll;
+        const dlDays = p.dormlogDays || [];
+        const dlNotes = p.dormlogStudentNotes || [];
+        const notesByDay = new Map();
+        dlNotes.forEach((item, idx) => {
+          const dk = item.dayKey || `${item.date}_${item.dormId}`;
+          if (!notesByDay.has(dk)) notesByDay.set(dk, []);
+          notesByDay.get(dk).push({ item, idx });
+        });
+
+        const dayMetaList = dlDays.map(dlDay => {
+          const children = notesByDay.get(dlDay.key) || [];
+          const isSplit = dlDay.mode === 'split';
+          const reviewChildren = isSplit ? children.filter(c => (c.item.confidence !== 'exact' && c.item.confidence !== 'custom') || !c.item.sid) : [];
+          const activeChildren = isSplit ? children.filter(c => c.item.include && c.item.sid) : [];
+          return { dlDay, children, reviewChildren, activeChildren };
+        });
+
+        const st = this.getDormlogStats();
+        const reviewCardCnt = dayMetaList.filter(d => d.reviewChildren.length > 0).length;
+        const splitCardCnt = st.splitDays;
+        const generalCardCnt = st.generalDays;
+        const deletedCardCnt = st.deletedDays;
+        const allCardCnt = dayMetaList.length;
+        const fMode = this._attImportDormlogFilter || 'all';
+
+        const visibleCards = dayMetaList.filter(d => {
+          if (fMode === 'review') return d.reviewChildren.length > 0;
+          if (fMode === 'split') return d.dlDay.mode === 'split';
+          if (fMode === 'general') return d.dlDay.mode === 'general';
+          if (fMode === 'deleted') return d.dlDay.mode === 'delete';
+          return true;
+        });
+        const cardLimit = sa.dormlog ? visibleCards.length : 25;
+
+        return `
+          <div class="rounded-2xl bg-[#F5F2FC] border border-[#CABAEE] overflow-hidden">
+            <button type="button" onclick="APP.toggleDormlogPanelOpen()" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
+              <div class="min-w-0">
+                <span class="font-bold text-[#4A2D82] block truncate">ตรวจสอบบันทึกหอนอน dormlog (${allCardCnt} รายการ)</span>
+                <span class="text-[10px] text-[#5B21B6]/80 block truncate">แยกรายคน ${splitCardCnt} · General ${generalCardCnt} · ควรตรวจ ${reviewCardCnt}${deletedCardCnt ? ` · ลบ ${deletedCardCnt}` : ''}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span id="attDormlogBadge" class="px-2 py-0.5 rounded-full bg-white text-[#4A2D82] font-bold text-[10.5px] tnums">นำเข้า ${st.activeNotesInc}/${st.activeNotesTotal} โน้ต</span>
+                <span class="text-[#4A2D82] text-[11px]">${op.dormlog ? '▲' : '▼'}</span>
+              </div>
+            </button>
+            ${op.dormlog ? `
+              <div class="px-3 pb-3 pt-2 border-t border-[#CABAEE]/70 space-y-2.5 text-[11px]">
+                <div class="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div class="flex items-center gap-1 flex-wrap">
+                    <button type="button" onclick="APP.setDormlogFilterMode('review')" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='review'?'bg-amber-600 text-white':'bg-white text-amber-900'}">ควรตรวจ (${reviewCardCnt})</button>
+                    <button type="button" onclick="APP.setDormlogFilterMode('split')" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='split'?'bg-[#4A2D82] text-white':'bg-white text-[#4A2D82]'}">แยกรายคน (${splitCardCnt})</button>
+                    <button type="button" onclick="APP.setDormlogFilterMode('general')" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='general'?'bg-[#3F8897] text-white':'bg-white text-[#203A3C]'}">General (${generalCardCnt})</button>
+                    ${deletedCardCnt ? `<button type="button" onclick="APP.setDormlogFilterMode('deleted')" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='deleted'?'bg-rose-600 text-white':'bg-white text-rose-700'}">ลบแล้ว (${deletedCardCnt})</button>` : ''}
+                    <button type="button" onclick="APP.setDormlogFilterMode('all')" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='all'?'bg-[#203A3C] text-white':'bg-white text-ink'}">ทั้งหมด (${allCardCnt})</button>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="APP.setAllDormlogNotes('all')" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[10px]">เลือกที่มีชื่อ</button>
+                    <button type="button" onclick="APP.setAllDormlogNotes('exact')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 font-bold text-[10px]">เฉพาะตรงเป๊ะ</button>
+                    <button type="button" onclick="APP.setAllDormlogNotes('none')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10px]">ล้างติ๊ก</button>
+                  </div>
+                </div>
+
+                <div class="space-y-2.5">
+                  ${visibleCards.slice(0, cardLimit).map(({ dlDay, children, reviewChildren, activeChildren }) => {
+                    const dmMeta = getDorm(dlDay.dormId);
+                    const isDeleted = dlDay.mode === 'delete';
+                    const isGeneral = dlDay.mode === 'general';
+                    const isSplit = dlDay.mode === 'split';
+                    const fullOriginalDisplay = dlDay.entries.map(ent => {
+                      const byDisp = ent.byRaw ? this.resolveImportStaffDisplay(ent.byRaw, p) : '';
+                      const meta = [ent.timeHHMM ? `${ent.timeHHMM} น.` : '', byDisp].filter(Boolean).join(' · ');
+                      return meta ? `[${meta}]\n${ent.note}` : ent.note;
+                    }).join('\n\n');
+
+                    const cardStatusPill = isDeleted
+                      ? `<span class="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[10px]">ลบแล้ว (ไม่นำเข้า)</span>`
+                      : isGeneral
+                        ? `<span class="px-2 py-0.5 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[10px]">General Note</span>`
+                        : reviewChildren.length
+                          ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] tnums">ควรตรวจ ${reviewChildren.length}</span>`
+                          : `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] tnums">แยกแล้ว ${activeChildren.length}/${children.length} คน</span>`;
+
+                    const canRestoreAuto = isSplit && children.length === 0 && (dlDay.autoNotesBackup || []).length > 0;
+
+                    return `
+                      <div class="p-3 rounded-2xl ${isDeleted ? 'bg-rose-50/60 border-rose-200' : 'bg-white border-line/80'} border space-y-2.5 transition">
+                        <!-- หัวการ์ดแม่ -->
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dmMeta.main};"></span>
+                            <b class="text-xs text-ink truncate tnums">${formatThaiDate(dlDay.date)} · หอ${esc(dmMeta.short)}</b>
+                          </div>
+                          <div class="shrink-0">${cardStatusPill}</div>
+                        </div>
+
+                        <!-- ข้อความต้นฉบับเต็ม (ไม่ย่อ) -->
+                        <div class="p-2.5 rounded-xl ${isDeleted ? 'bg-white/70 text-muted line-through' : 'bg-[#F2F7FD] text-ink'} border border-line/60 text-[11px] whitespace-pre-line leading-relaxed">${esc(fullOriginalDisplay)}</div>
+
+                        <!-- เมนูจัดการ Record (3 โหมด) -->
+                        <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#F2F7FD]">
+                          <button type="button" onclick="APP.setDormlogDayMode('${esc(dlDay.key)}', 'split')" class="py-1.5 px-1.5 rounded-lg font-bold text-[10.5px] transition ${isSplit ? 'bg-[#4A2D82] text-white shadow-2xs' : 'text-ink hover:bg-white'}">แยกโน้ตรายคน</button>
+                          <button type="button" onclick="APP.setDormlogDayMode('${esc(dlDay.key)}', 'general')" class="py-1.5 px-1.5 rounded-lg font-bold text-[10.5px] transition ${isGeneral ? 'bg-[#3F8897] text-white shadow-2xs' : 'text-ink hover:bg-white'}">General Note</button>
+                          <button type="button" onclick="APP.setDormlogDayMode('${esc(dlDay.key)}', 'delete')" class="py-1.5 px-1.5 rounded-lg font-bold text-[10.5px] transition ${isDeleted ? 'bg-rose-600 text-white shadow-2xs' : 'text-rose-700 hover:bg-white'}">ลบ Record นี้</button>
+                        </div>
+
+                        <!-- เนื้อหาตามโหมดที่เลือก -->
+                        ${isDeleted ? `
+                          <div class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-rose-100/70 text-rose-900">
+                            <span class="text-[10.5px] font-semibold">ข้าม Record นี้ทั้งหมด (ไม่ลงทั้ง dailyNote และโน้ตรายคน)</span>
+                            <button type="button" onclick="APP.restoreDeletedDormlogDay('${esc(dlDay.key)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-white text-rose-700 font-bold text-[10.5px]">กู้คืน</button>
+                          </div>
+                        ` : isGeneral ? `
+                          <div class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[#E6F1F4]/60 text-[#203A3C]">
+                            <span class="text-[10.5px]">นำข้อความนี้เก็บเป็นบันทึกประจำวันทั่วไป (<code>dailyNote</code>) เท่านั้น</span>
+                            <button type="button" onclick="APP.addCustomDormlogNote('${esc(dlDay.key)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-white text-[#203A3C] font-bold text-[10.5px]">+ เพิ่มคน</button>
+                          </div>
+                        ` : `
+                          <div class="space-y-2">
+                            ${children.map(({ item, idx }) => {
+                              const on = Boolean(item.include && item.sid);
+                              const stObj = item.sid ? (p.studentsByDorm?.[item.dormId] || []).find(s => s.id === item.sid) : null;
+                              const selLabel = stObj ? this.getDormlogStudentLabel(stObj) : '';
+                              const badgeStyle = item.confidence === 'exact'
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : item.confidence === 'custom'
+                                  ? 'bg-sky-100 text-sky-900'
+                                  : item.confidence === 'unmatched'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-amber-100 text-amber-900';
+                              return `
+                                <div id="dlNoteCard_${idx}" style="opacity:${on ? '1' : '0.62'};" class="p-2 rounded-xl bg-[#FAFBFD] border border-line/80 space-y-1.5 transition">
+                                  <div class="flex items-center justify-between gap-1.5">
+                                    <label class="flex items-center gap-1.5 cursor-pointer min-w-0">
+                                      <input id="dlNoteCb_${idx}" type="checkbox" ${on ? 'checked' : ''} onchange="APP.toggleDormlogNoteItem(${idx}, this.checked)" class="w-4 h-4 accent-[#203A3C] shrink-0" />
+                                      <span id="dlNoteBadge_${idx}" class="px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${badgeStyle}">${esc(item.badge)}</span>
+                                    </label>
+                                    <div class="flex items-center gap-1 shrink-0">
+                                      <button id="dlPeriodBtn_${idx}" type="button" onclick="APP.setDormlogNotePeriod(${idx}, '${item.period==='morning'?'evening':'morning'}')" class="px-2 py-0.5 rounded-lg font-bold text-[10px] ${item.period==='morning'?'bg-amber-50 text-amber-900 border border-amber-200':'bg-indigo-50 text-indigo-900 border border-indigo-200'}" title="แตะเพื่อสลับช่วงเช้า/เย็น">
+                                        ${item.period === 'morning' ? 'เช้า' : 'เย็น'} ⇄
+                                      </button>
+                                      <button type="button" onclick="APP.removeDormlogNoteItem(${idx})" class="w-6 h-6 rounded-lg bg-rose-50 text-rose-600 font-bold text-xs flex items-center justify-center" title="ลบโน้ตคนนี้">×</button>
+                                    </div>
+                                  </div>
+
+                                  <!-- ช่องค้นหาและเลือกชื่อนักเรียนแบบพิมพ์เสิร์ชได้ -->
+                                  <div class="relative">
+                                    <div class="flex items-center gap-1.5 bg-[#F2F7FD] rounded-lg px-2 border border-transparent focus-within:border-[#3F8897] focus-within:bg-white transition">
+                                      <i data-lucide="search" class="w-3.5 h-3.5 text-muted shrink-0"></i>
+                                      <input
+                                        id="dlStuSearch_${idx}"
+                                        type="text"
+                                        value="${esc(selLabel)}"
+                                        placeholder="พิมพ์ค้นหาชื่อเล่น / ชื่อจริง / ห้องในหอ${esc(dmMeta.short)}..."
+                                        autocomplete="off"
+                                        onfocus="APP.openDormlogStuDropdown(${idx}, true)"
+                                        oninput="APP.filterDormlogStuDropdown(${idx}, this.value)"
+                                        onblur="setTimeout(()=>APP.closeDormlogStuDropdown(${idx}), 180)"
+                                        class="w-full h-8 bg-transparent text-xs font-semibold text-ink outline-none"
+                                      />
+                                      <button id="dlStuClear_${idx}" type="button" onmousedown="event.preventDefault()" onclick="APP.clearDormlogStuSelection(${idx})" class="${item.sid ? '' : 'hidden'} text-muted hover:text-rose-600 font-bold text-sm px-1 shrink-0" title="ล้างชื่อเพื่อค้นหาใหม่">×</button>
+                                    </div>
+                                    <div id="dlStuList_${idx}" class="hidden mt-1 max-h-44 overflow-y-auto rounded-xl bg-white border border-line shadow-lg divide-y divide-line/50"></div>
+                                  </div>
+
+                                  <input type="text" value="${esc(item.noteText)}" oninput="APP.setDormlogNoteText(${idx}, this.value)" placeholder="ระบุอาการหรือการดูแลของนักเรียนคนนี้..." class="w-full h-8 bg-white border border-line rounded-lg px-2 text-xs text-ink outline-none" />
+                                </div>
+                              `;
+                            }).join('')}
+                            <div class="flex items-center justify-between gap-1.5 pt-1">
+                              <button type="button" onclick="APP.addCustomDormlogNote('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold text-[10.5px]">+ เพิ่มคน</button>
+                              ${canRestoreAuto ? `<button type="button" onclick="APP.restoreDormlogDaySuggestions('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#F5F2FC] text-[#4A2D82] font-bold text-[10.5px]">กู้ข้อเสนอแนะ (${dlDay.autoNotesBackup.length})</button>` : ''}
+                            </div>
+                          </div>
+                        `}
+                      </div>
+                    `;
+                  }).join('') || '<p class="text-center text-muted py-3 bg-white rounded-xl">ไม่มีรายการในตัวกรองนี้</p>'}
+                  ${visibleCards.length > cardLimit ? `
+                    <button type="button" onclick="APP.showAllDormlogCards()" class="w-full py-2 rounded-xl bg-white text-[#4A2D82] font-bold text-[11px]">แสดงทั้งหมดอีก ${visibleCards.length - cardLimit} รายการ</button>
+                  ` : ''}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        `;
       },
 
       async handleAttendanceExcelFile(file) {
@@ -5431,6 +5887,8 @@
               });
             });
             dlDay.autoNotesBackup = dayExtracted;
+            dlDay.mode = dayExtracted.length > 0 ? 'split' : 'general';
+            dlDay.prevMode = dlDay.mode;
           });
 
           const sortedDates = Array.from(allDatesSet).sort();
@@ -5502,7 +5960,7 @@
           const dlNeedsReview = dormlogStudentNotes.some(x => x.confidence !== 'exact');
           this._attImportOpen = { stu: false, hs: false, email: unmatchedEmailMap.size > 0, dormlog: dormlogDaysList.length > 0, gate: false, temp: false, conflict: false, pair: false };
           this._attImportShowAll = { dormlog: false, gate: false, temp: false, conflict: false, pair: false };
-          this._attImportDormlogFilter = dlNeedsReview ? 'review' : (dormlogStudentNotes.length > 0 ? 'with_notes' : 'all');
+          this._attImportDormlogFilter = dlNeedsReview ? 'review' : (dormlogStudentNotes.length > 0 ? 'split' : 'all');
           this.renderAttendanceExcelImportSheet();
         } catch (err) {
           this.toast(`อ่านไฟล์ Excel ไม่สำเร็จ: ${err.message}`, 'error');
@@ -5608,12 +6066,15 @@
               <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#B35C16]">${p.counts.gateRows}</b><p class="text-[10px] text-muted">ป้อมยาม</p></div>
               <div class="p-2.5 rounded-2xl bg-[#F2F7FD]"><b class="text-base text-[#7A5EC2]">${p.counts.pickupRows}</b><p class="text-[10px] text-muted">ผู้มารับ</p></div>
             </div>
-            ${p.counts.dormlogRows ? `
-              <div class="px-3.5 py-2.5 rounded-2xl bg-[#EDE6FA]/70 border border-[#CABAEE] flex items-center justify-between gap-2 tnums">
-                <span class="font-bold text-[#4A2D82]">พบแท็บบันทึกหอนอน (dormlog) ${p.counts.dormlogRows} หอ×วัน</span>
-                <span class="text-[11px] font-bold text-[#5B21B6]">โน้ตรายคน ${(p.dormlogStudentNotes || []).length} รายการ</span>
-              </div>
-            ` : ''}
+            ${p.counts.dormlogRows ? (() => {
+              const dlSt = this.getDormlogStats();
+              return `
+                <div class="px-3.5 py-2.5 rounded-2xl bg-[#EDE6FA]/70 border border-[#CABAEE] flex items-center justify-between gap-2 tnums">
+                  <span id="attDormlogBannerDaily" class="font-bold text-[#4A2D82]">นำเข้า dailyNote ${dlSt.activeDays}/${dlSt.totalDays} หอ×วัน</span>
+                  <span id="attDormlogBannerStu" class="text-[11px] font-bold text-[#5B21B6]">โน้ตรายคน ${dlSt.activeNotesInc}/${dlSt.activeNotesTotal} รายการ${dlSt.deletedDays ? ` · ลบ ${dlSt.deletedDays}` : ''}</span>
+                </div>
+              `;
+            })() : ''}
 
             <!-- เตือนรหัสนักเรียนที่จับคู่ไม่เจอ -->
             ${p.unmatchedStudents.length ? `
@@ -5675,162 +6136,8 @@
               </div>
             ` : '<p class="px-3 py-2 rounded-2xl bg-emerald-50 text-emerald-800 font-semibold">อีเมลครูผู้บันทึก/ผู้ยืนยันจับคู่ได้ครบทุกอีเมล ✓</p>'}
 
-            <!-- แผงตรวจสอบแท็บ dormlog (การ์ดแม่-ลูก: แสดงโน้ตเต็ม + เพิ่ม/ลด/ปฏิเสธข้อเสนอแนะได้) -->
-            ${p.counts.dormlogRows ? (() => {
-              const dlDays = p.dormlogDays || [];
-              const dlNotes = p.dormlogStudentNotes || [];
-              const notesByDay = new Map();
-              dlNotes.forEach((item, idx) => {
-                const dk = item.dayKey || `${item.date}_${item.dormId}`;
-                if (!notesByDay.has(dk)) notesByDay.set(dk, []);
-                notesByDay.get(dk).push({ item, idx });
-              });
-
-              const dayMetaList = dlDays.map(dlDay => {
-                const children = notesByDay.get(dlDay.key) || [];
-                const reviewChildren = children.filter(c => c.item.confidence !== 'exact');
-                const activeChildren = children.filter(c => c.item.include && c.item.sid);
-                return { dlDay, children, reviewChildren, activeChildren };
-              });
-
-              const reviewCardCnt = dayMetaList.filter(d => d.reviewChildren.length > 0).length;
-              const withNotesCardCnt = dayMetaList.filter(d => d.children.length > 0).length;
-              const allCardCnt = dayMetaList.length;
-              const dlIncCnt = dlNotes.filter(x => x.include && x.sid).length;
-              const fMode = this._attImportDormlogFilter || 'all';
-
-              const visibleCards = dayMetaList.filter(d => {
-                if (fMode === 'review') return d.reviewChildren.length > 0;
-                if (fMode === 'with_notes') return d.children.length > 0;
-                return true;
-              });
-              const cardLimit = sa.dormlog ? visibleCards.length : 25;
-
-              return `
-                <div class="rounded-2xl bg-[#F5F2FC] border border-[#CABAEE] overflow-hidden">
-                  <button type="button" onclick="APP._attImportOpen.dormlog=!APP._attImportOpen.dormlog;APP.renderAttendanceExcelImportSheet();" class="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 text-left">
-                    <div class="min-w-0">
-                      <span class="font-bold text-[#4A2D82] block truncate">ตรวจสอบบันทึกหอนอน dormlog (${allCardCnt} การ์ด)</span>
-                      <span class="text-[10px] text-[#5B21B6]/80 block truncate">มีโน้ตรายคน ${withNotesCardCnt} การ์ด · ควรตรวจ ${reviewCardCnt} การ์ด (ต้นฉบับลง dailyNote ทุกการ์ด)</span>
-                    </div>
-                    <div class="flex items-center gap-1.5 shrink-0">
-                      <span id="attDormlogBadge" class="px-2 py-0.5 rounded-full bg-white text-[#4A2D82] font-bold text-[10.5px] tnums">นำเข้า ${dlIncCnt}/${dlNotes.length} โน้ต</span>
-                      <span class="text-[#4A2D82] text-[11px]">${op.dormlog ? '▲' : '▼'}</span>
-                    </div>
-                  </button>
-                  ${op.dormlog ? `
-                    <div class="px-3 pb-3 pt-2 border-t border-[#CABAEE]/70 space-y-2.5 text-[11px]">
-                      <div class="flex items-center justify-between gap-1.5 flex-wrap">
-                        <div class="flex items-center gap-1 flex-wrap">
-                          <button type="button" onclick="APP._attImportDormlogFilter='review';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='review'?'bg-amber-600 text-white':'bg-white text-amber-900'}">ควรตรวจ (${reviewCardCnt})</button>
-                          <button type="button" onclick="APP._attImportDormlogFilter='with_notes';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='with_notes'?'bg-[#4A2D82] text-white':'bg-white text-[#4A2D82]'}">มีโน้ตรายคน (${withNotesCardCnt})</button>
-                          <button type="button" onclick="APP._attImportDormlogFilter='all';APP.renderAttendanceExcelImportSheet();" class="px-2 py-1 rounded-lg font-bold text-[10.5px] ${fMode==='all'?'bg-[#203A3C] text-white':'bg-white text-ink'}">ทั้งหมด (${allCardCnt})</button>
-                        </div>
-                        <div class="flex items-center gap-1 shrink-0">
-                          <button type="button" onclick="APP.setAllDormlogNotes('all')" class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 font-bold text-[10px]">เลือกที่มีชื่อ</button>
-                          <button type="button" onclick="APP.setAllDormlogNotes('exact')" class="px-2 py-1 rounded-lg bg-sky-50 text-sky-900 font-bold text-[10px]">เฉพาะตรงเป๊ะ</button>
-                          <button type="button" onclick="APP.setAllDormlogNotes('none')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[10px]">ล้างติ๊ก</button>
-                        </div>
-                      </div>
-
-                      <div class="max-h-[420px] overflow-y-auto space-y-2.5 pr-0.5">
-                        ${visibleCards.slice(0, cardLimit).map(({ dlDay, children, reviewChildren, activeChildren }) => {
-                          const dmMeta = getDorm(dlDay.dormId);
-                          const dormStus = (p.studentsByDorm[dlDay.dormId] || []).slice().sort((a, b) => (a.nickname || a.fullNameNoTitle || '').localeCompare(b.nickname || b.fullNameNoTitle || '', 'th'));
-                          const fullOriginalDisplay = dlDay.entries.map(ent => {
-                            const byDisp = ent.byRaw ? this.resolveImportStaffDisplay(ent.byRaw, p) : '';
-                            const meta = [ent.timeHHMM ? `${ent.timeHHMM} น.` : '', byDisp].filter(Boolean).join(' · ');
-                            return meta ? `[${meta}]\n${ent.note}` : ent.note;
-                          }).join('\n\n');
-                          const cardStatusPill = reviewChildren.length
-                            ? `<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold text-[10px] tnums">ควรตรวจ ${reviewChildren.length}</span>`
-                            : children.length
-                              ? `<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[10px] tnums">แยกแล้ว ${activeChildren.length}/${children.length} คน</span>`
-                              : `<span class="px-2 py-0.5 rounded-full bg-[#EBF1F6] text-muted font-bold text-[10px]">ภาพรวม (ลง dailyNote)</span>`;
-                          const canRestore = children.length === 0 && (dlDay.autoNotesBackup || []).length > 0;
-
-                          return `
-                            <div class="p-3 rounded-2xl bg-white border border-line/80 space-y-2.5">
-                              <!-- หัวการ์ดแม่ -->
-                              <div class="flex items-center justify-between gap-2">
-                                <div class="flex items-center gap-1.5 min-w-0">
-                                  <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${dmMeta.main};"></span>
-                                  <b class="text-xs text-ink truncate tnums">${formatThaiDate(dlDay.date)} · หอ${esc(dmMeta.short)}</b>
-                                </div>
-                                <div class="shrink-0">${cardStatusPill}</div>
-                              </div>
-
-                              <!-- ข้อความต้นฉบับเต็ม (ไม่ย่อ) -->
-                              <div class="p-2.5 rounded-xl bg-[#F2F7FD] border border-line/60 text-[11px] text-ink whitespace-pre-line leading-relaxed">${esc(fullOriginalDisplay)}</div>
-
-                              <!-- รายการลูก: โน้ตรายคนที่แตกได้ / กำหนดเอง -->
-                              ${children.length ? `
-                                <div class="space-y-2">
-                                  ${children.map(({ item, idx }) => {
-                                    const on = Boolean(item.include && item.sid);
-                                    const candSet = new Set(item.candidates || []);
-                                    const orderedStus = candSet.size
-                                      ? [...dormStus.filter(s => candSet.has(s.id)), ...dormStus.filter(s => !candSet.has(s.id))]
-                                      : dormStus;
-                                    const badgeStyle = item.confidence === 'exact'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : item.confidence === 'custom'
-                                        ? 'bg-sky-100 text-sky-900'
-                                        : item.confidence === 'unmatched'
-                                          ? 'bg-rose-100 text-rose-800'
-                                          : 'bg-amber-100 text-amber-900';
-                                    return `
-                                      <div id="dlNoteCard_${idx}" style="opacity:${on ? '1' : '0.62'};" class="p-2 rounded-xl bg-[#FAFBFD] border border-line/80 space-y-1.5 transition">
-                                        <div class="flex items-center justify-between gap-1.5">
-                                          <label class="flex items-center gap-1.5 cursor-pointer min-w-0">
-                                            <input id="dlNoteCb_${idx}" type="checkbox" ${on ? 'checked' : ''} onchange="APP.toggleDormlogNoteItem(${idx}, this.checked)" class="w-4 h-4 accent-[#203A3C] shrink-0" />
-                                            <span class="px-1.5 py-0.5 rounded font-bold text-[10px] shrink-0 ${badgeStyle}">${esc(item.badge)}</span>
-                                          </label>
-                                          <div class="flex items-center gap-1 shrink-0">
-                                            <button type="button" onclick="APP.setDormlogNotePeriod(${idx}, '${item.period==='morning'?'evening':'morning'}')" class="px-2 py-0.5 rounded-lg font-bold text-[10px] ${item.period==='morning'?'bg-amber-50 text-amber-900 border border-amber-200':'bg-indigo-50 text-indigo-900 border border-indigo-200'}" title="แตะเพื่อสลับช่วงเช้า/เย็น">
-                                              ${item.period === 'morning' ? 'เช้า' : 'เย็น'} ⇄
-                                            </button>
-                                            <button type="button" onclick="APP.removeDormlogNoteItem(${idx})" class="w-6 h-6 rounded-lg bg-rose-50 text-rose-600 font-bold text-xs flex items-center justify-center" title="ลบโน้ตคนนี้">×</button>
-                                          </div>
-                                        </div>
-
-                                        <select onchange="APP.setDormlogNoteStudent(${idx}, this.value)" class="w-full h-8 bg-[#F2F7FD] rounded-lg px-2 text-xs font-semibold text-ink outline-none">
-                                          <option value="">-- เลือกชื่อนักเรียนในหอ${esc(dmMeta.short)} --</option>
-                                          ${orderedStus.map(s => {
-                                            const star = candSet.has(s.id) ? '★ ' : '';
-                                            const lbl = `${star}${s.nickname ? s.nickname + ' · ' : ''}${s.fullNameNoTitle || s.fullName || s.id}${s.className ? ' (' + s.className + ')' : ''}`;
-                                            return `<option value="${esc(s.id)}" ${item.sid===s.id?'selected':''}>${esc(lbl)}</option>`;
-                                          }).join('')}
-                                        </select>
-
-                                        <input type="text" value="${esc(item.noteText)}" oninput="APP.setDormlogNoteText(${idx}, this.value)" placeholder="ระบุอาการหรือการดูแลของนักเรียนคนนี้..." class="w-full h-8 bg-white border border-line rounded-lg px-2 text-xs text-ink outline-none" />
-                                      </div>
-                                    `;
-                                  }).join('')}
-                                </div>
-                              ` : `<p class="text-[10.5px] text-muted px-1">ไม่มีโน้ตรายคน — จะเก็บข้อความเต็มด้านบนลง <code>dailyNote</code> เท่านั้น</p>`}
-
-                              <!-- ปุ่มท้ายการ์ด: เพิ่มคน / ปฏิเสธข้อเสนอแนะทั้งหมด / กู้คืน -->
-                              <div class="flex items-center justify-between gap-1.5 pt-1 border-t border-line/50">
-                                <button type="button" onclick="APP.addCustomDormlogNote('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold text-[10.5px]">+ เพิ่มคน</button>
-                                ${children.length ? `
-                                  <button type="button" onclick="APP.rejectDormlogDaySuggestions('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-rose-50 text-rose-700 font-bold text-[10.5px]">ไม่แยก (เก็บเฉพาะ dailyNote)</button>
-                                ` : canRestore ? `
-                                  <button type="button" onclick="APP.restoreDormlogDaySuggestions('${esc(dlDay.key)}')" class="px-2.5 py-1.5 rounded-xl bg-[#F5F2FC] text-[#4A2D82] font-bold text-[10.5px]">กู้ข้อเสนอแนะ (${dlDay.autoNotesBackup.length})</button>
-                                ` : ''}
-                              </div>
-                            </div>
-                          `;
-                        }).join('') || '<p class="text-center text-muted py-3 bg-white rounded-xl">ไม่มีการ์ดในตัวกรองนี้</p>'}
-                        ${visibleCards.length > cardLimit ? `
-                          <button type="button" onclick="APP._attImportShowAll.dormlog=true;APP.renderAttendanceExcelImportSheet();" class="w-full py-1.5 rounded-xl bg-white text-[#4A2D82] font-bold text-[11px]">แสดงทั้งหมดอีก ${visibleCards.length - cardLimit} การ์ด</button>
-                        ` : ''}
-                      </div>
-                    </div>
-                  ` : ''}
-                </div>
-              `;
-            })() : ''}
+            <!-- แผงตรวจสอบแท็บ dormlog (อัปเดตเฉพาะบล็อกนี้ ไม่รีเฟรชทั้งหน้าต่าง ป้องกัน scroll เด้งบนสุด) -->
+            <div id="attDormlogPanelHost">${this.buildDormlogReviewHtml()}</div>
 
             <!-- เช็คข้อมูลผิดปกติ (เลือกนำเข้า / ไม่นำเข้าได้ทั้งรายหมวดและรายแถว) -->
             <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
@@ -5854,10 +6161,13 @@
                 <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importConfirm?'checked':''} ${p.counts.confirmRows?'':'disabled'} onchange="APP._attImportPlan.opts.importConfirm=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ยืนยัน 4 ขั้น (${p.counts.confirmRows})</span></label>
                 <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importGate?'checked':''} ${p.counts.gateRows?'':'disabled'} onchange="APP._attImportPlan.opts.importGate=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ป้อมยาม (${p.counts.gateDays} วัน)</span></label>
                 <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F2F7FD] cursor-pointer"><input type="checkbox" ${o.importPickup?'checked':''} ${p.counts.pickupRows?'':'disabled'} onchange="APP._attImportPlan.opts.importPickup=this.checked;" class="w-4 h-4 accent-[#203A3C]" /><span>ผู้มารับ (${p.counts.pickupRows})</span></label>
-                ${p.counts.dormlogRows ? `
-                  <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogDaily?'checked':''} onchange="APP._attImportPlan.opts.importDormlogDaily=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → dailyNote (${p.counts.dormlogRows})</span></label>
-                  <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogStudent?'checked':''} onchange="APP._attImportPlan.opts.importDormlogStudent=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → โน้ตรายคน (<span id="optDormlogStuCnt">${(p.dormlogStudentNotes||[]).filter(x=>x.include&&x.sid).length}/${(p.dormlogStudentNotes||[]).length}</span>)</span></label>
-                ` : ''}
+                ${p.counts.dormlogRows ? (() => {
+                  const dlSt = this.getDormlogStats();
+                  return `
+                    <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogDaily?'checked':''} onchange="APP._attImportPlan.opts.importDormlogDaily=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → dailyNote (<span id="optDormlogDailyCnt">${dlSt.activeDays}/${dlSt.totalDays}</span>)</span></label>
+                    <label class="flex items-center gap-2 p-2 rounded-xl bg-[#F5F2FC] cursor-pointer"><input type="checkbox" ${o.importDormlogStudent?'checked':''} onchange="APP._attImportPlan.opts.importDormlogStudent=this.checked;" class="w-4 h-4 accent-[#4A2D82]" /><span>dormlog → โน้ตรายคน (<span id="optDormlogStuCnt">${dlSt.activeNotesInc}/${dlSt.activeNotesTotal}</span>)</span></label>
+                  `;
+                })() : ''}
               </div>
 
               <div class="pt-1 space-y-1.5">
@@ -5898,7 +6208,13 @@
         `, false, true, false);
 
         const bodyEl = document.getElementById('attImportScrollBody');
-        if (bodyEl && prevScroll > 0) bodyEl.scrollTop = prevScroll;
+        if (bodyEl && prevScroll > 0) {
+          bodyEl.scrollTop = prevScroll;
+          requestAnimationFrame(() => {
+            const b2 = document.getElementById('attImportScrollBody');
+            if (b2) b2.scrollTop = prevScroll;
+          });
+        }
       },
 
       async commitAttendanceExcelImport(btnEl) {
@@ -6175,9 +6491,10 @@
             }
           }
 
-          // 4) เขียนแท็บ dormlog -> บันทึกประจำวันหอนอน (dailyDormPrivate.dailyNote)
+          // 4) เขียนแท็บ dormlog -> บันทึกประจำวันหอนอน (dailyDormPrivate.dailyNote — ข้าม record ที่ผู้ใช้กดลบ)
           if (o.importDormlogDaily && (p.dormlogDays || []).length) {
             for (const dlDay of p.dormlogDays) {
+              if (dlDay.mode === 'delete') continue;
               const dateKey = `${dlDay.date}_${dlDay.dormId}`;
               const exPriv = isSafe ? await FB.getDocOnce(['dailyDormPrivate', dateKey]).catch(() => null) : null;
               if (isSafe && exPriv && String(exPriv.dailyNote || '').trim()) continue;
@@ -6203,10 +6520,13 @@
             }
           }
 
-          // 5) เขียนโน้ตรายคนที่แกะจาก dormlog -> dailyDormPublic (morningNotes / eveningNotes)
+          // 5) เขียนโน้ตรายคนที่แกะจาก dormlog -> dailyDormPublic (เฉพาะการ์ดที่อยู่ในโหมด split)
           if (o.importDormlogStudent && (p.dormlogStudentNotes || []).length) {
+            const activeSplitDayKeys = new Set((p.dormlogDays || []).filter(d => d.mode === 'split').map(d => d.key));
             const notesByDormDay = new Map();
             p.dormlogStudentNotes.forEach(it => {
+              const itemDayKey = it.dayKey || `${it.date}_${it.dormId}`;
+              if (!activeSplitDayKeys.has(itemDayKey)) return;
               if (!it.include || !it.sid) return;
               const txt = String(it.noteText || '').trim();
               if (!txt) return;
@@ -8062,8 +8382,9 @@
         if (resetDirty || !trackDirty) this.sheetDirty = false;
         const backdrop = document.getElementById('sheetBackdrop');
         const panel = document.getElementById('sheetPanel');
+        const wasAlreadyOpen = !backdrop.classList.contains('hidden');
         backdrop.classList.remove('is-closing');
-        panel.className = `bg-white w-full max-w-lg ${tall ? 'sheet-panel-tall' : 'sheet-panel-safe'} rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden shadow-sheet anim-sheet`;
+        panel.className = `bg-white w-full max-w-lg ${tall ? 'sheet-panel-tall' : 'sheet-panel-safe'} rounded-t-[24px] sm:rounded-[24px] flex flex-col overflow-hidden shadow-sheet${wasAlreadyOpen ? '' : ' anim-sheet'}`;
         panel.innerHTML = html;
         backdrop.classList.remove('hidden');
 
