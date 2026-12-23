@@ -1,9 +1,9 @@
 /**
- * sw.js — Service Worker สำหรับ PWA (v4.9.15)
+ * sw.js — Service Worker สำหรับ PWA (v4.9.16)
  * ใช้กลยุทธ์ Network-First (cache: 'no-cache') รับอัปเดตทันที + แคชสำรองตอนเข้าจุดอับสัญญาณ
  * แก้ไข: ไม่ส่ง index.html แทนไฟล์ .js และไม่ดักคำขอ Auth / API ภายนอก
  */
-const CACHE_NAME = 'plp-care-v4.9.15';
+const CACHE_NAME = 'plp-care-v4.9.16';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -21,7 +21,11 @@ const CORE_ASSETS = [
   './js/role-duty.js',
   './js/role-homeroom.js',
   './js/role-nurse.js',
-  './js/role-gov.js'
+  './js/role-gov.js',
+  './js/role-admin.js',
+  './js/admin-sheet-sync.js',
+  './js/admin-excel-import.js',
+  './js/admin-maintenance.js'
 ];
 
 self.addEventListener('install', (event) => {
