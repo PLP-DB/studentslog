@@ -1,5 +1,5 @@
 /**
- * js/role-admin.js (v4.9.16 — Modular Admin Core)
+ * js/role-admin.js (v4.9.17 — PLP Waterlily CI × iPhone Settings Admin)
  * หน้างานหลักของผู้ดูแลระบบ (Admin 4 แท็บ):
  * 1) ตั้งค่าเวลา เกณฑ์สุขภาพ โรงพยาบาล กลุ่มอาการ และปฏิทินวันหยุด
  * 2) ตารางเวรหอนอน ปฏิทินรวม เวรประจำวัน 9 ชุด และครูนอนหอแทน
@@ -228,70 +228,319 @@ export const AdminRoleMethods = {
     return `<button type="button" onclick="APP.toggleSettingsHelp('${key}')" class="shrink-0 px-2.5 py-1 rounded-xl text-[11px] font-semibold border transition ${on ? 'bg-sky-600 text-white border-transparent' : 'bg-sky-50 text-sky-800 border-sky-200'}">${on ? 'ซ่อนคำอธิบาย' : label}</button>`;
   },
 
-  renderAdminSettings(root) {
-    const d = this.settingsDraft || DEFAULT_CONFIG;
-    const needSeed = this.configLoaded && !this.config;
-    const isConnected = Boolean((d.gasBridgeUrl || '').trim());
-    const reqCnt = this.profileRequests.length;
-    const retryCnt = FB.getRetryQueue().length;
+  adminSystemSearch: '',
 
-    const menuRows = [
-      { key: 'school', icon: 'school', title: 'โรงเรียนและภาคเรียน', val: `${d.academicYear}/${d.term}` },
-      { key: 'times', icon: 'clock', title: 'เวลาปฏิบัติงาน', val: `สาย ${d.lateTime}` },
-      { key: 'health', icon: 'heart-pulse', title: 'เกณฑ์สุขภาพ & เวลานอน', val: `ไข้ ${d.feverThreshold}°C` },
-      { key: 'hospitals', icon: 'building-2', title: 'โรงพยาบาลปลายทาง', val: `${(d.hospitals || []).length} แห่ง` },
-      { key: 'symptoms', icon: 'stethoscope', title: 'กลุ่มอาการเรือนพยาบาล', val: `${(d.symptomsList || DEFAULT_SYMPTOMS).length} กลุ่ม` },
-      { key: 'holidays', icon: 'calendar-off', title: 'ปฏิทินวันหยุด (เดี่ยว/ช่วงวัน)', val: `${(d.holidays || []).length} รายการ` }
+  filterAdminSystemRows(qVal) {
+    this.adminSystemSearch = String(qVal || '');
+    const q = this.adminSystemSearch.trim().toLowerCase();
+    const wrap = document.getElementById('adminSystemGroups');
+    if (!wrap) return;
+    let totalVisible = 0;
+    wrap.querySelectorAll('[data-sys-group]').forEach(grp => {
+      let grpVis = 0;
+      grp.querySelectorAll('[data-sys-row]').forEach(row => {
+        const hay = row.getAttribute('data-hay') || '';
+        const show = !q || hay.includes(q);
+        row.style.display = show ? '' : 'none';
+        if (show) grpVis++;
+      });
+      grp.style.display = grpVis > 0 ? '' : 'none';
+      totalVisible += grpVis;
+    });
+    const emptyEl = document.getElementById('adminSystemEmpty');
+    if (emptyEl) emptyEl.classList.toggle('hidden', totalVisible > 0);
+  },
+
+  renderAdminSystemRow({ icon, title, sub = '', val = '', onClick, kw = '', tone = 'brand' }) {
+    const iconBoxCls = tone === 'danger'
+      ? 'bg-rose-50 text-rose-600'
+      : tone === 'warn'
+        ? 'bg-amber-50 text-amber-700'
+        : 'bg-[#E6F1F4] text-[#3F8897]';
+    const titleCls = tone === 'danger' ? 'text-rose-700' : 'text-ink';
+    const hay = `${title} ${sub} ${val} ${kw}`.toLowerCase();
+    const q = (this.adminSystemSearch || '').trim().toLowerCase();
+    const hide = (q && !hay.includes(q)) ? 'style="display:none;"' : '';
+    return `
+      <button type="button" data-sys-row data-hay="${esc(hay)}" ${hide} onclick="${onClick}" class="w-full px-4 py-3 bg-white flex items-center justify-between gap-2.5 text-left active:bg-[#F2F7FD] transition">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="w-8 h-8 rounded-[10px] ${iconBoxCls} flex items-center justify-center shrink-0">
+            <i data-lucide="${icon}" class="w-4 h-4"></i>
+          </span>
+          <div class="min-w-0">
+            <p class="font-semibold text-[13.5px] ${titleCls} truncate leading-snug">${title}</p>
+            ${sub ? `<p class="text-[11px] text-muted truncate mt-0.5">${sub}</p>` : ''}
+          </div>
+        </div>
+        <div class="flex items-center gap-1 shrink-0 text-muted">
+          ${val ? `<span class="text-xs font-medium tnums">${val}</span>` : ''}
+          <i data-lucide="chevron-right" class="w-4 h-4 opacity-55"></i>
+        </div>
+      </button>
+    `;
+  },
+
+  renderAdminSettings(root) {
+    this.renderAdminSystem(root);
+  },
+
+  renderAdminSystem(root) {
+    const d = this.settingsDraft || DEFAULT_CONFIG;
+    const isConnected = Boolean((d.gasBridgeUrl || '').trim());
+    const sum = this.syncMeta?.summary || {};
+    const stuTotal = sum.total || 0;
+    const symCnt = (d.symptomsList || DEFAULT_SYMPTOMS).length;
+    const holCnt = (d.holidays || []).length;
+    const hospCnt = (d.hospitals || []).length;
+
+    const termRows = [
+      { icon: 'school', title: 'โรงเรียนและภาคเรียน', val: `${d.academicYear}/${d.term}`, onClick: "APP.openAdminSettingSheet('school')", kw: 'ชื่อโรงเรียน ปีการศึกษา เทอม ภาคเรียน' },
+      { icon: 'clock', title: 'เวลาปฏิบัติงาน', val: `สาย ${d.lateTime}`, onClick: "APP.openAdminSettingSheet('times')", kw: 'ตัดมาสาย เลิกเรียน ปิดเรือนพยาบาล เปลี่ยนเวรอาทิตย์ เวร 9 ชุด ตัดรอบเช้าเย็น' },
+      { icon: 'heart-pulse', title: 'เกณฑ์สุขภาพ & เวลานอน', val: `ไข้ ${d.feverThreshold}°C`, onClick: "APP.openAdminSettingSheet('health')", kw: 'อุณหภูมิ ไข้ atk ระบาด เวลานอน ตื่น' },
+      { icon: 'building-2', title: 'โรงพยาบาลปลายทาง', val: `${hospCnt} แห่ง`, onClick: "APP.openAdminSettingSheet('hospitals')", kw: 'รพ ส่งต่อ สถานพยาบาล' },
+      { icon: 'stethoscope', title: 'กลุ่มอาการเรือนพยาบาล', val: `${symCnt} กลุ่ม`, onClick: "APP.openAdminSettingSheet('symptoms')", kw: 'อาการป่วย เรือนพยาบาล' },
+      { icon: 'calendar-off', title: 'ปฏิทินวันหยุด', val: `${holCnt} รายการ`, onClick: "APP.openAdminSettingSheet('holidays')", kw: 'วันหยุดราชการ ปิดเทอม ช่วงวัน interval' }
     ];
 
-    root.innerHTML = `
-      <div class="space-y-4 text-xs">
-        ${needSeed ? `
-          <section class="hero-brand text-white rounded-3xl p-4 plp-elevated space-y-3">
-            <h2 class="font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
-            <p class="text-white/85">กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรในระบบค่ะ</p>
-            <button onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-bold text-sm">ติดตั้งข้อมูลตั้งต้นลงระบบ</button>
-          </section>
-        ` : ''}
+    const syncRows = [
+      { icon: 'graduation-cap', title: 'รายชื่อนักเรียน (StudentData)', sub: this.syncMeta?.lastStudentSyncIso ? `ซิงก์ล่าสุด ${formatTimestamp(this.syncMeta.lastStudentSyncIso)}` : 'ซิงก์รูปถ่าย ยา น้ำหนักตัว', val: stuTotal ? `${stuTotal} คน` : 'ซิงก์', onClick: 'APP.openStudentSyncSheet()', kw: 'studentdata นักเรียน อัปเดต ซิงก์ รูป ยา' },
+      { icon: 'activity', title: 'ประวัติเรือนพยาบาล & สถิติเดือน', sub: 'ดึงเคสวันนี้ ช่วงวัน หรือคำนวณกราฟใหม่', val: 'จัดการ', onClick: 'APP.openInfirmarySyncSheet()', kw: 'infirmary เรือนพยาบาล สถิติ รายเดือน กราฟ ซิงก์' },
+      { icon: 'file-spreadsheet', title: 'นำเข้าเช็คชื่อย้อนหลัง (.xlsx)', sub: 'รองรับ 5 แท็บ + แกะโน้ต dormlog', val: 'นำเข้า', onClick: 'APP.openExcelImportLauncherSheet()', kw: 'excel xlsx dormlog เช็คชื่อ ป้อมยาม ผู้มารับ ยืนยัน' }
+    ];
 
-        <section class="soft-card p-3 flex items-center justify-between gap-2 flex-wrap">
-          <button type="button" onclick="APP.adminTab='users';APP.usersSubTab='sync';APP.render();" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold ${isConnected ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-900'}">
-            <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
-            ${isConnected ? 'เชื่อมชีตปกติ ✓' : 'ยังไม่เชื่อมชีต'}
-          </button>
-          <div class="flex items-center gap-1.5">
-            <button type="button" onclick="APP.adminTab='users';APP.usersSubTab='staff';APP.render();" class="px-2.5 py-1 rounded-full text-[11px] font-bold tnums ${reqCnt ? 'bg-amber-100 text-amber-900' : 'bg-[#EBF1F6] text-muted'}">คำขอรอ (${reqCnt})</button>
-            <button type="button" onclick="APP.adminTab='audit';APP.render();" class="px-2.5 py-1 rounded-full text-[11px] font-bold tnums ${retryCnt ? 'bg-rose-100 text-rose-800' : 'bg-[#EBF1F6] text-muted'}">คิวค้าง (${retryCnt})</button>
-          </div>
-        </section>
+    const maintRows = [
+      { icon: 'shield-alert', title: 'ตรวจสอบและซ่อมข้อมูลโรคติดต่อ', sub: 'เทียบ 3 แหล่ง (เคส ↔ แอป ↔ PathogenLogs)', val: 'ตรวจ', onClick: 'APP.previewPathogenDataRepair()', kw: 'pathogen โรคติดต่อ ซ่อมแซม ระบาด' },
+      { icon: 'link-2', title: 'เชื่อมต่อ GAS Bridge & สำรองตั้งค่า', sub: 'URL เชื่อมชีต, ทดสอบ และ Backup JSON', val: isConnected ? 'เชื่อมปกติ' : 'ยังไม่ตั้งค่า', onClick: 'APP.openBridgeAndBackupSheet()', kw: 'gas bridge url secret backup json กู้คืน สำรอง เชื่อมชีต' },
+      { icon: 'book-open-check', title: 'คู่มือดูแลระบบ & ส่งมอบงาน', sub: 'เอกสารแผนผังระบบและเช็กลิสต์ส่งมอบสิทธิ์', val: 'PDF', onClick: 'APP.openAdminManualSheet()', kw: 'คู่มือ pdf ส่งมอบงาน แอดมิน handover' },
+      { icon: 'alert-triangle', title: 'รีเซตข้อมูลและปิดปีการศึกษา', sub: 'Custom Reset · Year-End Archive', val: 'โซนเสี่ยง', onClick: 'APP.openDangerToolsSheet()', kw: 'reset archive รีเซต ล้างข้อมูล ปิดปีการศึกษา อันตราย', tone: 'danger' }
+    ];
 
-        <div class="grid grid-cols-2 gap-2.5">
-          <button type="button" onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
-            <span class="w-9 h-9 rounded-2xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center shrink-0"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
-            <div class="min-w-0"><p class="font-bold text-ink truncate">คู่มือดูแลระบบ</p><p class="text-[11px] text-muted truncate">ส่งมอบงาน · PDF</p></div>
-          </button>
-          <button type="button" onclick="APP.adminTab='roster';APP.rosterSubTab='calendar';APP.render();" class="soft-card p-3.5 text-left flex items-center gap-2.5 active:scale-[0.98] transition">
-            <span class="w-9 h-9 rounded-2xl bg-[#EDE6FA] text-[#5B21B6] flex items-center justify-center shrink-0"><i data-lucide="calendar-days" class="w-4 h-4"></i></span>
-            <div class="min-w-0"><p class="font-bold text-ink truncate">ปฏิทินภาพรวม</p><p class="text-[11px] text-muted truncate">วันหยุด · รอบเวร</p></div>
-          </button>
-        </div>
-
+    const renderGroup = (label, rows) => `
+      <div data-sys-group class="space-y-1.5">
+        <p class="text-[11.5px] font-bold text-muted px-2">${label}</p>
         <section class="soft-card overflow-hidden divide-y divide-line/60">
-          ${menuRows.map(m => `
-            <button type="button" onclick="APP.openAdminSettingSheet('${m.key}')" class="w-full px-4 py-3.5 bg-white flex items-center justify-between gap-2 text-left active:bg-[#F2F7FD] transition">
-              <div class="flex items-center gap-3 min-w-0">
-                <span class="w-8 h-8 rounded-xl bg-[#EBF1F6] text-ink/80 flex items-center justify-center shrink-0"><i data-lucide="${m.icon}" class="w-4 h-4"></i></span>
-                <span class="font-bold text-sm text-ink truncate">${m.title}</span>
-              </div>
-              <div class="flex items-center gap-1 shrink-0 text-muted">
-                <span class="font-semibold text-xs tnums">${esc(m.val)}</span>
-                <i data-lucide="chevron-right" class="w-4 h-4 opacity-60"></i>
-              </div>
-            </button>
-          `).join('')}
+          ${rows.map(r => this.renderAdminSystemRow(r)).join('')}
         </section>
       </div>
     `;
+
+    root.innerHTML = `
+      <div class="space-y-4 text-xs">
+        <!-- ช่องค้นหาเมนูสไตล์ iPhone Settings -->
+        <div class="plp-search-wrap">
+          <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+          <input id="adminSysSearchInp" type="search" value="${esc(this.adminSystemSearch || '')}" oninput="const cb=document.getElementById('adminSysSearchClr');if(cb)cb.classList.toggle('hidden',!this.value);APP.filterAdminSystemRows(this.value);" placeholder="ค้นหาการตั้งค่า เช่น ไข้, วันหยุด, dormlog, ปิดปี..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-10 text-sm outline-none" />
+          <button id="adminSysSearchClr" type="button" aria-label="ล้างคำค้นหา" onclick="const i=document.getElementById('adminSysSearchInp');if(i){i.value='';i.dispatchEvent(new Event('input'));i.focus();}" class="plp-search-clear ${this.adminSystemSearch ? '' : 'hidden'}">×</button>
+        </div>
+
+        <!-- การ์ดหัวระบบสไตล์ Apple Account -->
+        <button type="button" onclick="APP.openAdminSettingSheet('school')" class="w-full soft-card p-3.5 flex items-center justify-between gap-3 text-left active:bg-[#FAFBFD] transition">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="w-11 h-11 rounded-2xl bg-[#203A3C] text-[#CDE59F] flex items-center justify-center shrink-0">
+              <i data-lucide="school" class="w-5 h-5"></i>
+            </span>
+            <div class="min-w-0">
+              <p class="font-bold text-sm text-ink truncate">${esc(d.schoolName)}</p>
+              <div class="flex items-center gap-1.5 text-[11px] text-muted mt-0.5 flex-wrap tnums">
+                <span class="inline-flex items-center gap-1 font-semibold ${isConnected ? 'text-emerald-700' : 'text-amber-700'}">
+                  <span class="w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+                  ${isConnected ? 'เชื่อมชีตปกติ' : 'ยังไม่เชื่อมชีต'}
+                </span>
+                <span>·</span>
+                <span>ปี ${esc(d.academicYear)}/${esc(d.term)}</span>
+                ${stuTotal ? `<span>·</span><span>${stuTotal} คน</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <i data-lucide="chevron-right" class="w-4 h-4 text-muted opacity-60 shrink-0"></i>
+        </button>
+
+        <div id="adminSystemGroups" class="space-y-4">
+          ${renderGroup('ตั้งค่าภาคเรียน', termRows)}
+          ${renderGroup('ซิงก์และนำเข้าข้อมูล', syncRows)}
+          ${renderGroup('ดูแลระบบและสิ้นปีการศึกษา', maintRows)}
+        </div>
+
+        <p id="adminSystemEmpty" class="hidden text-center text-muted py-6 soft-card">ไม่พบเมนูที่ตรงกับคำค้นหานี้</p>
+      </div>
+    `;
+    if (this.adminSystemSearch) this.filterAdminSystemRows(this.adminSystemSearch);
+  },
+
+  openStudentSyncSheet() {
+    const sum = this.syncMeta?.summary || {};
+    const syncModeLbl = this.syncMeta?.lastStudentSyncMode === 'auto' ? 'ซิงก์อัตโนมัติ' : 'ซิงก์ด้วยมือ';
+    const lastAt = this.syncMeta?.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : (this.syncMeta?.lastStudentSyncAt ? formatTimestamp(this.syncMeta.lastStudentSyncAt) : 'ยังไม่เคยซิงก์');
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-ink truncate">รายชื่อนักเรียน (StudentData)</h3>
+          <p class="text-xs text-muted">รูปถ่าย, ยาประจำตัว, น้ำหนักตัว และการจัดหอนอน</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2 tnums">
+          <div class="flex items-center justify-between">
+            <span class="text-muted">ซิงก์ล่าสุด (${syncModeLbl})</span>
+            <b class="text-ink">${esc(lastAt)}</b>
+          </div>
+          <div class="flex items-center justify-between">
+            <span class="text-muted">นักเรียนทั้งหมดในระบบ</span>
+            <b class="text-sm text-[#203A3C]">${sum.total || 0} คน</b>
+          </div>
+          <div class="grid grid-cols-4 gap-1.5 pt-1 text-center">
+            ${DORMS.map(dm => `
+              <div class="bg-white rounded-xl py-1.5 px-1 border border-line/60">
+                <span class="inline-flex items-center gap-1 text-[10px] font-bold" style="color:${dm.main};"><span class="w-1.5 h-1.5 rounded-full" style="background:${dm.main};"></span>${dm.short}</span>
+                <p class="font-bold text-xs text-ink">${sum[dm.id] || 0}</p>
+              </div>
+            `).join('')}
+            <div class="bg-white rounded-xl py-1.5 px-1 border border-line/60"><span class="text-[10px] font-bold text-muted">ไป-กลับ</span><p class="font-bold text-xs text-ink">${sum.day || 0}</p></div>
+            <div class="bg-white rounded-xl py-1.5 px-1 border border-line/60"><span class="text-[10px] font-bold text-muted">บ้าน</span><p class="font-bold text-xs text-ink">${sum.homeschool || 0}</p></div>
+          </div>
+        </div>
+        <p class="text-muted leading-relaxed px-1">ปกติระบบซิงก์อัตโนมัติทุก 3–5 นาที กดปุ่มด้านล่างเมื่อแก้ไขชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันทีค่ะ</p>
+      </div>
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="APP.closeSheet(true);APP.saveBridgeSettingsAndSyncStudents();" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">อัปเดตรายชื่อนักเรียนเดี๋ยวนี้</button>
+      </div>
+    `, false, false, false);
+  },
+
+  openInfirmarySyncSheet() {
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-ink truncate">ประวัติเรือนพยาบาล & สถิติรายเดือน</h3>
+          <p class="text-xs text-muted">ใช้ซ่อมแซมกรณีข้อมูลในแอปกับชีตไม่ตรงกัน</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+        <button type="button" onclick="APP.closeSheet(true);APP.syncInfirmaryByMode('today');" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm">ดึงข้อมูลเรือนพยาบาลเฉพาะวันนี้</button>
+
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
+          <p class="font-bold text-ink">ดึงข้อมูลเจาะจงช่วงวันที่</p>
+          <div class="grid grid-cols-2 gap-2">
+            <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-10 bg-white rounded-xl px-2.5 font-semibold outline-none" />
+            <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-10 bg-white rounded-xl px-2.5 font-semibold outline-none" />
+          </div>
+          <button type="button" onclick="APP.closeSheet(true);APP.syncInfirmaryByMode('range');" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-white border border-line font-bold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
+          <p class="font-bold text-ink">คำนวณสรุปกราฟสถิติรายเดือนใหม่ทั้งหมด</p>
+          <p class="text-muted leading-snug">กดเมื่อพบว่าตัวเลขบนกราฟไม่ตรงกับจำนวนเคสจริง (ช่วยลดโควตา Firebase Reads ได้ถึง 95%)</p>
+          <button type="button" onclick="APP.closeSheet(true);APP.rebuildMonthlyStatsAction();" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold">คำนวณสถิติรายเดือนใหม่</button>
+        </div>
+
+        <details class="p-3 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2">
+          <summary class="font-bold text-amber-950 cursor-pointer">นำเข้าประวัติเรือนพยาบาลย้อนหลังทั้งหมด (เฉพาะติดตั้งครั้งแรก)</summary>
+          <p class="text-amber-900/85 leading-snug pt-1">อ่านทุกแถวจากชีตมาใส่ในระบบ ใช้เฉพาะตอนติดตั้งระบบใหม่หรือหลังล้างฐานข้อมูล</p>
+          <button type="button" onclick="APP.closeSheet(true);APP.syncInfirmaryByMode('all');" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold">ยืนยันนำเข้าประวัติทั้งหมด</button>
+        </details>
+      </div>
+    `, false, false, false);
+  },
+
+  openExcelImportLauncherSheet() {
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-ink truncate">นำเข้าประวัติเช็คชื่อ Excel (.xlsx)</h3>
+          <p class="text-xs text-muted">ตรวจสอบข้อมูลผิดปกติและแกะโน้ตรายคนก่อนบันทึก</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-1.5 text-ink leading-relaxed">
+          <p class="font-bold text-[#203A3C]">แท็บที่รองรับ (ครบทั้ง 5 แท็บ):</p>
+          <p>• <code>เช็คชื่อรายวัน</code> · <code>ยืนยันแต่ละขั้น</code> · <code>ป้อมยาม</code> · <code>ผู้มารับ</code></p>
+          <p>• <code>dormlog</code> (แกะโน้ตทั่วไป + รายการป่วยรายคน 4 ชั้น + ยุบรวมชื่อซ้ำอัตโนมัติ)</p>
+        </div>
+        <label class="w-full h-12 rounded-2xl bg-[#203A3C] text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition ${this.syncBusy?'opacity-50 pointer-events-none':''}">
+          <i data-lucide="file-up" class="w-4 h-4 text-[#CDE59F]"></i>
+          <span>เลือกไฟล์ Excel (.xlsx / .xls)</span>
+          <input type="file" accept=".xlsx,.xls" onchange="APP.closeSheet(true);APP.handleAttendanceExcelFile(this.files[0]);this.value='';" class="hidden" />
+        </label>
+      </div>
+      <div class="sheet-safe-pb"></div>
+    `, false, false, false);
+  },
+
+  openBridgeAndBackupSheet() {
+    const cfg = this.getCfg();
+    const isConnected = Boolean((cfg.gasBridgeUrl || '').trim());
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-ink truncate">เชื่อมต่อ GAS Bridge & สำรองตั้งค่า</h3>
+          <p class="text-xs text-muted">จัดการสะพานเชื่อม Google Sheets และไฟล์สำรอง JSON</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs sheet-safe-pb">
+        <div class="flex items-center justify-between gap-2 p-3 rounded-2xl bg-[#F2F7FD]">
+          <span class="inline-flex items-center gap-1.5 font-bold ${isConnected ? 'text-emerald-800' : 'text-amber-800'}">
+            <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+            ${isConnected ? 'เชื่อมต่อ Google Sheets ปกติ' : 'ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต'}
+          </span>
+          <button type="button" onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="px-3 py-1.5 rounded-xl bg-white border border-line font-bold text-ink">ทดสอบเชื่อมต่อ</button>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2.5">
+          <p class="font-bold text-ink">ตั้งค่าลิงก์เชื่อมชีต (เปลี่ยนเฉพาะตอนโอนบัญชี)</p>
+          <div><label class="text-muted block mb-1">GAS Web App URL</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+          <div><label class="text-muted block mb-1">Bridge Secret</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
+          <button type="button" onclick="APP.saveBridgeConnectionOnly()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-[#203A3C] text-white font-bold">บันทึกลิงก์และทดสอบการเชื่อมต่อ</button>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-[#F2F7FD] space-y-2">
+          <p class="font-bold text-ink">สำรอง / กู้คืนการตั้งค่าและตารางเวร (.json)</p>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" onclick="APP.exportConfigBackupJson()" class="h-10 rounded-xl bg-white border border-line text-ink font-bold flex items-center justify-center gap-1.5"><i data-lucide="download" class="w-3.5 h-3.5 text-[#3F8897]"></i> สำรอง (.json)</button>
+            <label class="h-10 rounded-xl bg-white border border-line text-ink font-bold flex items-center justify-center gap-1.5 cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5 text-[#3F8897]"></i> กู้คืน (.json)<input type="file" accept=".json" onchange="APP.restoreConfigBackupJson(this.files[0]);this.value='';" class="hidden" /></label>
+          </div>
+        </div>
+      </div>
+    `, false, false, false);
+  },
+
+  openDangerToolsSheet() {
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="font-bold text-base text-rose-700 truncate">รีเซตข้อมูลและปิดปีการศึกษา</h3>
+          <p class="text-xs text-muted">โซนงานเสี่ยง — มีขั้นตอนพิมพ์คำยืนยันก่อนดำเนินการ</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 space-y-2.5 text-xs sheet-safe-pb">
+        <div class="soft-card border border-rose-200/80 overflow-hidden divide-y divide-rose-100">
+          <button type="button" onclick="APP.openCustomResetSheet()" class="w-full px-4 py-3.5 bg-white flex items-center justify-between gap-3 text-left active:bg-rose-50/60 transition">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0"><i data-lucide="rotate-ccw" class="w-4 h-4"></i></span>
+              <div class="min-w-0">
+                <p class="font-bold text-sm text-rose-700">รีเซตข้อมูลแบบคัสตอม (Custom Reset)</p>
+                <p class="text-[11px] text-muted mt-0.5">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะหมวดที่ต้องการ</p>
+              </div>
+            </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-rose-400 shrink-0"></i>
+          </button>
+          <button type="button" onclick="APP.openYearEndArchiveSheet()" class="w-full px-4 py-3.5 bg-white flex items-center justify-between gap-3 text-left active:bg-rose-50/60 transition">
+            <div class="flex items-center gap-3 min-w-0">
+              <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0"><i data-lucide="archive" class="w-4 h-4"></i></span>
+              <div class="min-w-0">
+                <p class="font-bold text-sm text-rose-700">ปิดปีการศึกษา (Year-End Archive)</p>
+                <p class="text-[11px] text-muted mt-0.5">ล้างข้อมูลรายวันปีเก่า โดยคงกราฟและชีตหลักไว้ครบ 100%</p>
+              </div>
+            </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-rose-400 shrink-0"></i>
+          </button>
+        </div>
+      </div>
+    `, false, false, false);
   },
 
   openAdminSettingSheet(sec) {
@@ -732,31 +981,150 @@ export const AdminRoleMethods = {
     }
   },
 
+  openAdminRosterOverflowSheet() {
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="font-bold text-base text-ink">เครื่องมือจัดการตารางเวร</h3>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 text-xs sheet-safe-pb">
+        <div class="soft-card border border-line/70 overflow-hidden divide-y divide-line/60">
+          ${this.renderAdminSystemRow({ icon: 'calendar-plus', title: 'สร้างรอบเวรทั้งภาคเรียน', sub: 'คำนวณรอบขึ้น–ลงเวรอัตโนมัติตลอดเทอม', onClick: "APP.openAdminRosterToolsSheet('generate')" })}
+          ${this.renderAdminSystemRow({ icon: 'clock', title: 'ทดสอบวันอาทิตย์เปลี่ยนเวร', sub: 'จำลองเวลาก่อน–หลังตัดรอบรับเข้าส่งออก', onClick: "APP.openAdminRosterToolsSheet('simulate')" })}
+          ${this.renderAdminSystemRow({ icon: 'bed-double', title: 'มอบหมายครูนอนหอแทน', sub: 'เปิดสิทธิ์หอนอนชั่วคราว หมดอายุอัตโนมัติ', onClick: 'APP.openSubDormSheet()' })}
+        </div>
+      </div>
+    `, false, false, false);
+  },
+
   renderAdminRoster(root) {
     const rd = this.rosterDraft || createDefaultRoster();
     const today = todayISO();
     const nextShift = (rd.schedule || []).find(sc => sc.start >= today && sc.start <= addDaysISO(today, 3));
     const expiringSub = (rd.substitutions || []).find(s => s.active !== false && s.endDate >= today && s.endDate <= addDaysISO(today, 2));
+    const sub = (this.rosterSubTab === 'manage' || this.rosterSubTab === 'dorm') ? 'manage' : (this.rosterSubTab === 'daily9' ? 'daily9' : 'calendar');
 
     root.innerHTML = `
-      <div class="space-y-4 text-xs">
+      <div class="space-y-3.5 text-xs">
         ${(nextShift || expiringSub) ? `
-          <section class="soft-card plp-elevated p-3 bg-amber-50/90 text-amber-950 space-y-1">
+          <section class="soft-card p-3 bg-amber-50/90 border border-amber-200/70 text-amber-950 space-y-1">
             ${nextShift ? `<p class="font-bold">แจ้งเตือนล่วงหน้า: เปลี่ยนเวรเป็น ${esc(nextShift.teamNo)} วันที่ ${formatThaiDate(nextShift.start)}</p>` : ''}
             ${expiringSub ? `<p class="font-semibold">สิทธิ์นอนหอแทน ${esc(expiringSub.subName)} จะหมดอายุ ${formatThaiDate(expiringSub.endDate)}</p>` : ''}
           </section>
         ` : ''}
 
-        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-          <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='calendar'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ปฏิทินรวม</button>
-          <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl transition ${this.rosterSubTab==='manage'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">จัดการเวร</button>
+        <div class="flex items-center gap-2">
+          <div class="flex-1 bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-3 gap-1">
+            <button type="button" onclick="APP.rosterSubTab='calendar';APP.render();" class="py-2 rounded-xl transition ${sub==='calendar'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ปฏิทิน</button>
+            <button type="button" onclick="APP.rosterSubTab='manage';APP.render();" class="py-2 rounded-xl transition ${sub==='manage'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">เวรหอนอน</button>
+            <button type="button" onclick="APP.rosterSubTab='daily9';APP.render();" class="py-2 rounded-xl transition ${sub==='daily9'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">เวร 9 ชุด</button>
+          </div>
+          <button type="button" onclick="APP.openAdminRosterOverflowSheet()" class="w-10 h-10 rounded-2xl bg-white text-ink flex items-center justify-center shrink-0 active:scale-95 transition" title="เครื่องมือตารางเวร">
+            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
+          </button>
         </div>
+
         <div id="adminRosterMount"></div>
       </div>
     `;
     const mnt = document.getElementById('adminRosterMount');
-    if (this.rosterSubTab === 'calendar') this.renderAdminCalendarView(mnt);
+    if (sub === 'calendar') this.renderAdminCalendarView(mnt);
+    else if (sub === 'daily9') this.renderAdminDailyDutyInline(mnt);
     else this.renderAdminRosterManage(mnt);
+  },
+
+  ensureDailyDutyDraftReady() {
+    if (!this.dailyDutyDraft) {
+      const base = this.rosterDraft?.dailyDuty || this.roster?.dailyDuty || createDefaultDailyDutyRoster();
+      this.dailyDutyDraft = JSON.parse(JSON.stringify(base));
+    }
+    if (!this.dailyDutyDraft.teams) this.dailyDutyDraft.teams = createDefaultDailyDutyRoster().teams;
+    if (!this.dailyDutyDraft.overrides) this.dailyDutyDraft.overrides = {};
+    for (let i = 1; i <= 9; i++) {
+      if (!Array.isArray(this.dailyDutyDraft.teams[String(i)]) || !this.dailyDutyDraft.teams[String(i)].length) {
+        this.dailyDutyDraft.teams[String(i)] = [{ name: '', particle: 'ค่ะ' }];
+      }
+    }
+    return this.dailyDutyDraft;
+  },
+
+  renderAdminDailyDutyInline(root) {
+    const d = this.ensureDailyDutyDraftReady();
+    const tStr = String(this.dailyDutyEditTab || '1');
+    const members = d.teams[tStr] || [];
+    const previewToday = resolveDailyDutyTeam({ dailyDuty: d }, todayISO(), nowHHMM(), this.getCfg());
+    const overrides = Object.entries(d.overrides || {}).sort((a, b) => a[0].localeCompare(b[0]));
+
+    root.innerHTML = `
+      <div class="space-y-3.5 text-xs">
+        <section class="soft-card p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <p class="font-bold text-sm text-ink">วงรอบเวรประจำวัน 9 ชุด (วน 1→9)</p>
+              <p class="text-[11px] text-muted tnums">กลางวัน ${esc(previewToday.startTime)}–${esc(previewToday.endTime)} น. ต่อเนื่องไม่เว้นวันหยุด</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[11px] shrink-0 tnums">วันนี้ ${esc(previewToday.teamLabel)}</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <div>
+              <label class="text-[11px] text-muted block mb-1">วันที่ตั้งต้น</label>
+              <input type="date" value="${esc(d.anchorDate)}" onchange="APP.dailyDutyDraft.anchorDate=this.value;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-bold outline-none" />
+            </div>
+            <div>
+              <label class="text-[11px] text-muted block mb-1">ชุดเวรของวันนั้น</label>
+              <select onchange="APP.dailyDutyDraft.anchorTeam=parseInt(this.value,10)||1;APP.render();" class="w-full h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-bold outline-none">
+                ${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}" ${Number(d.anchorTeam)===n?'selected':''}>ชุดที่ ${n}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <section class="soft-card p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <p class="font-bold text-sm text-ink">รายชื่อครูเวรแต่ละชุด</p>
+            <button type="button" onclick="APP.dailyDutyDraft.teams['${tStr}'].push({name:'',particle:'ค่ะ'});APP.render();" class="px-3 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[11px]">+ เพิ่มคน</button>
+          </div>
+          <div class="grid grid-cols-9 gap-1">
+            ${[1,2,3,4,5,6,7,8,9].map(n => {
+              const on = String(n) === tStr;
+              const cnt = (d.teams[String(n)] || []).filter(m => m.name?.trim()).length;
+              return `<button type="button" onclick="APP.dailyDutyEditTab='${n}';APP.render();" class="py-1.5 rounded-xl text-center transition ${on ? 'bg-[#203A3C] text-white font-bold' : 'bg-[#EBF1F6] text-ink font-semibold'}"><span class="block text-xs tnums">${n}</span><span class="block text-[9.5px] opacity-75 tnums">${cnt}</span></button>`;
+            }).join('')}
+          </div>
+          <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
+            <p class="font-bold text-ink">สมาชิกชุดที่ ${tStr}</p>
+            ${members.map((m, idx) => `
+              <div class="flex gap-1.5">
+                <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateDailyDutyMember('${tStr}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx + 1}" class="flex-1 h-9 bg-white rounded-xl px-2.5 text-sm outline-none" />
+                <select onchange="APP.updateDailyDutyMember('${tStr}',${idx},'particle',this.value)" class="h-9 bg-white rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                ${members.length > 1 ? `<button type="button" onclick="APP.dailyDutyDraft.teams['${tStr}'].splice(${idx},1);APP.render();" class="w-8 h-9 rounded-xl bg-white text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
+              </div>
+            `).join('')}
+          </div>
+        </section>
+
+        <section class="soft-card p-4 space-y-2.5">
+          <p class="font-bold text-sm text-ink">สลับชุดเวรเฉพาะวัน (กรณีพิเศษ)</p>
+          <div class="flex gap-1.5">
+            <input id="ddInlineOverrideDate" type="date" value="${todayISO()}" class="flex-1 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold outline-none" />
+            <select id="ddInlineOverrideTeam" class="h-9 bg-[#F2F7FD] rounded-xl px-2 font-bold outline-none">${[1,2,3,4,5,6,7,8,9].map(n => `<option value="${n}">ชุด ${n}</option>`).join('')}</select>
+            <button type="button" onclick="const dt=document.getElementById('ddInlineOverrideDate')?.value;const tm=parseInt(document.getElementById('ddInlineOverrideTeam')?.value,10);if(dt&&!isNaN(tm)){APP.dailyDutyDraft.overrides[dt]=tm;APP.render();}" class="px-3 h-9 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-bold">เพิ่ม</button>
+          </div>
+          ${overrides.length ? `
+            <div class="divide-y divide-line/60 rounded-2xl bg-[#F2F7FD] overflow-hidden">
+              ${overrides.map(([dt, tm]) => `
+                <div class="flex items-center justify-between px-3 py-2.5">
+                  <span class="font-semibold text-ink tnums">${formatThaiDate(dt)} → <b>ชุดที่ ${tm}</b></span>
+                  <button type="button" onclick="delete APP.dailyDutyDraft.overrides['${dt}'];APP.render();" class="text-rose-600 font-bold">ลบ</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : '<p class="text-[11px] text-muted">ยังไม่มีรายการสลับชุดเฉพาะวัน</p>'}
+        </section>
+
+        <button type="button" onclick="APP.saveDailyDutyRoster(this)" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-sm active:scale-[0.98] transition">บันทึกเวรประจำวัน 9 ชุด</button>
+      </div>
+    `;
   },
 
   renderAdminCalendarView(root) {
@@ -1045,6 +1413,7 @@ export const AdminRoleMethods = {
       await FB.logAudit(`บันทึกตารางเวรประจำวัน 9 ชุด (ตั้งต้น ${formatThaiDate(this.dailyDutyDraft.anchorDate)} = ชุดที่ ${this.dailyDutyDraft.anchorTeam})`);
       this.closeSheet(true);
       this.toast('บันทึกเวรประจำวัน 9 ชุดเรียบร้อยแล้วค่ะ', 'success');
+      this.render();
     };
     if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังบันทึก...');
     else await run();
@@ -1059,46 +1428,37 @@ export const AdminRoleMethods = {
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="APP.openAdminRosterToolsSheet('generate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-            <i data-lucide="calendar-plus" class="w-3.5 h-3.5 text-[#3F8897]"></i> สร้างรอบเวรทั้งเทอม
-          </button>
-          <button type="button" onclick="APP.openAdminRosterToolsSheet('simulate')" class="h-10 rounded-2xl bg-white text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-            <i data-lucide="clock" class="w-3.5 h-3.5 text-amber-600"></i> ทดสอบเปลี่ยนเวร
-          </button>
-        </div>
-          <button type="button" onclick="APP.openDailyDutyRosterSheet()" class="w-full h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-2 active:scale-[0.98] transition">
-          <i data-lucide="shield-check" class="w-4 h-4 text-[#CDE59F]"></i> จัดการเวรประจำวัน 9 ชุด (วนต่อเนื่องไม่เว้นวันหยุด)
-        </button>
-
         <section class="soft-card p-4 space-y-3">
-          <div class="flex items-start justify-between gap-2">
+          <div class="flex items-center justify-between gap-2">
             <div>
-              <h2 class="plp-t-card text-ink">ชุดเวรครูหอนอน (ปรับจำนวนชุดและคนได้อิสระ)</h2>
-              <p class="text-muted mt-0.5">พิมพ์ชื่อเพื่อเลือกจากทำเนียบครู (รองรับ 2–6+ ชุด และกี่คนต่อชุดก็ได้)</p>
+              <h2 class="font-bold text-sm text-ink">ชุดเวรครูหอนอน</h2>
+              <p class="text-[11px] text-muted">เลือกหอนอนตามสีประจำหอ แล้วจัดชุดเวรได้อิสระ</p>
             </div>
-            <button type="button" onclick="APP.addRosterTeam('${dm.id}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ เพิ่มชุด</button>
+            <button type="button" onclick="APP.addRosterTeam('${dm.id}')" class="shrink-0 px-3 py-1.5 rounded-full bg-[#203A3C] text-white font-bold text-[11px]">+ เพิ่มชุด</button>
           </div>
 
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-            ${DORMS.map(d => `<button type="button" onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-full font-semibold border" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
+          <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+            ${DORMS.map(d => `<button type="button" onclick="APP.rosterDormId='${d.id}';APP.render();" class="shrink-0 px-3 py-1.5 rounded-full font-bold text-[11.5px] border transition" style="${d.id===dm.id?`background:${d.main};color:#fff;border-color:transparent;`:`background:#fff;color:${d.main};border-color:${d.border};`}">${d.short}</button>`).join('')}
           </div>
 
           <div class="space-y-2.5">
             ${teamKeys.map(tKey => `
               <div class="p-3 rounded-2xl border space-y-2" style="background:${dm.soft};border-color:${dm.border};">
                 <div class="flex items-center justify-between gap-2">
-                  <p class="font-display font-bold" style="color:${dm.main};">หอ${dm.full} · ${esc(tKey)} (${(dormTeams[tKey]||[]).length} คน)</p>
+                  <p class="font-bold text-xs flex items-center gap-1.5" style="color:${dm.main};">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background:${dm.main};"></span>
+                    หอ${dm.full} · ${esc(tKey)} (${(dormTeams[tKey]||[]).length} คน)
+                  </p>
                   <div class="flex items-center gap-1">
-                    <button type="button" onclick="APP.addTeamMemberSlot('${dm.id}','${esc(tKey)}')" class="px-2 py-1 rounded-lg bg-white border border-line font-semibold text-ink">+ คน</button>
+                    <button type="button" onclick="APP.addTeamMemberSlot('${dm.id}','${esc(tKey)}')" class="px-2.5 py-1 rounded-lg bg-white border border-line/80 font-bold text-[11px] text-ink">+ คน</button>
                     ${teamKeys.length > 1 ? `<button type="button" onclick="APP.removeRosterTeam('${dm.id}','${esc(tKey)}')" class="w-7 h-7 rounded-lg bg-white border border-rose-200 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>` : ''}
                   </div>
                 </div>
                 ${(dormTeams[tKey] || []).map((m, idx) => `
                   <div class="flex gap-1.5">
-                    <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx+1}" class="flex-1 h-9 bg-white border border-line rounded-xl px-2.5 text-sm outline-none" />
-                    <select onchange="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'particle',this.value)" class="h-9 bg-white border border-line rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
-                    ${(dormTeams[tKey]||[]).length > 1 ? `<button type="button" onclick="APP.removeTeamMemberSlot('${dm.id}','${esc(tKey)}',${idx})" class="w-8 h-9 rounded-xl bg-white border border-line text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
+                    <input type="text" list="staffNameDatalist" value="${esc(m.name)}" oninput="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'name',this.value)" placeholder="ชื่อครูคนที่ ${idx+1}" class="flex-1 h-9 bg-white border border-line/80 rounded-xl px-2.5 text-sm outline-none" />
+                    <select onchange="APP.updateTeamMember('${dm.id}','${esc(tKey)}',${idx},'particle',this.value)" class="h-9 bg-white border border-line/80 rounded-xl px-2 font-semibold outline-none"><option value="ค่ะ" ${m.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${m.particle==='ครับ'?'selected':''}>ครับ</option></select>
+                    ${(dormTeams[tKey]||[]).length > 1 ? `<button type="button" onclick="APP.removeTeamMemberSlot('${dm.id}','${esc(tKey)}',${idx})" class="w-8 h-9 rounded-xl bg-white border border-line/80 text-muted hover:text-rose-600 flex items-center justify-center">×</button>` : ''}
                   </div>
                 `).join('')}
               </div>
@@ -1106,46 +1466,45 @@ export const AdminRoleMethods = {
           </div>
         </section>
 
-        <section class="soft-card p-4 bg-purple-50/70 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h2 class="plp-t-card text-purple-950 tnums">ครูนอนหอแทน (${activeSubs.length})</h2>
-              <p class="text-purple-900/80">เปิดสิทธิ์ชั่วคราวให้ครูที่มาอยู่หอแทน หมดอายุอัตโนมัติเมื่อครบกำหนด</p>
-            </div>
-            <button type="button" onclick="APP.openSubDormSheet()" class="shrink-0 px-3 py-1.5 rounded-xl bg-purple-700 text-white font-semibold">+ นอนหอแทน</button>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between px-2">
+            <p class="text-[11.5px] font-bold text-muted tnums">ครูนอนหอแทน (${activeSubs.length})</p>
+            <button type="button" onclick="APP.openSubDormSheet()" class="text-[11.5px] font-bold text-[#3F8897]">+ นอนหอแทน</button>
           </div>
-          <div class="space-y-1.5">
-            ${activeSubs.map(s => `
-              <div class="p-3 rounded-2xl bg-white flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <p class="font-bold text-ink truncate">${esc(s.subName)} → หอ${getDorm(s.dormId).short}</p>
-                  <p class="text-muted tnums">${formatThaiDate(s.startDate)} – ${formatThaiDate(s.endDate)} ${s.replacingName ? `· แทน ${esc(s.replacingName)}` : ''}</p>
+          <section class="soft-card overflow-hidden divide-y divide-line/60">
+            ${activeSubs.map(s => {
+              const sdm = getDorm(s.dormId);
+              return `
+                <div class="px-4 py-3 flex items-center justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="font-semibold text-sm text-ink truncate flex items-center gap-1.5">
+                      <span class="w-2 h-2 rounded-full shrink-0" style="background:${sdm.main};"></span>
+                      ${esc(s.subName)} → หอ${sdm.short}
+                    </p>
+                    <p class="text-[11px] text-muted tnums mt-0.5">${formatThaiDate(s.startDate)} – ${formatThaiDate(s.endDate)} ${s.replacingName ? `· แทน ${esc(s.replacingName)}` : ''}</p>
+                  </div>
+                  <button type="button" onclick="APP.revokeSubDorm('${esc(s.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[11px]">ยกเลิก</button>
                 </div>
-                <button type="button" onclick="APP.revokeSubDorm('${esc(s.id)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-semibold">ยกเลิก</button>
-              </div>
-            `).join('') || '<p class="text-center text-purple-900/70 py-2">ยังไม่มีรายการครูนอนหอแทนในช่วงนี้</p>'}
-          </div>
-        </section>
+              `;
+            }).join('') || '<p class="text-center text-muted py-4">ยังไม่มีรายการครูนอนหอแทนในช่วงนี้</p>'}
+          </section>
+        </div>
 
-        <section class="soft-card p-4 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="plp-t-card text-ink tnums">แก้ไขตารางเวรที่สร้างแล้ว (${(rd.schedule || []).length} รอบ)</h3>
-              <p class="text-muted">แก้ช่วงวันที่ สลับชุดเวร หรือเพิ่ม/ลบรอบเฉพาะกิจได้ทันที</p>
-            </div>
-            <button type="button" onclick="APP.addOneRosterRow()" class="shrink-0 px-3 py-1.5 rounded-xl bg-[#EBF1F6] font-semibold text-ink">+ เพิ่มรอบ</button>
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between px-2">
+            <p class="text-[11.5px] font-bold text-muted tnums">รอบเวรภาคเรียนนี้ (${(rd.schedule || []).length} รอบ)</p>
+            <button type="button" onclick="APP.addOneRosterRow()" class="text-[11.5px] font-bold text-[#3F8897]">+ เพิ่มรอบ</button>
           </div>
-
-          <div class="space-y-2.5">
+          <section class="soft-card p-3.5 space-y-2">
             ${(rd.schedule || []).map((sc, idx) => `
               <div class="p-3 rounded-2xl bg-[#F2F7FD] space-y-2">
                 <div class="flex items-center justify-between gap-2">
-                  <span class="font-display font-bold text-ink tnums">รอบที่ ${idx + 1}</span>
+                  <span class="font-bold text-ink tnums">รอบที่ ${idx + 1}</span>
                   <div class="flex items-center gap-1.5">
                     <select onchange="APP.rosterDraft.schedule[${idx}].teamNo=this.value;APP.markRosterDirty();" class="bg-white rounded-xl px-2.5 py-1 font-bold text-ink outline-none">
                       ${[...new Set([...teamKeys, sc.teamNo])].map(t => `<option value="${esc(t)}" ${sc.teamNo === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
                     </select>
-                    <button type="button" onclick="APP.removeRosterRow(${idx})" class="w-8 h-8 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+                    <button type="button" onclick="APP.removeRosterRow(${idx})" class="w-8 h-8 rounded-xl bg-white text-rose-600 flex items-center justify-center"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
                   </div>
                 </div>
                 <div class="flex items-center gap-1.5">
@@ -1155,13 +1514,12 @@ export const AdminRoleMethods = {
                   <span class="text-muted shrink-0">เช้า</span>
                 </div>
               </div>
-            `).join('') || '<p class="text-center text-muted py-4">ยังไม่มีรอบเวร</p>'}
-          </div>
-        </section>
+            `).join('') || '<p class="text-center text-muted py-3">ยังไม่มีรอบเวร (แตะเมนู ⋯ เพื่อสร้างทั้งเทอม)</p>'}
+          </section>
+        </div>
       </div>
     `;
   },
-
 
   openApproveRequestSheet(reqId) {
     const req = this.profileRequests.find(r => r.id === reqId);
@@ -1369,12 +1727,12 @@ export const AdminRoleMethods = {
       }
       if (rid === 'duty') {
         const dLbl = u.dailyDutyTeam ? `เวรชุด ${esc(u.dailyDutyTeam)}` : rm.label;
-        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-orange-50 text-orange-800">${dLbl}</span>`;
+        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-[#E6F1F4] text-[#203A3C]">${dLbl}</span>`;
       }
       if (rid === 'homeroom' && u.className) {
-        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-teal-50 text-teal-800">ปจช. ${esc(u.className)}</span>`;
+        return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-[#E6F1F4] text-[#3F8897]">ปจช. ${esc(u.className)}</span>`;
       }
-      return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-brand-soft text-brand">${rm.label}</span>`;
+      return `<span class="px-2 py-0.5 rounded-lg font-semibold text-[11px] bg-[#EBF1F6] text-ink/85">${rm.label}</span>`;
     }).join(' ');
 
     const subActive = !isNoEmail && isSubDormActive(u.subDorm) ? u.subDorm : null;
@@ -1606,199 +1964,43 @@ export const AdminRoleMethods = {
     }
   },
 
-  renderAdminUsers(root) {
-    if (this.usersSubTab === 'sync') {
-      const cfg = this.getCfg();
-      const sum = this.syncMeta?.summary || {};
-      const syncModeLbl = this.syncMeta?.lastStudentSyncMode === 'auto' ? 'ซิงก์อัตโนมัติ' : 'ซิงก์ด้วยมือ';
-      const isConnected = Boolean((cfg.gasBridgeUrl || '').trim());
-      const z = this.syncZonesOpen || {};
-
-      root.innerHTML = `
-        <div class="space-y-4 text-xs">
-          <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-            <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ตำแหน่ง & บุคลากร (${this.staffList.length + (this.staffDirectory?.noEmailStaff || []).length})</button>
-            <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ซิงก์ชีต & ดูแลระบบ</button>
-          </div>
-
-          <section class="soft-card p-4 space-y-3">
-            <div class="flex items-start justify-between gap-2">
-              <div>
-                <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-bold text-[11px] ${isConnected ? 'bg-emerald-50 text-emerald-800 border border-emerald-200' : 'bg-amber-50 text-amber-900 border border-amber-200'}">
-                  <span class="w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
-                  ${isConnected ? 'เชื่อมต่อ Google Sheets ปกติ ✓' : 'ยังไม่ได้ตั้งค่าลิงก์เชื่อมชีต'}
-                </span>
-                <p class="text-muted mt-1.5 leading-relaxed">หากมีข้อสงสัยหรือต้องส่งมอบงานให้แอดมินคนใหม่ กดเปิดคู่มือฉบับเต็มด้านล่างได้ทันทีค่ะ</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 gap-2">
-              <button onclick="APP.openAdminManualSheet()" class="h-11 rounded-2xl bg-sky-700 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-                <i data-lucide="book-open-check" class="w-4 h-4"></i> คู่มือดูแลระบบ (PDF)
-              </button>
-              <button onclick="APP.testGasBridge()" ${this.syncBusy?'disabled':''} class="h-11 rounded-2xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-                <i data-lucide="activity" class="w-4 h-4 text-emerald-700"></i> ทดสอบเชื่อมต่อชีต
-              </button>
-            </div>
-            <div class="grid grid-cols-2 gap-2">
-              <button type="button" onclick="APP.exportConfigBackupJson()" class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1"><i data-lucide="download" class="w-3.5 h-3.5"></i> สำรองตั้งค่า (.json)</button>
-              <label class="h-9 rounded-xl bg-[#EBF1F6] text-ink font-bold text-xs flex items-center justify-center gap-1 cursor-pointer"><i data-lucide="upload" class="w-3.5 h-3.5"></i> กู้คืน (.json)<input type="file" accept=".json" onchange="APP.restoreConfigBackupJson(this.files[0]);this.value='';" class="hidden" /></label>
-            </div>
-
-            <div class="pt-1 border-t border-line/70">
-              <button type="button" onclick="APP.syncZonesOpen.advanced=!APP.syncZonesOpen.advanced;APP.render();" class="w-full py-1.5 flex items-center justify-between text-muted font-semibold">
-                <span class="flex items-center gap-1.5"><i data-lucide="lock" class="w-3.5 h-3.5"></i> ตั้งค่าการเชื่อมต่อขั้นสูง (ห้ามแก้ถ้าไม่เปลี่ยนบัญชี)</span>
-                <span>${z.advanced || !isConnected ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
-              </button>
-              ${(z.advanced || !isConnected) ? `
-                <div class="mt-2 p-3 rounded-2xl bg-canvas border border-line space-y-2.5">
-                  <p class="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2">คำเตือน: ช่องนี้ใช้เชื่อมเว็บกับ Google Sheets ควรเปลี่ยนเฉพาะเมื่อย้ายไปใช้บัญชี Google ของแอดมินคนใหม่เท่านั้นค่ะ</p>
-                  <div><label class="text-muted block mb-1">ลิงก์เชื่อมชีต (GAS Web App URL)</label><input id="inpBridgeUrl" type="url" value="${esc(cfg.gasBridgeUrl || '')}" placeholder="https://script.google.com/macros/s/.../exec" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
-                  <div><label class="text-muted block mb-1">รหัสลับเชื่อมชีต (Bridge Secret)</label><input id="inpBridgeSecret" type="text" value="${esc(cfg.gasBridgeSecret || 'PLP-BRIDGE-2569')}" class="w-full h-10 bg-white border border-line rounded-xl px-3 text-xs outline-none" /></div>
-                  <button onclick="APP.saveBridgeConnectionOnly()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-brand text-white font-display font-bold text-xs">บันทึกลิงก์และทดสอบการเชื่อมต่อ</button>
-                </div>
-              ` : ''}
-            </div>
-          </section>
-
-          <section class="soft-card p-4 space-y-3.5">
-            <div class="flex items-center gap-2">
-              <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
-              <h2 class="font-display font-bold text-sm text-ink">งานที่ใช้เป็นประจำ / ช่วงเปิดภาคเรียน</h2>
-            </div>
-
-            <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
-              <div>
-                <h3 class="font-display font-bold text-sm text-ink">1. อัปเดตรายชื่อนักเรียน รูปถ่าย ยา และน้ำหนักตัว</h3>
-                <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> มีนักเรียนย้ายเข้า–ออก, เปลี่ยนยาประจำตัว หรือแก้ข้อมูลในชีต <code>StudentData</code> แล้วต้องการให้ขึ้นแอปทันที (ปกติระบบซิงก์อัตโนมัติใน 3–5 นาที)</p>
-              </div>
-              ${this.syncMeta ? `
-                <div class="bg-emerald-50/80 rounded-xl p-2.5 text-emerald-950 space-y-0.5 tnums">
-                  <p class="font-semibold">ล่าสุด (${syncModeLbl}): ${this.syncMeta.lastStudentSyncIso ? formatTimestamp(this.syncMeta.lastStudentSyncIso) : formatTimestamp(this.syncMeta.lastStudentSyncAt)} · รวม ${sum.total||0} คน</p>
-                  <p class="text-[10.5px] text-emerald-900">ช1:${sum.chai1||0} | ช2:${sum.chai2||0} | ช3:${sum.chai3||0} | ช4:${sum.chai4||0} | ญ1:${sum.ying1||0} | ญ2:${sum.ying2||0} | ไป-กลับ:${sum.day||0} | บ้าน:${sum.homeschool||0}</p>
-                </div>
-              ` : ''}
-              <button onclick="APP.saveBridgeSettingsAndSyncStudents()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-display font-bold text-sm active:scale-[0.98] transition">${this.syncBusy?'กำลังอัปเดตข้อมูลนักเรียน...':'อัปเดตรายชื่อนักเรียนเดี๋ยวนี้'}</button>
-            </div>
-
-            <div class="p-3.5 rounded-2xl bg-canvas/80 space-y-2.5">
-              <div>
-                <h3 class="font-display font-bold text-sm text-ink">2. ซิงก์รายชื่อครู ตำแหน่ง และชุดเวร (สองทางอิง staffId)</h3>
-                <p class="text-muted mt-0.5 leading-snug"><b>กดเมื่อ:</b> แก้ไขชื่อครู ตำแหน่ง หรือชุดเวรในชีต <code>StaffData</code> (หากแก้ในหน้าตำแหน่งของเว็บแอป ระบบอัปเดตลงชีตให้อัตโนมัติ)</p>
-              </div>
-              <button onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-indigo-600 text-white font-display font-bold text-xs active:scale-[0.98] transition">ดึงข้อมูลจาก StaffData (ตรวจเทียบก่อนนำเข้า)</button>
-              <button onclick="APP.openMigrateRosterToStaffSheet()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-50 border border-amber-200 font-bold text-amber-950">ย้ายตารางเวรเดิมในแอปลง StaffData (จับคู่ staffId ครั้งเดียว)</button>
-              <button onclick="APP.pushAllStaffToSheetAction()" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-white font-semibold text-ink">ส่งรายชื่อครูและชุดเวรทั้งหมดลง StaffData</button>
-            </div>
-          </section>
-
-          <section class="soft-card p-4 bg-amber-50/50 space-y-3">
-            <button type="button" onclick="APP.syncZonesOpen.repair=!APP.syncZonesOpen.repair;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-                  <h2 class="font-display font-bold text-sm text-amber-950">งานซ่อมแซม / ดึงข้อมูลเฉพาะกิจ</h2>
-                </div>
-                <p class="text-amber-900/80 mt-0.5">ปกติระบบทำให้อัตโนมัติ ใช้โซนนี้เฉพาะเมื่อข้อมูลในแอปกับชีตไม่ตรงกัน</p>
-              </div>
-              <span class="shrink-0 text-amber-800 font-bold">${z.repair ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
-            </button>
-
-            ${z.repair ? `
-              <div class="space-y-3 pt-2 border-t border-amber-200/70">
-                <button onclick="APP.syncInfirmaryByMode('today')" ${this.syncBusy?'disabled':''} class="w-full h-11 rounded-2xl bg-brand text-white font-display font-bold text-xs">ดึงข้อมูลเรือนพยาบาลเฉพาะวันนี้ (เร็ว & ประหยัดสุด)</button>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-semibold text-ink">ดึงข้อมูลเรือนพยาบาลเจาะจงช่วงวันที่</p>
-                  <div class="grid grid-cols-2 gap-2">
-                    <input type="date" value="${this.infirmarySyncStart}" onchange="APP.infirmarySyncStart=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
-                    <input type="date" value="${this.infirmarySyncEnd}" onchange="APP.infirmarySyncEnd=this.value;" class="h-9 bg-canvas rounded-xl px-2 outline-none" />
-                  </div>
-                  <button onclick="APP.syncInfirmaryByMode('range')" ${this.syncBusy?'disabled':''} class="w-full h-9 rounded-xl bg-canvas font-semibold text-ink">ดึงเฉพาะช่วงวันที่เลือก</button>
-                </div>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-semibold text-emerald-950">คำนวณสรุปกราฟสถิติรายเดือนใหม่ทั้งหมด</p>
-                  <p class="text-muted leading-snug">กดเมื่อพบว่าตัวเลขบนกราฟไม่ตรงกับจำนวนเคสจริง (ช่วยลดโควตา Firebase Reads ได้ถึง 95%)</p>
-                  <button onclick="APP.rebuildMonthlyStatsAction()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-emerald-600 text-white font-display font-bold text-xs">สร้าง/อัปเดตสรุปสถิติรายเดือนใหม่</button>
-                </div>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-semibold text-rose-950">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ (แอป ↔ ชีต)</p>
-                  <p class="text-muted leading-snug">เทียบเคสเรือนพยาบาล ทะเบียนในแอป และแท็บ <code>PathogenLogs</code> ในชีต ล้างรายการค้างและซิงก์ให้ตรงกันทั้งหมด (รวมรายการเก่าที่คัดด้วย Gemini)</p>
-                  <button onclick="APP.previewPathogenDataRepair()" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-rose-600 text-white font-display font-bold text-xs">ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อ</button>
-                </div>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-semibold text-indigo-950">นำเข้าประวัติเช็คชื่อจากไฟล์ Excel (.xlsx)</p>
-                  <p class="text-muted leading-snug">รองรับไฟล์สำรอง 5 แท็บ (<code>เช็คชื่อรายวัน</code> · <code>ยืนยันแต่ละขั้น</code> · <code>ป้อมยาม</code> · <code>ผู้มารับ</code> · <code>dormlog</code>) ตรวจจับรหัส/อีเมล เช็คข้อมูลผิดปกติ และแกะโน้ตรายคน 4 ชั้นก่อนนำเข้า</p>
-                  <label class="w-full h-10 rounded-xl bg-indigo-600 text-white font-display font-bold text-xs flex items-center justify-center gap-1.5 cursor-pointer ${this.syncBusy?'opacity-50 pointer-events-none':''}">
-                    <i data-lucide="file-up" class="w-4 h-4"></i> เลือกไฟล์ Excel เช็คชื่อ (.xlsx)
-                    <input type="file" accept=".xlsx,.xls" onchange="APP.handleAttendanceExcelFile(this.files[0]);this.value='';" class="hidden" />
-                  </label>
-                </div>
-              </div>
-            ` : ''}
-          </section>
-
-          <section class="soft-card p-4 bg-rose-50/50 space-y-3">
-            <button type="button" onclick="APP.syncZonesOpen.danger=!APP.syncZonesOpen.danger;APP.render();" class="w-full flex items-center justify-between text-left gap-2">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
-                  <h2 class="font-display font-bold text-sm text-rose-950">งานปีละครั้ง / ปิดปีการศึกษา</h2>
-                </div>
-                <p class="text-rose-900/80 mt-0.5">เครื่องมือจัดการฐานข้อมูลระยะยาว (มีการยืนยัน 2 ขั้นตอนก่อนทำงาน)</p>
-              </div>
-              <span class="shrink-0 text-rose-800 font-bold">${z.danger ? 'ซ่อน ▲' : 'เปิดดู ▼'}</span>
-            </button>
-
-            ${z.danger ? `
-              <div class="space-y-3 pt-2 border-t border-rose-200/70">
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-display font-bold text-sm text-rose-900">0. รีเซตข้อมูลแบบคัสตอม (Custom Reset)</p>
-                  <p class="text-muted leading-snug">เลือกวันที่ หอนอน และติ๊กเลือกล้างเฉพาะรายการที่ต้องการได้อย่างละเอียด</p>
-                  <button type="button" onclick="APP.openCustomResetSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือรีเซตข้อมูลแบบคัสตอม</button>
-                </div>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-display font-bold text-sm text-rose-900">1. ปิดปีการศึกษา & ล้างข้อมูลรายวันปีเก่า (Year-End Archive)</p>
-                  <p class="text-muted leading-snug">ล้างข้อมูลรายวันปีเก่าโดย<b>ยังคงเก็บกราฟสถิติรายเดือน ตารางเช็คชื่อรายเดือน และประวัติฉบับเต็มใน Google Sheets ไว้ครบ 100%</b></p>
-                  <button onclick="APP.openYearEndArchiveSheet()" class="w-full h-11 rounded-2xl bg-rose-600 text-white font-display font-bold text-xs">เปิดเครื่องมือปิดปีการศึกษา</button>
-                </div>
-
-                <div class="p-3 rounded-2xl bg-white space-y-2">
-                  <p class="font-semibold text-amber-950">2. นำเข้าประวัติเรือนพยาบาลย้อนหลังทั้งหมด (ทำครั้งแรกครั้งเดียว)</p>
-                  <p class="text-muted leading-snug">อ่านทุกแถวจากแท็บเดิมและแท็บ App มาใส่ในระบบ (ใช้เฉพาะตอนติดตั้งครั้งแรกหรือหลังล้างข้อมูล)</p>
-                  <button onclick="APP.syncInfirmaryByMode('all')" ${this.syncBusy?'disabled':''} class="w-full h-10 rounded-xl bg-amber-600 text-white font-bold text-xs">ยืนยันนำเข้าประวัติทั้งหมด</button>
-                </div>
-              </div>
-            ` : ''}
-          </section>
+  openAdminStaffOverflowSheet() {
+    this.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <h3 class="font-bold text-base text-ink">จัดการบุคลากรเพิ่มเติม</h3>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+      <div class="p-4 text-xs sheet-safe-pb">
+        <div class="soft-card border border-line/70 overflow-hidden divide-y divide-line/60">
+          ${this.renderAdminSystemRow({ icon: 'list-checks', title: this.batchEditMode ? 'ออกจากโหมดแก้ไขหลายคน' : 'แก้ไขหลายคนพร้อมกัน (Batch Edit)', sub: 'แก้ชื่อ ตำแหน่ง หอ และชุดเวรหลายแถวในหน้าเดียว', onClick: 'APP.closeSheet(true);APP.toggleBatchEditMode();' })}
+          ${this.renderAdminSystemRow({ icon: 'refresh-cw', title: 'ดึงอัปเดตจากชีต StaffData', sub: 'ตรวจเทียบความต่างก่อนนำเข้า (อิง staffId)', onClick: 'APP.closeSheet(true);APP.previewStaffImport();' })}
+          ${this.renderAdminSystemRow({ icon: 'upload-cloud', title: 'ส่งรายชื่อและเวรทั้งหมดลงชีต', sub: 'อัปเดตทุกแถวในแอปกลับลง StaffData', onClick: 'APP.closeSheet(true);APP.pushAllStaffToSheetAction();' })}
+          ${this.renderAdminSystemRow({ icon: 'arrow-up-right', title: 'ย้ายตารางเวรเดิมผูก staffId ลงชีต', sub: 'ดึงเวรหอ & เวร 9 ชุดที่กรอกไว้จับคู่ลงชีตครั้งเดียว', onClick: 'APP.closeSheet(true);APP.openMigrateRosterToStaffSheet();' })}
         </div>
-      `;
-      return;
-    }
+      </div>
+    `, false, false, false);
+  },
 
+  renderAdminUsers(root) {
     const noEmailList = (this.staffDirectory?.noEmailStaff || []).map(x => ({ ...x, _isNoEmail: true }));
     const emailList = this.staffList.map(u => ({ ...u, _isNoEmail: false }));
     const combinedStaff = [...emailList, ...noEmailList];
     const totalStaff = combinedStaff.length;
 
     const roleGroups = [
-      { key: 'exec', label: 'ผู้บริหาร', color: '#3B5B8C', items: combinedStaff.filter(u => userHasRole(u, 'exec')) },
-      { key: 'nurse', label: 'ครูพยาบาล', color: '#256F8A', items: combinedStaff.filter(u => userHasRole(u, 'nurse')) },
+      { key: 'exec', label: 'ผู้บริหาร', color: '#203A3C', items: combinedStaff.filter(u => userHasRole(u, 'exec')) },
+      { key: 'nurse', label: 'ครูพยาบาล', color: '#3F8897', items: combinedStaff.filter(u => userHasRole(u, 'nurse')) },
       ...DORMS.map(dm => ({
         key: `dorm_${dm.id}`,
         label: `ครูหอนอน · หอ${dm.full}`,
         color: dm.main,
         items: combinedStaff.filter(u => (getUserRoles(u).includes('dorm') && u.dormId === dm.id) || (!u._isNoEmail && isSubDormActive(u.subDorm) && u.subDorm.dormId === dm.id))
       })),
-      { key: 'homeroom', label: 'ครูประจำชั้น', color: '#2D6E6B', items: combinedStaff.filter(u => getUserRoles(u).includes('homeroom')) },
-      { key: 'duty_sport', label: 'ครูเวรประจำวัน / ครูกีฬาฯ', color: '#C86A2B', items: combinedStaff.filter(u => getUserRoles(u).includes('duty') || getUserRoles(u).includes('sport')) },
-      { key: 'clerk', label: 'ครูธุรการ', color: '#475569', items: combinedStaff.filter(u => getUserRoles(u).includes('clerk')) },
-      { key: 'admin', label: 'ผู้ดูแลระบบ', color: '#2C3E50', items: combinedStaff.filter(u => getUserRoles(u).includes('admin')) },
-      { key: 'general', label: 'ครูทั่วไป', color: '#347A58', items: combinedStaff.filter(u => getUserRoles(u).includes('general')) }
+      { key: 'homeroom', label: 'ครูประจำชั้น', color: '#3F8897', items: combinedStaff.filter(u => getUserRoles(u).includes('homeroom')) },
+      { key: 'duty_sport', label: 'ครูเวรประจำวัน / ครูกีฬาฯ', color: '#3F8897', items: combinedStaff.filter(u => getUserRoles(u).includes('duty') || getUserRoles(u).includes('sport')) },
+      { key: 'clerk', label: 'ครูธุรการ', color: '#5E7275', items: combinedStaff.filter(u => getUserRoles(u).includes('clerk')) },
+      { key: 'admin', label: 'ผู้ดูแลระบบ', color: '#203A3C', items: combinedStaff.filter(u => getUserRoles(u).includes('admin')) },
+      { key: 'general', label: 'ครูทั่วไป', color: '#5E7275', items: combinedStaff.filter(u => getUserRoles(u).includes('general')) }
     ].filter(g => g.items.length > 0);
 
     const dutyGroups = [
@@ -1813,7 +2015,7 @@ export const AdminRoleMethods = {
       ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({
         key: `wduty_${n}`,
         label: `เวรประจำวัน · ชุดที่ ${n}`,
-        color: '#C86A2B',
+        color: '#3F8897',
         items: combinedStaff.filter(u => String(u.dailyDutyTeam || '').replace(/[^\d]/g, '') === String(n))
       }))
     ].filter(g => g.items.length > 0);
@@ -1822,51 +2024,18 @@ export const AdminRoleMethods = {
 
     root.innerHTML = `
       <div class="space-y-3.5 text-xs">
-        <div class="bg-[#EBF1F6] p-1 rounded-2xl grid grid-cols-2 gap-1">
-          <button type="button" onclick="APP.usersSubTab='staff';APP.render();" class="py-2 rounded-xl font-bold bg-white text-ink shadow-2xs transition">ตำแหน่ง & บุคลากร (${totalStaff})</button>
-          <button type="button" onclick="APP.usersSubTab='sync';APP.render();" class="py-2 rounded-xl font-semibold text-muted transition">ซิงก์ชีต & ดูแลระบบ</button>
-        </div>
-
-        ${this.profileRequests.length ? `
-          <section class="soft-card plp-elevated bg-amber-50 p-4 space-y-2.5">
-            <h2 class="font-display font-bold text-sm text-amber-950 flex items-center gap-1.5">
-              <i data-lucide="bell-ring" class="w-4 h-4 text-amber-700"></i> คำขอแก้ไขข้อมูลรออนุมัติ (${this.profileRequests.length})
-            </h2>
-            ${this.profileRequests.map(req => `
-              <div class="bg-white rounded-2xl p-3 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <p class="font-bold text-sm text-ink truncate">${esc(req.currentName || req.requesterEmail)}</p>
-                  <p class="text-amber-800 truncate">${req.requestType==='SUB_DORM' ? `ขอนอนหอแทน: หอ${getDorm(req.requestedDormId).short} (${formatThaiDate(req.startDate)}–${formatThaiDate(req.endDate)})` : req.requestType==='NEW_ACCESS' ? `ขอสิทธิ์ใหม่: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}` : `ขอแก้เป็น: ${esc(req.requestedName)} · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`}</p>
-                </div>
-                <button onclick="APP.openApproveRequestSheet('${esc(req.id)}')" class="shrink-0 px-3 py-1.5 rounded-xl bg-amber-600 text-white font-semibold">ตรวจสอบ</button>
-              </div>
-            `).join('')}
-          </section>
-        ` : ''}
-
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="APP.openStaffSheet(null)" class="h-11 rounded-2xl bg-[#203A3C] text-white font-bold text-xs">+ เพิ่มบุคลากร</button>
-          <button type="button" onclick="APP.toggleBatchEditMode()" class="h-11 rounded-2xl font-bold text-xs transition ${this.batchEditMode ? 'bg-amber-600 text-white' : 'bg-white text-ink'}">${this.batchEditMode ? 'ออกจากแก้ไขหลายคน' : 'แก้ไขหลายคน (Batch)'}</button>
-        </div>
-
-        <!-- แถบซิงก์ชีตด่วนสำหรับหน้าตำแหน่ง -->
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" onclick="APP.previewStaffImport()" ${this.syncBusy?'disabled':''} class="h-9 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 font-bold text-[11px] flex items-center justify-center gap-1">
-            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> ดึงอัปเดตจากชีต
-          </button>
-          <button type="button" onclick="APP.openMigrateRosterToStaffSheet()" ${this.syncBusy?'disabled':''} class="h-9 rounded-xl bg-amber-50 text-amber-900 border border-amber-200 font-bold text-[11px] flex items-center justify-center gap-1">
-            <i data-lucide="arrow-up-right" class="w-3.5 h-3.5"></i> ย้ายเวรเดิมลงชีต
-          </button>
-        </div>
-
+        <!-- แถบเครื่องมือบรรทัดเดียว: ค้นหา + เพิ่ม + ⋯ -->
         <div class="flex items-center gap-2">
           <div class="plp-search-wrap flex-1">
             <i data-lucide="search" class="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-            <input id="adminStaffSearchInp" type="search" value="${esc(this.staffSearch)}" oninput="const cb=document.getElementById('adminStaffSearchClr');if(cb)cb.classList.toggle('hidden',!this.value);APP.filterStaffDomList(this.value)" placeholder="ค้นหา ID ชื่อครู อีเมล หรือชุดเวร..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-10 text-sm outline-none" />
+            <input id="adminStaffSearchInp" type="search" value="${esc(this.staffSearch)}" oninput="const cb=document.getElementById('adminStaffSearchClr');if(cb)cb.classList.toggle('hidden',!this.value);APP.filterStaffDomList(this.value)" placeholder="ค้นหา ID, ชื่อครู, อีเมล, ชุดเวร..." class="w-full h-11 bg-white rounded-2xl pl-10 pr-9 text-sm outline-none" />
             <button id="adminStaffSearchClr" type="button" aria-label="ล้างคำค้นหา" onclick="const i=document.getElementById('adminStaffSearchInp');if(i){i.value='';i.dispatchEvent(new Event('input'));i.focus();}" class="plp-search-clear ${this.staffSearch ? '' : 'hidden'}">×</button>
           </div>
-          <button onclick="APP.staffViewMode=APP.staffViewMode==='grouped'?'duty':APP.staffViewMode==='duty'?'all':'grouped';APP.render();" class="shrink-0 h-11 px-3 rounded-2xl bg-white font-semibold text-ink">
-            ${this.staffViewMode === 'grouped' ? 'ดูตามเวร' : this.staffViewMode === 'duty' ? 'ดูรวม' : 'ตามตำแหน่ง'}
+          <button type="button" onclick="APP.openStaffSheet(null)" class="h-11 px-3.5 rounded-2xl bg-[#203A3C] text-white font-bold text-xs flex items-center gap-1 shrink-0 active:scale-95 transition">
+            <i data-lucide="plus" class="w-4 h-4"></i><span>เพิ่ม</span>
+          </button>
+          <button type="button" onclick="APP.openAdminStaffOverflowSheet()" class="w-11 h-11 rounded-2xl bg-white text-ink flex items-center justify-center shrink-0 active:scale-95 transition" title="จัดการเพิ่มเติม">
+            <i data-lucide="more-horizontal" class="w-4 h-4"></i>
           </button>
         </div>
 
@@ -1878,7 +2047,14 @@ export const AdminRoleMethods = {
           const dirtyCnt = Object.keys(this.batchDirtyIds || {}).length;
           return `
             <div class="space-y-2.5">
-              <button id="btnSaveBatchStaff" type="button" onclick="APP.saveBatchStaffEdits()" ${dirtyCnt && !this.syncBusy ? '' : 'disabled'} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm disabled:opacity-50">
+              <div class="soft-card p-3 flex items-center justify-between gap-2 bg-[#E6F1F4]/70">
+                <div class="min-w-0">
+                  <p class="font-bold text-ink">โหมดแก้ไขหลายคน (Batch Edit)</p>
+                  <p class="text-[11px] text-muted">แก้เสร็จแล้วกดปุ่มบันทึกด้านขวา</p>
+                </div>
+                <button type="button" onclick="APP.toggleBatchEditMode()" class="px-3 py-1.5 rounded-xl bg-white text-muted font-bold shrink-0">ยกเลิก</button>
+              </div>
+              <button id="btnSaveBatchStaff" type="button" onclick="APP.saveBatchStaffEdits()" ${dirtyCnt && !this.syncBusy ? '' : 'disabled'} class="w-full h-11 rounded-2xl bg-emerald-600 text-white font-bold text-sm disabled:opacity-45">
                 บันทึกที่แก้ไข (${dirtyCnt} คน)
               </button>
               ${Object.values(this.batchDrafts).map(bd => {
@@ -1895,7 +2071,7 @@ export const AdminRoleMethods = {
                         <input type="text" value="${esc(bd.name)}" oninput="APP.updateBatchField('${esc(bd.key)}','name',this.value)" placeholder="ชื่อ–สกุล" class="flex-1 min-w-0 h-9 bg-[#EBF1F6] rounded-xl px-2.5 font-bold text-xs text-ink outline-none" />
                       </div>
                       <select onchange="APP.updateBatchField('${esc(bd.key)}','particle',this.value)" class="h-9 bg-[#EBF1F6] rounded-xl px-2 font-bold text-xs outline-none"><option value="ค่ะ" ${bd.particle==='ค่ะ'?'selected':''}>ค่ะ</option><option value="ครับ" ${bd.particle==='ครับ'?'selected':''}>ครับ</option></select>
-                      <label class="flex items-center gap-1 text-[11px] font-bold shrink-0"><input type="checkbox" ${bd.active?'checked':''} onchange="APP.updateBatchField('${esc(bd.key)}','active',this.checked)" class="w-4 h-4 accent-emerald-600" />ใช้งาน</label>
+                      <label class="flex items-center gap-1 text-[11px] font-bold shrink-0"><input type="checkbox" ${bd.active?'checked':''} onchange="APP.updateBatchField('${esc(bd.key)}','active',this.checked)" class="w-4 h-4 accent-[#203A3C]" />ใช้งาน</label>
                     </div>
                     <input type="email" value="${esc(bd.email)}" oninput="APP.updateBatchField('${esc(bd.key)}','email',this.value)" placeholder="อีเมล Google (เว้นว่างได้)" class="w-full h-8 bg-[#F2F7FD] rounded-xl px-2.5 text-xs text-muted outline-none" />
                     <div class="flex flex-wrap gap-1">
@@ -1927,28 +2103,37 @@ export const AdminRoleMethods = {
             </div>
           `;
         })() : `
-        <div id="adminStaffListContainer" class="space-y-3">
-          ${this.staffViewMode !== 'all' ? activeGroups.map(g => {
-            const collapsed = Boolean(this.collapsedGroups[g.key]);
-            return `
-              <div class="soft-card overflow-hidden">
-                <button type="button" onclick="APP.collapsedGroups['${g.key}']=!APP.collapsedGroups['${g.key}'];APP.render();" class="w-full px-4 py-3 flex items-center justify-between text-left bg-[#EBF1F6]/70">
-                  <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${g.color};"></span>
-                    <span class="font-display font-bold text-sm text-ink truncate">${esc(g.label)}</span>
-                    <span class="px-2 py-0.5 rounded-full bg-white text-[11px] font-bold text-muted tnums">${g.items.length}</span>
-                  </div>
-                  <i data-lucide="${collapsed ? 'chevron-down' : 'chevron-up'}" class="w-4 h-4 text-muted shrink-0"></i>
-                </button>
-                ${!collapsed ? `<div class="divide-y divide-line/60">${g.items.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}</div>` : ''}
-              </div>
-            `;
-          }).join('') : `
-            <div class="soft-card divide-y divide-line/60 overflow-hidden">
-              ${combinedStaff.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}
+          <!-- แถบเลือกมุมมองการจัดกลุ่ม -->
+          <div class="flex items-center justify-between gap-2">
+            <div class="bg-[#EBF1F6] p-1 rounded-2xl inline-grid grid-cols-3 gap-1">
+              <button type="button" onclick="APP.staffViewMode='grouped';APP.render();" class="px-3 py-1.5 rounded-xl text-[11px] transition ${this.staffViewMode==='grouped'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ตามตำแหน่ง</button>
+              <button type="button" onclick="APP.staffViewMode='duty';APP.render();" class="px-3 py-1.5 rounded-xl text-[11px] transition ${this.staffViewMode==='duty'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ตามเวร</button>
+              <button type="button" onclick="APP.staffViewMode='all';APP.render();" class="px-3 py-1.5 rounded-xl text-[11px] transition ${this.staffViewMode==='all'?'bg-white text-ink font-bold shadow-2xs':'text-muted font-semibold'}">ทั้งหมด</button>
             </div>
-          `}
-        </div>
+            <span class="text-[11px] font-semibold text-muted tnums pr-1">รวม ${totalStaff} คน</span>
+          </div>
+
+          <div id="adminStaffListContainer" class="space-y-3">
+            ${this.staffViewMode !== 'all' ? activeGroups.map(g => {
+              const collapsed = Boolean(this.collapsedGroups[g.key]);
+              return `
+                <div class="space-y-1.5">
+                  <button type="button" onclick="APP.collapsedGroups['${g.key}']=!APP.collapsedGroups['${g.key}'];APP.render();" class="w-full px-2 py-0.5 flex items-center justify-between text-left">
+                    <span class="flex items-center gap-2 min-w-0">
+                      <span class="w-2 h-2 rounded-full shrink-0" style="background:${g.color};"></span>
+                      <span class="text-[11.5px] font-bold text-muted truncate">${esc(g.label)} (${g.items.length})</span>
+                    </span>
+                    <i data-lucide="${collapsed ? 'chevron-down' : 'chevron-up'}" class="w-3.5 h-3.5 text-muted shrink-0"></i>
+                  </button>
+                  ${!collapsed ? `<div class="soft-card overflow-hidden divide-y divide-line/60">${g.items.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}</div>` : ''}
+                </div>
+              `;
+            }).join('') : `
+              <div class="soft-card divide-y divide-line/60 overflow-hidden">
+                ${combinedStaff.map(u => this.renderStaffRowCard(u, Boolean(u._isNoEmail))).join('')}
+              </div>
+            `}
+          </div>
         `}
       </div>
     `;
@@ -2216,61 +2401,149 @@ export const AdminRoleMethods = {
   },
 
   renderAdminAudit(root) {
+    this.renderAdminOverview(root);
+  },
+
+  renderAdminOverview(root) {
+    const d = this.settingsDraft || DEFAULT_CONFIG;
+    const needSeed = this.configLoaded && !this.config;
+    const isConnected = Boolean((d.gasBridgeUrl || '').trim());
+    const sum = this.syncMeta?.summary || {};
     const unlockEntries = Object.entries(this.unlocks || {});
     const retryQueue = FB.getRetryQueue();
+    const pendingReqs = this.profileRequests || [];
+    const totalInbox = pendingReqs.length + retryQueue.length;
+
+    const filteredLogs = (this.auditLogs || []).filter(a => {
+      const act = String(a.action || '');
+      if (this.auditFilter === 'flag') return Boolean(a.flag);
+      if (this.auditFilter === 'staff') return act.includes('สิทธิ์') || act.includes('บุคลากร') || act.includes('นอนหอแทน');
+      if (this.auditFilter === 'sync') return act.includes('ซิงก์') || act.includes('StaffData') || act.includes('StudentData');
+      return true;
+    });
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
-        ${retryQueue.length ? `
-          <section class="soft-card plp-elevated bg-rose-50 p-4 space-y-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <div>
-                <h2 class="font-display font-bold text-sm text-rose-900">คิวส่งลงตารางที่รอสัญญาณ (${retryQueue.length} รายการ)</h2>
-                <p class="text-rose-800">ระบบจะส่งให้อัตโนมัติเมื่อเน็ตพร้อม หรือกดส่งทันทีด้านขวา</p>
-              </div>
-              <button onclick="APP.manualFlushRetryQueue()" class="shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 text-white font-semibold">ส่งซ้ำตอนนี้</button>
-            </div>
+        ${needSeed ? `
+          <section class="hero-brand text-white rounded-3xl p-4 plp-elevated space-y-3">
+            <h2 class="font-bold text-base">เริ่มต้นใช้งานฐานข้อมูลครั้งแรก</h2>
+            <p class="text-white/85">กดปุ่มด้านล่าง 1 ครั้งเพื่อสร้างค่าเริ่มต้นและตารางเวรในระบบค่ะ</p>
+            <button type="button" onclick="APP.seedInitialDatabase()" class="w-full h-11 rounded-2xl bg-white text-ink font-bold text-sm">ติดตั้งข้อมูลตั้งต้นลงระบบ</button>
           </section>
         ` : ''}
 
-        <div class="grid grid-cols-2 gap-2.5">
-          <button onclick="APP.openAdminManualSheet()" class="soft-card p-3.5 bg-sky-50 text-left space-y-1 active:scale-[0.98] transition">
-            <span class="w-8 h-8 rounded-xl bg-sky-700 text-white flex items-center justify-center"><i data-lucide="book-open-check" class="w-4 h-4"></i></span>
-            <p class="font-display font-bold text-sm text-sky-950 pt-1">คู่มือดูแลระบบ</p>
-            <p class="text-[11px] text-sky-900/80">ส่งมอบงาน & พิมพ์ PDF</p>
-          </button>
-          <button onclick="APP.openYearEndArchiveSheet()" class="soft-card p-3.5 bg-rose-50 text-left space-y-1 active:scale-[0.98] transition">
-            <span class="w-8 h-8 rounded-xl bg-rose-600 text-white flex items-center justify-center"><i data-lucide="archive" class="w-4 h-4"></i></span>
-            <p class="font-display font-bold text-sm text-rose-950 pt-1">ปิดปีการศึกษา</p>
-            <p class="text-[11px] text-rose-900/80">ล้างข้อมูลรายวันปีเก่า</p>
-          </button>
+        <!-- แถบสถานะระบบ 1 บรรทัด (แตะไปแท็บระบบ) -->
+        <button type="button" onclick="APP.adminTab='system';APP.render();" class="w-full soft-card px-4 py-3 flex items-center justify-between gap-2 text-left active:bg-[#FAFBFD] transition">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <span class="w-2 h-2 rounded-full shrink-0 ${isConnected ? 'bg-emerald-500' : 'bg-amber-500'}"></span>
+            <span class="font-bold text-ink truncate">${isConnected ? 'เชื่อมชีตปกติ' : 'ยังไม่ตั้งค่าเชื่อมชีต'}</span>
+            <span class="text-muted truncate tnums">· ปี ${esc(d.academicYear)}/${esc(d.term)}${sum.total ? ` · ${sum.total} คน` : ''}</span>
+          </div>
+          <i data-lucide="chevron-right" class="w-4 h-4 text-muted opacity-55 shrink-0"></i>
+        </button>
+
+        <!-- กล่องงานต้องดำเนินการ (คำขอรออนุมัติ + คิวค้างส่งชีต · ซ่อนอัตโนมัติถ้าเป็น 0) -->
+        ${totalInbox > 0 ? `
+          <div class="space-y-1.5">
+            <p class="text-[11.5px] font-bold text-muted px-2 tnums">ต้องดำเนินการ (${totalInbox})</p>
+            <section class="soft-card overflow-hidden divide-y divide-line/60">
+              ${retryQueue.length ? `
+                <div class="px-4 py-3 bg-rose-50/55 flex items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-8 h-8 rounded-[10px] bg-rose-100 text-rose-600 flex items-center justify-center shrink-0"><i data-lucide="wifi-off" class="w-4 h-4"></i></span>
+                    <div class="min-w-0">
+                      <p class="font-bold text-sm text-rose-800 truncate tnums">คิวส่งลงตารางค้างอยู่ ${retryQueue.length} รายการ</p>
+                      <p class="text-[11px] text-rose-700/85 truncate">แตะเพื่อส่งข้อมูลค้างลง Google Sheets</p>
+                    </div>
+                  </div>
+                  <button type="button" onclick="APP.manualFlushRetryQueue()" class="shrink-0 px-3 py-1.5 rounded-xl bg-rose-600 text-white font-bold text-[11px]">ส่งซ้ำ</button>
+                </div>
+              ` : ''}
+
+              ${pendingReqs.map(req => {
+                const isSub = req.requestType === 'SUB_DORM';
+                const isNew = req.requestType === 'NEW_ACCESS';
+                const subLine = isSub
+                  ? `ขอนอนหอแทน หอ${getDorm(req.requestedDormId).short} (${formatThaiDate(req.startDate)}–${formatThaiDate(req.endDate)})`
+                  : isNew
+                    ? `ขอสิทธิ์ผู้ใช้งานใหม่ · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`
+                    : `ขอแก้ไขข้อมูล · ${(req.requestedRoles||[]).map(id=>getRoleMeta(id).label).join(', ')}`;
+                return `
+                  <button type="button" onclick="APP.openApproveRequestSheet('${esc(req.id)}')" class="w-full px-4 py-3 bg-white flex items-center justify-between gap-3 text-left active:bg-[#F2F7FD] transition">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="w-8 h-8 rounded-[10px] bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                        <i data-lucide="${isSub ? 'bed-double' : isNew ? 'user-plus' : 'user-pen'}" class="w-4 h-4"></i>
+                      </span>
+                      <div class="min-w-0">
+                        <p class="font-bold text-sm text-ink truncate">${esc(req.requestedName || req.currentName || req.requesterEmail)}</p>
+                        <p class="text-[11px] text-amber-800 truncate mt-0.5">${esc(subLine)}</p>
+                      </div>
+                    </div>
+                    <span class="shrink-0 px-2.5 py-1 rounded-full bg-[#E6F1F4] text-[#203A3C] font-bold text-[11px]">ตรวจ</span>
+                  </button>
+                `;
+              }).join('')}
+            </section>
+          </div>
+        ` : `
+          <div class="soft-card px-4 py-3 flex items-center gap-2.5 text-muted">
+            <span class="w-7 h-7 rounded-xl bg-[#E6F1F4] text-[#3F8897] flex items-center justify-center shrink-0"><i data-lucide="check-check" class="w-4 h-4"></i></span>
+            <p class="font-medium text-xs text-ink/80">ไม่มีคำขอรออนุมัติหรือคิวซิงก์ค้างในขณะนี้</p>
+          </div>
+        `}
+
+        <!-- ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock) -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between px-2">
+            <p class="text-[11.5px] font-bold text-muted">ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock)</p>
+            <button type="button" onclick="APP.openUnlockSheet()" class="text-[11.5px] font-bold text-[#3F8897]">+ ปลดล็อก</button>
+          </div>
+          <section class="soft-card overflow-hidden divide-y divide-line/60">
+            ${unlockEntries.map(([k, u]) => `
+              <div class="px-4 py-3 flex items-center justify-between gap-2.5">
+                <div class="flex items-center gap-3 min-w-0">
+                  <span class="w-8 h-8 rounded-[10px] bg-amber-50 text-amber-700 flex items-center justify-center shrink-0"><i data-lucide="lock-open" class="w-4 h-4"></i></span>
+                  <div class="min-w-0">
+                    <p class="font-bold text-sm text-ink truncate tnums">${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</p>
+                    <p class="text-[11px] text-muted truncate">${esc(u.note || 'ปลดล็อกแก้ไขย้อนหลังชั่วคราว')}</p>
+                  </div>
+                </div>
+                <button type="button" onclick="APP.revokeUnlock('${esc(k)}')" class="shrink-0 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold text-[11px]">ปิดสิทธิ์</button>
+              </div>
+            `).join('') || `
+              <div class="px-4 py-3.5 flex items-center justify-between gap-2">
+                <span class="text-muted">ไม่มีรายการปลดล็อกที่เปิดค้างอยู่</span>
+                <button type="button" onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-full bg-[#203A3C] text-white font-bold text-[11px]">+ ปลดล็อก</button>
+              </div>
+            `}
+          </section>
         </div>
 
-        <section class="soft-card p-4 space-y-3">
-          <div class="flex items-center justify-between"><h2 class="font-display font-bold text-sm">ปลดล็อกแก้ย้อนหลัง (Midnight Auto-Lock)</h2><button onclick="APP.openUnlockSheet()" class="px-3 py-1.5 rounded-xl bg-brand text-white font-semibold">+ ปลดล็อก</button></div>
-          ${unlockEntries.map(([k, u]) => `<div class="p-3 rounded-2xl bg-amber-50 flex justify-between items-center gap-2"><div><b>${esc(u.targetLabel)} · ${formatThaiDate(u.date)}</b><p class="text-amber-800">${esc(u.note||'')}</p></div><button onclick="APP.revokeUnlock('${esc(k)}')" class="px-2.5 py-1 rounded-lg bg-white text-rose-600 font-semibold">ปิดสิทธิ์</button></div>`).join('') || '<p class="text-center text-muted py-2">ไม่มีรายการปลดล็อกค้างอยู่</p>'}
-        </section>
-        <section class="soft-card p-4 space-y-2.5">
-          <h2 class="font-bold text-sm text-ink">ประวัติการทำงานล่าสุด</h2>
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-            ${[['all','ทั้งหมด'],['flag','แจ้งเตือน'],['staff','บุคลากร'],['sync','ซิงก์ชีต']].map(([fk, fl]) => `
-              <button type="button" onclick="APP.auditFilter='${fk}';APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] ${this.auditFilter===fk?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${fl}</button>
-            `).join('')}
-          </div>
-          <div class="space-y-2">
-            ${this.auditLogs.filter(a => {
-              const act = String(a.action || '');
-              if (this.auditFilter === 'flag') return Boolean(a.flag);
-              if (this.auditFilter === 'staff') return act.includes('สิทธิ์') || act.includes('บุคลากร') || act.includes('นอนหอแทน');
-              if (this.auditFilter === 'sync') return act.includes('ซิงก์') || act.includes('StaffData') || act.includes('StudentData');
-              return true;
-            }).map(a => `<div class="p-3 rounded-2xl ${a.flag?'bg-amber-50':'bg-[#F2F7FD]'}"><div class="flex justify-between"><b>${esc(a.actor||'-')}</b><span class="text-muted tnums">${formatTimestamp(a.createdAt)}</span></div><p class="mt-0.5">${esc(a.action)}</p></div>`).join('') || '<p class="text-center text-muted py-4">ไม่พบประวัติในตัวกรองนี้</p>'}
-          </div>
-        </section>
+        <!-- ประวัติการทำงานล่าสุด (Audit Log) -->
+        <div class="space-y-1.5">
+          <p class="text-[11.5px] font-bold text-muted px-2">ประวัติการทำงานล่าสุด</p>
+          <section class="soft-card p-3.5 space-y-2.5">
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+              ${[['all','ทั้งหมด'],['flag','แจ้งเตือน'],['staff','บุคลากร'],['sync','ซิงก์ชีต']].map(([fk, fl]) => `
+                <button type="button" onclick="APP.auditFilter='${fk}';APP.render();" class="shrink-0 h-8 px-3 rounded-full font-bold text-[11px] transition ${this.auditFilter===fk?'bg-[#203A3C] text-white':'bg-[#EBF1F6] text-ink'}">${fl}</button>
+              `).join('')}
+            </div>
+            <div class="divide-y divide-line/60">
+              ${filteredLogs.map(a => `
+                <div class="py-2.5 first:pt-1 last:pb-0 ${a.flag ? 'bg-amber-50/60 -mx-2 px-2 rounded-xl my-1' : ''}">
+                  <div class="flex items-center justify-between gap-2">
+                    <b class="text-ink truncate">${esc(a.actor || '-')}</b>
+                    <span class="text-[10.5px] text-muted tnums shrink-0">${formatTimestamp(a.createdAt)}</span>
+                  </div>
+                  <p class="mt-0.5 text-ink/85 leading-snug">${esc(a.action)}</p>
+                </div>
+              `).join('') || '<p class="text-center text-muted py-4">ไม่พบประวัติในตัวกรองนี้</p>'}
+            </div>
+          </section>
+        </div>
       </div>
     `;
   },
-
 
   /* ======================================================================
    * คู่มือดูแลระบบ & คู่มือแต่ละบทบาท (พิมพ์ PDF ได้)
