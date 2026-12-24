@@ -1,5 +1,5 @@
 /**
- * js/admin-excel-import.js (v4.9.19 — 3-Step Wizard Excel Importer & Bulletproof Dormlog Pin)
+ * js/admin-excel-import.js (v4.9.20 — Smart Multi-Format Dormlog Parser & 3-Step Wizard)
  * นำเข้าประวัติเช็คชื่อย้อนหลังจากไฟล์ Excel (.xlsx) ครบ 5 แท็บ:
  * - Wizard 3 ขั้นตอน (1. ตรวจไฟล์ → 2. บันทึกหอ → 3. ตั้งค่า & นำเข้า) ตาม PLP Waterlily CI
  * - แยกอุณหภูมิต่ำ (<35°C) ออกจากเคสมีไข้จริง + ปรับสถานะขัดแย้งรายคนพร้อมผลลัพธ์สุดท้าย
@@ -30,15 +30,30 @@ export const AdminExcelImportMethods = {
   _attImportOverwritePreview: null,
 
   parseExcelDormId(raw) {
-    const s = String(raw || '').replace(/\s+/g, '').toLowerCase();
+    const s = String(raw || '').replace(/[\s_\-]+/g, '').toLowerCase();
     if (!s) return '';
-    if (s.includes('พุทธรักษา') || s.includes('ชาย1') || s === 'ช1' || s === 'chai1') return 'chai1';
-    if (s.includes('กาสะลอง') || s.includes('กาซะลอง') || s.includes('ชาย2') || s === 'ช2' || s === 'chai2') return 'chai2';
-    if (s.includes('ทองปาริชาติ') || s.includes('ชาย3') || s === 'ช3' || s === 'chai3') return 'chai3';
-    if (s.includes('ราชพฤกษ์') || s.includes('ชาย4') || s === 'ช4' || s === 'chai4') return 'chai4';
-    if (s.includes('ลีลาวดี') || s.includes('หญิง1') || s === 'ญ1' || s === 'ying1') return 'ying1';
-    if (s.includes('ศรีตรัง') || s.includes('หญิง2') || s === 'ญ2' || s === 'ying2') return 'ying2';
+    if (s.includes('พุทธรักษา') || s.includes('ชาย1') || s === 'ช1' || s === 'chai1' || s === 'boy1') return 'chai1';
+    if (s.includes('กาสะลอง') || s.includes('กาซะลอง') || s.includes('ชาย2') || s === 'ช2' || s === 'chai2' || s === 'boy2') return 'chai2';
+    if (s.includes('ทองปาริชาติ') || s.includes('ชาย3') || s === 'ช3' || s === 'chai3' || s === 'boy3') return 'chai3';
+    if (s.includes('ราชพฤกษ์') || s.includes('ชาย4') || s === 'ช4' || s === 'chai4' || s === 'boy4') return 'chai4';
+    if (s.includes('ลีลาวดี') || s.includes('หญิง1') || s === 'ญ1' || s === 'ying1' || s === 'girl1') return 'ying1';
+    if (s.includes('ศรีตรัง') || s.includes('หญิง2') || s === 'ญ2' || s === 'ying2' || s === 'girl2') return 'ying2';
     return '';
+  },
+
+  parseStrictDormId(raw) {
+    const str = String(raw || '').trim();
+    if (!str || str.length > 28 || str.includes('\n')) return '';
+    const cleaned = str.replace(/^(?:เรือนนอน|หอนอน|เรือน|หอ)\s*/i, '').replace(/[\s_\-]+/g, '').toLowerCase();
+    const map = {
+      'พุทธรักษา': 'chai1', 'ชาย1': 'chai1', 'ช1': 'chai1', 'chai1': 'chai1', 'boy1': 'chai1',
+      'กาสะลอง': 'chai2', 'กาซะลอง': 'chai2', 'ชาย2': 'chai2', 'ช2': 'chai2', 'chai2': 'chai2', 'boy2': 'chai2',
+      'ทองปาริชาติ': 'chai3', 'ชาย3': 'chai3', 'ช3': 'chai3', 'chai3': 'chai3', 'boy3': 'chai3',
+      'ราชพฤกษ์': 'chai4', 'ชาย4': 'chai4', 'ช4': 'chai4', 'chai4': 'chai4', 'boy4': 'chai4',
+      'ลีลาวดี': 'ying1', 'หญิง1': 'ying1', 'ญ1': 'ying1', 'ying1': 'ying1', 'girl1': 'ying1',
+      'ศรีตรัง': 'ying2', 'หญิง2': 'ying2', 'ญ2': 'ying2', 'ying2': 'ying2', 'girl2': 'ying2'
+    };
+    return map[cleaned] || '';
   },
 
   isAtHomeExcelStatus(raw) {
@@ -49,6 +64,11 @@ export const AdminExcelImportMethods = {
 
   parseExcelDateISO(val) {
     if (val === null || val === undefined || val === '') return '';
+    if (val instanceof Date && !isNaN(val.getTime())) {
+      let y = val.getFullYear();
+      if (y > 2400) y -= 543;
+      return `${y}-${String(val.getMonth() + 1).padStart(2, '0')}-${String(val.getDate()).padStart(2, '0')}`;
+    }
     if (typeof val === 'number' && val > 25000 && val < 80000) {
       const d = new Date(Math.round((val - 25569) * 86400 * 1000));
       if (!isNaN(d.getTime())) {
@@ -58,18 +78,127 @@ export const AdminExcelImportMethods = {
       }
     }
     const s = String(val).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      let [y, m, d] = s.slice(0, 10).split('-').map(Number);
+    const mIso = s.match(/^(\d{4})[\-\/](\d{1,2})[\-\/](\d{1,2})/);
+    if (mIso) {
+      let y = Number(mIso[1]), m = Number(mIso[2]), d = Number(mIso[3]);
       if (y > 2400) y -= 543;
-      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
     }
-    const mSlash = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+    const mSlash = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
     if (mSlash) {
       let d = Number(mSlash[1]), m = Number(mSlash[2]), y = Number(mSlash[3]);
-      if (y > 2400) y -= 543;
-      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      if (y < 100) y = y >= 50 ? (2500 + y - 543) : (2000 + y);
+      else if (y > 2400) y -= 543;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
+    }
+    const mTh = s.match(/^(\d{1,2})\s*(ม\.?ค\.?|ก\.?พ\.?|มี\.?ค\.?|เม\.?ย\.?|พ\.?ค\.?|มิ\.?ย\.?|ก\.?ค\.?|ส\.?ค\.?|ก\.?ย\.?|ต\.?ค\.?|พ\.?ย\.?|ธ\.?ค\.?|มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม)\s*(\d{2,4})/);
+    if (mTh) {
+      const thMonMap = {
+        'มค': 1, 'มกราคม': 1, 'กพ': 2, 'กุมภาพันธ์': 2, 'มีค': 3, 'มีนาคม': 3,
+        'เมย': 4, 'เมษายน': 4, 'พค': 5, 'พฤษภาคม': 5, 'มิย': 6, 'มิถุนายน': 6,
+        'กค': 7, 'กรกฎาคม': 7, 'สค': 8, 'สิงหาคม': 8, 'กย': 9, 'กันยายน': 9,
+        'ตค': 10, 'ตุลาคม': 10, 'พย': 11, 'พฤศจิกายน': 11, 'ธค': 12, 'ธันวาคม': 12
+      };
+      const d = Number(mTh[1]);
+      const m = thMonMap[mTh[2].replace(/\./g, '')] || 0;
+      let y = Number(mTh[3]);
+      if (y < 100) y = y >= 50 ? (2500 + y - 543) : (2000 + y);
+      else if (y > 2400) y -= 543;
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      }
     }
     return '';
+  },
+
+  isStandaloneDateCell(val) {
+    if (val instanceof Date && !isNaN(val.getTime())) return true;
+    if (typeof val === 'number') return val > 25000 && val < 80000;
+    const s = String(val ?? '').trim();
+    if (!s || s.length > 26 || s.includes('\n')) return false;
+    return Boolean(this.parseExcelDateISO(s));
+  },
+
+  parseDormlogTimestamp(val) {
+    if (val === null || val === undefined || val === '') return { dateISO: '', timeHHMM: '', ms: 0 };
+    if (typeof val === 'number') {
+      if (val >= 100000000000 && val < 90000000000000) return this.parseUnixMsToBangkok(val);
+      if (val >= 1000000000 && val < 10000000000) return this.parseUnixMsToBangkok(val * 1000);
+      if (val >= 0 && val < 1) return { dateISO: '', timeHHMM: this.parseExcelTimeHHMM(val), ms: 0 };
+      return { dateISO: '', timeHHMM: '', ms: 0 };
+    }
+    const s = String(val).trim();
+    if (/^\d{12,14}$/.test(s)) return this.parseUnixMsToBangkok(Number(s));
+    if (/^\d{10}$/.test(s)) return this.parseUnixMsToBangkok(Number(s) * 1000);
+    if (/^\d{4}-\d{2}-\d{2}[T\s]\d{1,2}:\d{2}/.test(s)) {
+      const ms = Date.parse(s);
+      if (!isNaN(ms)) return this.parseUnixMsToBangkok(ms);
+    }
+    if (/^\d{1,2}[:.]\d{2}(?::\d{2})?\s*(?:น\.?)?$/.test(s)) {
+      return { dateISO: '', timeHHMM: this.parseExcelTimeHHMM(s), ms: 0 };
+    }
+    return { dateISO: '', timeHHMM: '', ms: 0 };
+  },
+
+  parseDormlogPathKey(raw) {
+    const s = String(raw || '').trim();
+    if (!s || s.includes('\n') || s.length > 96) return null;
+    // รูปแบบ A: 2026-11-19_chai3, 2026-11-19_chai_3, 2026-11-19_chai3_176355, dailyDormPrivate/2026-11-19_ชาย3
+    const m1 = s.match(/(\d{4})[\-\/](\d{2})[\-\/](\d{2})[_\-\/]([^\s,]+)$/);
+    if (m1) {
+      let y = Number(m1[1]); if (y > 2400) y -= 543;
+      const tail = m1[4];
+      const parts = tail.split(/[_\/\-]+/).filter(Boolean);
+      const dId = this.parseStrictDormId(tail)
+        || this.parseStrictDormId(parts[0] || '')
+        || this.parseStrictDormId((parts[0] || '') + (parts[1] || ''));
+      if (dId) return { date: `${y}-${m1[2]}-${m1[3]}`, dormId: dId };
+    }
+    // รูปแบบ B: chai3_2026-11-19 หรือ chai_3_2026-11-19
+    const m2 = s.match(/^([^\s,]+?)[_\-\/](\d{4})[\-\/](\d{2})[\-\/](\d{2})(?:$|[_\/\-])/);
+    if (m2) {
+      let y = Number(m2[2]); if (y > 2400) y -= 543;
+      const head = m2[1].split('/').pop() || '';
+      const dId = this.parseStrictDormId(head);
+      if (dId) return { date: `${y}-${m2[3]}-${m2[4]}`, dormId: dId };
+    }
+    // รูปแบบ C: 19/11/2569_chai3
+    const m3 = s.match(/^(\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4})[_\-\/]([^\s,]+)$/);
+    if (m3) {
+      const dt = this.parseExcelDateISO(m3[1]);
+      const parts = m3[2].split(/[_\/\-]+/).filter(Boolean);
+      const dId = this.parseStrictDormId(m3[2]) || this.parseStrictDormId(parts[0] || '') || this.parseStrictDormId((parts[0] || '') + (parts[1] || ''));
+      if (dt && dId) return { date: dt, dormId: dId };
+    }
+    return null;
+  },
+
+  detectDormlogHeaderMap(matrix) {
+    const maxScan = Math.min(3, matrix.length);
+    for (let rIdx = 0; rIdx < maxScan; rIdx++) {
+      const row = matrix[rIdx];
+      if (!Array.isArray(row)) continue;
+      let pathCol = -1, dateCol = -1, dormCol = -1, noteCol = -1, byCol = -1, timeCol = -1, periodCol = -1;
+      row.forEach((cell, cIdx) => {
+        const h = String(cell ?? '').trim().toLowerCase().replace(/[\s_\-]+/g, '');
+        if (!h || h.length > 30) return;
+        if (pathCol < 0 && /^(path|docpath|docid|key|dockey|id|รหัสเอกสาร|เอกสาร|คีย์)$/.test(h)) pathCol = cIdx;
+        else if (dateCol < 0 && /^(วันที่|date|docdate|day)$/.test(h)) dateCol = cIdx;
+        else if (dormCol < 0 && /^(เรือนนอน|หอนอน|หอ|dorm|dormid|dormitory|house)$/.test(h)) dormCol = cIdx;
+        else if (byCol < 0 && /^(ผู้บันทึก|ผู้เขียน|ผู้ส่ง|ครูผู้บันทึก|by|author|email|updatedby|createdby|recorder|อีเมล|ผู้ลง)$/.test(h)) byCol = cIdx;
+        else if (timeCol < 0 && /^(เวลา|เวลาบันทึก|timestamp|updatedat|createdat|at|time|ts|ms|เมื่อเวลา)$/.test(h)) timeCol = cIdx;
+        else if (periodCol < 0 && /^(ช่วง|รอบ|period|slot)$/.test(h)) periodCol = cIdx;
+        else if (noteCol < 0 && /^(บันทึก|ข้อความ|โน้ต|รายละเอียด|note|notes|dailynote|text|log|message|content|รายการ)$/.test(h)) noteCol = cIdx;
+      });
+      if (noteCol >= 0 && (pathCol >= 0 || (dateCol >= 0 && dormCol >= 0))) {
+        return { headerRowIdx: rIdx, pathCol, dateCol, dormCol, noteCol, byCol, timeCol, periodCol };
+      }
+    }
+    return null;
   },
 
   parseExcelTimeHHMM(val) {
@@ -1814,7 +1943,9 @@ export const AdminExcelImportMethods = {
       const confirmRows = readRows('ยืนยันแต่ละขั้น');
       const gateRows = readRows('ป้อมยาม');
       const pickupRows = readRows('ผู้มารับ');
-      const dormlogSheetName = sheetNames.find(n => String(n || '').trim().toLowerCase() === 'dormlog') || '';
+      const dormlogSheetName = sheetNames.find(n => String(n || '').trim().toLowerCase() === 'dormlog')
+        || sheetNames.find(n => String(n || '').trim().toLowerCase().replace(/[\s_\-]+/g, '').includes('dormlog'))
+        || '';
       const dormlogMatrix = dormlogSheetName ? XLSX.utils.sheet_to_json(wb.Sheets[dormlogSheetName], { header: 1, defval: '' }) : [];
 
       if (!dailyRows.length && !confirmRows.length && !gateRows.length && !pickupRows.length && !dormlogMatrix.length) {
@@ -2212,17 +2343,77 @@ export const AdminExcelImportMethods = {
         };
       });
 
-      // 5) แปลงแท็บ "dormlog" (ค่าเริ่มต้น: ตัดชื่อเด็กป่วยออก + ปักหมุดต้นฉบับ!)
+      // 5) แปลงแท็บ "dormlog" (รองรับหลายรูปแบบ: หัวคอลัมน์ / pathKey อยู่คอลัมน์ไหนก็ได้ / วันที่+หอแยกคอลัมน์ / วันที่ไทย / Unix ms)
       const dormlogDaysMap = new Map();
       const dormlogStudentNotes = [];
-      dormlogMatrix.forEach(row => {
+      const headerMap = this.detectDormlogHeaderMap(dormlogMatrix);
+      const isEmailStr = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+      const isPeriodWord = (s) => /^(เช้า|เย็น|กลางวัน|กลางคืน|ดึก|รอบเช้า|รอบเย็น)$/.test(s);
+      const isHeaderWord = (s) => /^(บันทึก|ข้อความ|โน้ต|note|dailynote|text|log|ผู้บันทึก|updatedby|author|วันที่|date|เรือนนอน|หอนอน|เวลา|timestamp)$/i.test(s);
+      const isTeacherName = (s) => /^(ครู|นาย|นาง|นางสาว|น\.ส\.|ว่าที่|ดร\.|ผอ\.|รอง)/.test(s) && !s.includes('\n') && s.length <= 45;
+
+      const classifyRestCols = (row, usedIdxSet, preferFirstTextAsNote = false) => {
+        let byRaw = '';
+        let timeHHMM = '';
+        let atMs = 0;
+        let tsDateISO = '';
+        let periodWord = '';
+        const textCandidates = [];
+
+        for (let c = 0; c < row.length; c++) {
+          if (usedIdxSet.has(c)) continue;
+          const rawVal = row[c];
+          const strVal = String(rawVal ?? '').trim();
+          if (!strVal) continue;
+          if (isEmailStr(strVal)) {
+            if (!byRaw) byRaw = strVal;
+            continue;
+          }
+          const ts = this.parseDormlogTimestamp(rawVal);
+          if (ts.ms || ts.timeHHMM) {
+            if (ts.ms && !atMs) atMs = ts.ms;
+            if (ts.timeHHMM && !timeHHMM) timeHHMM = ts.timeHHMM;
+            if (ts.dateISO && !tsDateISO) tsDateISO = ts.dateISO;
+            continue;
+          }
+          if (this.parseStrictDormId(strVal)) continue;
+          if (this.isStandaloneDateCell(rawVal)) continue;
+          if (/^\d+$/.test(strVal)) continue;
+          if (isPeriodWord(strVal)) {
+            if (!periodWord) periodWord = strVal;
+            continue;
+          }
+          if (isHeaderWord(strVal)) continue;
+          textCandidates.push({ idx: c, val: strVal });
+        }
+
+        let noteText = '';
+        if (textCandidates.length === 1) {
+          noteText = textCandidates[0].val;
+        } else if (textCandidates.length >= 2) {
+          const teacherIdx = !byRaw ? textCandidates.findIndex(t => isTeacherName(t.val)) : -1;
+          if (teacherIdx >= 0 && textCandidates.length === 2) {
+            byRaw = textCandidates[teacherIdx].val;
+            noteText = textCandidates[teacherIdx === 0 ? 1 : 0].val;
+          } else if (preferFirstTextAsNote && textCandidates[0].val.length + 8 >= textCandidates[1].val.length) {
+            noteText = textCandidates[0].val;
+            if (!byRaw) byRaw = textCandidates[1].val;
+          } else {
+            const sortedByLen = [...textCandidates].sort((a, b) => b.val.length - a.val.length);
+            noteText = sortedByLen[0].val;
+            if (!byRaw) {
+              const other = sortedByLen.find(x => x.idx !== sortedByLen[0].idx);
+              if (other && other.val.length <= 50) byRaw = other.val;
+            }
+          }
+        }
+        return { noteText, byRaw, timeHHMM, atMs, tsDateISO, periodWord };
+      };
+
+      dormlogMatrix.forEach((row, rIdx) => {
         if (!Array.isArray(row)) return;
-        const colA = String(row[0] ?? '').trim();
-        const colB = String(row[1] ?? '').trim();
-        const colC = String(row[2] ?? '').trim();
-        const colD = String(row[3] ?? '').trim();
-        const colE = row[4];
-        if (!colB && !colC) return;
+        if (headerMap && rIdx <= headerMap.headerRowIdx) return;
+        if (!row.some(cell => String(cell ?? '').trim() !== '')) return;
 
         let date = '';
         let dormId = '';
@@ -2231,29 +2422,107 @@ export const AdminExcelImportMethods = {
         let timeHHMM = '';
         let atMs = 0;
 
-        const mPath = colA.match(/(\d{4}-\d{2}-\d{2})_([a-zA-Z0-9]+)/);
-        if (mPath) {
-          date = mPath[1];
-          dormId = this.parseExcelDormId(mPath[2]);
-          noteText = colB;
-          byRaw = colC;
-        } else {
-          const dmTry = this.parseExcelDormId(colB);
-          const dtTry = this.parseExcelDateISO(colA);
-          if (dtTry && dmTry) {
-            date = dtTry;
-            dormId = dmTry;
-            noteText = colC;
-            byRaw = colD;
+        if (headerMap) {
+          if (headerMap.pathCol >= 0) {
+            const pk = this.parseDormlogPathKey(row[headerMap.pathCol]);
+            if (pk) { date = pk.date; dormId = pk.dormId; }
+          }
+          if (!date && headerMap.dateCol >= 0) date = this.parseExcelDateISO(row[headerMap.dateCol]);
+          if (!dormId && headerMap.dormCol >= 0) dormId = this.parseExcelDormId(row[headerMap.dormCol]);
+          noteText = headerMap.noteCol >= 0 ? String(row[headerMap.noteCol] ?? '').trim() : '';
+          byRaw = headerMap.byCol >= 0 ? String(row[headerMap.byCol] ?? '').trim() : '';
+          if (headerMap.timeCol >= 0) {
+            const ts = this.parseDormlogTimestamp(row[headerMap.timeCol]);
+            timeHHMM = ts.timeHHMM || '';
+            atMs = ts.ms || 0;
+            if (!date && ts.dateISO) date = ts.dateISO;
+          }
+          if (!timeHHMM && headerMap.periodCol >= 0) {
+            const pv = String(row[headerMap.periodCol] ?? '').trim();
+            if (/เย็น|ค่ำ|ดึก|กลางคืน/.test(pv)) timeHHMM = '18:00';
+            else if (/เช้า/.test(pv)) timeHHMM = '08:00';
           }
         }
-        if (!date || !dormId || !noteText) return;
-        if (noteText === 'บันทึก' && colC === 'ผู้บันทึก') return;
 
-        const bkk = this.parseUnixMsToBangkok(colE);
-        if (bkk) {
-          timeHHMM = bkk.timeHHMM || '';
-          atMs = bkk.ms || 0;
+        // Fallback 1: หา pathKey (YYYY-MM-DD_dorm หรือ dailyDormPrivate/...) จากทุกคอลัมน์
+        if (!date || !dormId || !noteText) {
+          let pathIdx = -1;
+          for (let c = 0; c < row.length; c++) {
+            const pk = this.parseDormlogPathKey(row[c]);
+            if (pk) { date = pk.date; dormId = pk.dormId; pathIdx = c; break; }
+          }
+          if (pathIdx >= 0) {
+            const nextB = pathIdx === 0 ? String(row[1] ?? '').trim() : '';
+            const nextBLooksMeta = !nextB || isEmailStr(nextB) || Boolean(this.parseStrictDormId(nextB)) || this.isStandaloneDateCell(row[1]) || Boolean(this.parseDormlogTimestamp(row[1]).ms) || Boolean(this.parseDormlogTimestamp(row[1]).timeHHMM) || isHeaderWord(nextB);
+            if (pathIdx === 0 && !nextBLooksMeta) {
+              noteText = nextB;
+              byRaw = String(row[2] ?? '').trim();
+              const tsE = this.parseDormlogTimestamp(row[4]);
+              timeHHMM = tsE.timeHHMM || '';
+              atMs = tsE.ms || 0;
+              if (!timeHHMM && !atMs) {
+                for (let c = 3; c < row.length; c++) {
+                  const ts = this.parseDormlogTimestamp(row[c]);
+                  if (ts.ms || ts.timeHHMM) { timeHHMM = ts.timeHHMM; atMs = ts.ms; break; }
+                }
+              }
+            } else {
+              const info = classifyRestCols(row, new Set([pathIdx]), true);
+              noteText = info.noteText;
+              byRaw = info.byRaw;
+              timeHHMM = info.timeHHMM;
+              atMs = info.atMs;
+            }
+          }
+        }
+
+        // Fallback 2: แยกคอลัมน์วันที่ (หรือ Unix ms) + คอลัมน์หอนอน อยู่ตรงไหนของแถวก็ได้
+        if (!date || !dormId || !noteText) {
+          let dateIdx = -1, dormIdx = -1, tsFallbackIdx = -1;
+          for (let c = 0; c < row.length; c++) {
+            if (this.isStandaloneDateCell(row[c]) && dateIdx < 0) {
+              date = this.parseExcelDateISO(row[c]);
+              dateIdx = c;
+            }
+          }
+          for (let c = 0; c < row.length; c++) {
+            if (c === dateIdx) continue;
+            const dm = this.parseStrictDormId(row[c]);
+            if (dm && dormIdx < 0) { dormId = dm; dormIdx = c; break; }
+          }
+          if (!date && dormId) {
+            for (let c = 0; c < row.length; c++) {
+              if (c === dormIdx) continue;
+              const ts = this.parseDormlogTimestamp(row[c]);
+              if (ts.dateISO) {
+                date = ts.dateISO;
+                timeHHMM = ts.timeHHMM || '';
+                atMs = ts.ms || 0;
+                tsFallbackIdx = c;
+                break;
+              }
+            }
+          }
+          if (date && dormId) {
+            const used = new Set([dateIdx, dormIdx, tsFallbackIdx].filter(x => x >= 0));
+            const info = classifyRestCols(row, used, true);
+            noteText = info.noteText;
+            byRaw = info.byRaw;
+            if (!timeHHMM) timeHHMM = info.timeHHMM;
+            if (!atMs) atMs = info.atMs;
+            if (!timeHHMM && info.periodWord) {
+              if (/เย็น|ค่ำ|ดึก|กลางคืน/.test(info.periodWord)) timeHHMM = '18:00';
+              else if (/เช้า/.test(info.periodWord)) timeHHMM = '08:00';
+            }
+          }
+        }
+
+        if (!date || !dormId || !noteText) return;
+        if (isHeaderWord(noteText) && (!byRaw || isHeaderWord(byRaw))) return;
+
+        if (!timeHHMM && !atMs && row.length > 4) {
+          const tsE = this.parseDormlogTimestamp(row[4]);
+          if (tsE.ms || tsE.timeHHMM) { timeHHMM = tsE.timeHHMM; atMs = tsE.ms; }
         }
 
         allDatesSet.add(date);
@@ -2265,6 +2534,17 @@ export const AdminExcelImportMethods = {
         }
         dormlogDaysMap.get(dlKey).entries.push({ note: noteText, byRaw, timeHHMM, at: atMs });
       });
+
+      const dormlogDebug = (dormlogSheetName && dormlogMatrix.length > 0 && dormlogDaysMap.size === 0)
+        ? {
+            sheetName: dormlogSheetName,
+            rowCount: dormlogMatrix.length,
+            sampleRows: dormlogMatrix
+              .filter(r => Array.isArray(r) && r.some(c => String(c ?? '').trim() !== ''))
+              .slice(0, 3)
+              .map(r => r.slice(0, 6).map((c, idx) => `${String.fromCharCode(65 + idx)}: ${String(c ?? '').replace(/\s+/g, ' ').trim().slice(0, 42)}`))
+          }
+        : null;
 
       const dormlogDaysList = Array.from(dormlogDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date) || a.dormId.localeCompare(b.dormId));
       dormlogDaysList.forEach(dlDay => {
@@ -2349,6 +2629,7 @@ export const AdminExcelImportMethods = {
         gateDays: Array.from(gateDaysMap.values()).sort((a, b) => a.date.localeCompare(b.date)),
         dormlogDays: dormlogDaysList,
         dormlogStudentNotes,
+        dormlogDebug,
         studentsByDorm,
         studentById,
         unmatchedStudents: Array.from(unmatchedStuMap.values()).map(x => ({ ...x, sheets: Array.from(x.sheets) })),
@@ -2640,6 +2921,19 @@ export const AdminExcelImportMethods = {
             </div>
           `}
         </div>
+
+        ${p.dormlogDebug ? `
+          <div class="rounded-2xl bg-amber-50 border border-amber-200 px-3.5 py-3 space-y-1.5 text-[11px] text-amber-950">
+            <p class="font-bold flex items-center gap-1.5">
+              <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-700 shrink-0"></i>
+              <span>พบแท็บ "${esc(p.dormlogDebug.sheetName)}" (${p.dormlogDebug.rowCount} แถว) แต่จับคู่คอลัมน์ไม่ได้</span>
+            </p>
+            <p class="text-amber-900/85">ตัวอย่าง 3 แถวแรกในไฟล์ (แคปส่งให้ผู้พัฒนาดูเพื่อเพิ่มรูปแบบได้เลยค่ะ):</p>
+            <div class="bg-white/85 rounded-xl p-2 space-y-1 text-[10.5px] font-mono break-all">
+              ${p.dormlogDebug.sampleRows.map((sr, i) => `<p><b>แถว ${i + 1}:</b> ${esc(sr.join(' | '))}</p>`).join('')}
+            </div>
+          </div>
+        ` : ''}
 
         <!-- กลุ่ม B: ข้อมูลรับทราบ (พับเก็บเป็นค่าเริ่มต้น โทนนิ่ง ไม่สาดสีแดง/ส้ม) -->
         ${infoCount > 0 ? `
