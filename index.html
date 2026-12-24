@@ -321,7 +321,7 @@
 
     <div id="splashSlowBox" class="sp-fade-out hidden mt-5 flex flex-col items-center gap-2">
       <p class="text-[11.5px] text-amber-800 bg-amber-50 border border-amber-200/80 px-3 py-1.5 rounded-full">สัญญาณอินเทอร์เน็ตช้ากว่าปกติ</p>
-      <button type="button" onclick="window.location.reload()" class="h-8 px-4 rounded-full bg-white text-ink font-semibold text-xs border border-line shadow-2xs active:scale-95 transition">โหลดใหม่อีกครั้ง</button>
+      <button type="button" onclick="window.location.reload()" class="h-8 px-4 rounded-full bg-white text-ink font-semibold text-xs border border-line shadow-sm active:scale-95 transition">โหลดใหม่อีกครั้ง</button>
     </div>
 
     <p class="sp-fade-out fixed bottom-[calc(22px+env(safe-area-inset-bottom))] left-0 right-0 text-center text-[11px] font-medium text-muted/65">โรงเรียนพิษณุโลกปัญญานุกูล</p>
@@ -364,7 +364,7 @@
   <!-- 2. เปลือกแอปหลัก -->
   <div id="appShell" class="hidden">
     <header class="no-print sticky top-0 z-30 bg-canvas/95 backdrop-blur-md border-b border-line/80 safe-pt">
-      <div id="sandboxBanner" class="hidden bg-amber-600 text-white px-4 py-2 text-xs shadow-2xs">
+      <div id="sandboxBanner" class="hidden bg-amber-600 text-white px-4 py-2 text-xs shadow-sm">
         <div id="sandboxBannerInner" class="max-w-lg mx-auto"></div>
       </div>
       <div id="offlineBanner" class="hidden bg-amber-500 text-white text-[11.5px] font-semibold px-3 py-1.5 text-center flex items-center justify-center gap-1.5">
@@ -379,11 +379,11 @@
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" onclick="APP.openAccountSheet()" class="h-9 px-2.5 rounded-full bg-white text-xs font-semibold text-ink flex items-center gap-1 shadow-2xs active:scale-95 transition">
+          <button type="button" onclick="APP.openAccountSheet()" class="h-9 px-2.5 rounded-full bg-white text-xs font-semibold text-ink flex items-center gap-1 shadow-sm active:scale-95 transition">
             <span id="headerUserShort" class="max-w-[90px] truncate">บัญชี</span>
             <i data-lucide="chevron-down" class="w-3.5 h-3.5 text-muted"></i>
           </button>
-          <button type="button" onclick="APP.openSettingsSheet()" class="w-9 h-9 rounded-full bg-white text-ink/80 flex items-center justify-center shadow-2xs active:scale-95 transition" title="ตั้งค่า">
+          <button type="button" onclick="APP.openSettingsSheet()" class="w-9 h-9 rounded-full bg-white text-ink/80 flex items-center justify-center shadow-sm active:scale-95 transition" title="ตั้งค่า">
             <i data-lucide="settings" class="w-4 h-4"></i>
           </button>
         </div>
@@ -413,7 +413,7 @@
   <div id="manualPrintArea"></div>
   <datalist id="staffNameDatalist"></datalist>
 
-  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.14) -->
+  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.19) -->
   <script type="module">
     import { FB } from './js/firebase-core.js?v=4.9.14';
     import { SANDBOX } from './js/sandbox-mode.js?v=4.9.14';
@@ -528,7 +528,7 @@
           this._adminModulesPromise = Promise.all([
             import('./js/role-admin.js?v=4.9.18'),
             import('./js/admin-sheet-sync.js?v=4.9.18'),
-            import('./js/admin-excel-import.js?v=4.9.18'),
+            import('./js/admin-excel-import.js?v=4.9.19'),
             import('./js/admin-maintenance.js?v=4.9.18')
           ]).then(([mAdmin, mSync, mExcel, mMaint]) => {
             Object.assign(
@@ -1457,8 +1457,8 @@
                 <p class="text-muted truncate">${esc(p.email)}</p>
               </div>
               ${isAdmin
-                ? `<button type="button" onclick="APP.openStaffSheet('${esc(p.email)}')" class="shrink-0 px-3 py-1.5 rounded-full bg-white text-ink font-semibold shadow-2xs">แก้ไข</button>`
-                : `<button type="button" onclick="APP.openProfileRequestSheet()" class="shrink-0 px-3 py-1.5 rounded-full bg-white text-ink font-semibold shadow-2xs">ขอแก้ไข</button>`
+                ? `<button type="button" onclick="APP.openStaffSheet('${esc(p.email)}')" class="shrink-0 px-3 py-1.5 rounded-full bg-white text-ink font-semibold shadow-sm">แก้ไข</button>`
+                : `<button type="button" onclick="APP.openProfileRequestSheet()" class="shrink-0 px-3 py-1.5 rounded-full bg-white text-ink font-semibold shadow-sm">ขอแก้ไข</button>`
               }
             </div>
 
@@ -1505,7 +1505,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.14</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.19</p>
           </div>
         `, false, false, false);
       },
@@ -1728,7 +1728,7 @@
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
             <div class="min-w-0">
-              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.14)</h3>
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.19)</h3>
               <p class="text-xs text-muted">อ่านง่ายตามบทบาท · สั่งพิมพ์หรือบันทึกเป็น PDF ได้ทันที</p>
             </div>
             <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
@@ -1738,7 +1738,7 @@
               ${allowedRoles.map(rid => {
                 const rm = getRoleMeta(rid);
                 const on = rid === activeRole;
-                return `<button type="button" onclick="APP.openRoleManualSheet('${rid}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-display font-bold border transition ${on ? 'text-white border-transparent shadow-2xs' : 'bg-canvas text-ink border-line'}" style="${on ? `background:${rm.color};` : ''}">${rm.label}</button>`;
+                return `<button type="button" onclick="APP.openRoleManualSheet('${rid}')" class="shrink-0 px-3 py-1.5 rounded-xl text-xs font-display font-bold border transition ${on ? 'text-white border-transparent shadow-sm' : 'bg-canvas text-ink border-line'}" style="${on ? `background:${rm.color};` : ''}">${rm.label}</button>`;
               }).join('')}
             </div>
           ` : ''}
