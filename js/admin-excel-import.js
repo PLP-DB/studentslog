@@ -1,5 +1,5 @@
 /**
- * js/admin-excel-import.js (v4.9.20 — Smart Multi-Format Dormlog Parser & 3-Step Wizard)
+ * js/admin-excel-import.js (v4.9.21 — JSON-Aware Dormlog Unwrapper & Clean Email Validation)
  * นำเข้าประวัติเช็คชื่อย้อนหลังจากไฟล์ Excel (.xlsx) ครบ 5 แท็บ:
  * - Wizard 3 ขั้นตอน (1. ตรวจไฟล์ → 2. บันทึกหอ → 3. ตั้งค่า & นำเข้า) ตาม PLP Waterlily CI
  * - แยกอุณหภูมิต่ำ (<35°C) ออกจากเคสมีไข้จริง + ปรับสถานะขัดแย้งรายคนพร้อมผลลัพธ์สุดท้าย
@@ -199,6 +199,143 @@ export const AdminExcelImportMethods = {
       }
     }
     return null;
+  },
+
+  isJsonLikeString(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return false;
+    if (/^[\{\[]\s*(?:"|\\")/.test(s)) return true;
+    if (s.startsWith('{') && /"(?:at|by|note|dailyNote|behavior|maid|shift|text|message)"\s*:/.test(s)) return true;
+    return false;
+  },
+
+  isValidRecorderId(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s || s.length > 80 || s.includes('\n')) return false;
+    if (s.startsWith('{') || s.startsWith('[') || s.includes('":') || s.includes('{"')) return false;
+    return true;
+  },
+
+  normalizeDormlogNoteText(raw) {
+    return String(raw ?? '')
+      .replace(/\\r\\n|\\n|\\r/g, '\n')
+      .replace(/\r\n/g, '\n')
+      .trim();
+  },
+
+  extractDormlogFromJsonCell(raw) {
+    const str = String(raw ?? '').trim();
+    const emptyMeta = { byRaw: '', timeHHMM: '', atMs: 0, dateISO: '' };
+    if (!this.isJsonLikeString(str)) return { isJson: false, entries: [], meta: emptyMeta };
+
+    let parsed = null;
+    const tryParse = (input) => {
+      try { return JSON.parse(input); } catch (_) { return undefined; }
+    };
+
+    let cur = tryParse(str);
+    if (cur === undefined) cur = tryParse(str.replace(/\r?\n/g, '\\n'));
+    // กรณี double-encoded JSON string
+    if (typeof cur === 'string' && this.isJsonLikeString(cur)) {
+      const inner = tryParse(cur) ?? tryParse(cur.replace(/\r?\n/g, '\\n'));
+      if (inner !== undefined) cur = inner;
+    }
+    if (cur !== undefined && cur !== null && typeof cur === 'object') parsed = cur;
+
+    const entries = [];
+    const meta = { ...emptyMeta };
+    const skipSubKeys = new Set(['behavior', 'maid', 'shift', 'duty', 'staff', 'ratings', 'summary', 'counts', 'metadata', 'meta']);
+
+    const absorbMeta = (obj, target) => {
+      if (!obj || typeof obj !== 'object') return;
+      const byCand = obj.by ?? obj.updatedBy ?? obj.createdBy ?? obj.author ?? obj.email ?? '';
+      if (!target.byRaw && typeof byCand === 'string' && this.isValidRecorderId(byCand)) {
+        target.byRaw = byCand.trim();
+      }
+      const atCand = obj.at ?? obj.updatedAt ?? obj.createdAt ?? obj.timestamp ?? obj.ts ?? '';
+      if (atCand !== '' && atCand !== null && atCand !== undefined) {
+        const ts = this.parseDormlogTimestamp(atCand);
+        if (ts.ms && !target.atMs) target.atMs = ts.ms;
+        if (ts.timeHHMM && !target.timeHHMM) target.timeHHMM = ts.timeHHMM;
+        if (ts.dateISO && !target.dateISO) target.dateISO = ts.dateISO;
+      }
+    };
+
+    const walk = (node, periodHint = '', depth = 0) => {
+      if (!node || typeof node !== 'object' || depth > 3) return;
+      if (Array.isArray(node)) {
+        node.forEach(item => walk(item, periodHint, depth + 1));
+        return;
+      }
+      if (depth === 0) absorbMeta(node, meta);
+
+      const rawNote = node.note ?? node.dailyNote ?? node.text ?? node.message;
+      const localMeta = { byRaw: '', timeHHMM: '', atMs: 0, dateISO: '' };
+      absorbMeta(node, localMeta);
+
+      if (typeof rawNote === 'string') {
+        const cleanNote = this.normalizeDormlogNoteText(rawNote);
+        if (cleanNote && !this.isJsonLikeString(cleanNote)) {
+          const pHint = periodHint || (String(node.period || '').trim().toLowerCase());
+          let tStr = localMeta.timeHHMM || '';
+          if (!tStr && (pHint === 'e' || pHint === 'evening' || pHint === 'เย็น')) tStr = '18:00';
+          else if (!tStr && (pHint === 'm' || pHint === 'morning' || pHint === 'เช้า')) tStr = '08:00';
+          entries.push({
+            note: cleanNote,
+            byRaw: localMeta.byRaw || '',
+            timeHHMM: tStr,
+            atMs: localMeta.atMs || 0,
+            dateISO: localMeta.dateISO || ''
+          });
+        }
+      }
+
+      // ไล่เฉพาะคีย์ย่อยที่อาจเก็บ note (ข้าม behavior/maid/shift/duty/staff)
+      Object.entries(node).forEach(([k, v]) => {
+        if (!v || typeof v !== 'object') return;
+        const kLow = k.toLowerCase();
+        if (skipSubKeys.has(kLow)) return;
+        const nextHint = (kLow === 'm' || kLow === 'morning' || kLow === 'am')
+          ? 'morning'
+          : (kLow === 'e' || kLow === 'evening' || kLow === 'pm' || kLow === 'n' || kLow === 'night')
+            ? 'evening'
+            : periodHint;
+        walk(v, nextHint, depth + 1);
+      });
+    };
+
+    if (parsed) {
+      walk(parsed, '', 0);
+      return { isJson: true, entries, meta };
+    }
+
+    // Fallback กรณีเซลล์ JSON ยาวเกิน 32,767 ตัวอักษรจนโดน Excel ตัดท้ายหรือมี quote เพี้ยน
+    const mNote = str.match(/"(?:note|dailyNote|text|message)"\s*:\s*"((?:\\.|[^"\\])*)"/);
+    const mBy = str.match(/"(?:by|updatedBy|createdBy|author|email)"\s*:\s*"((?:\\.|[^"\\])*)"/);
+    const mAt = str.match(/"(?:at|updatedAt|createdAt|timestamp)"\s*:\s*(\d{10,14})/);
+
+    if (mBy && this.isValidRecorderId(mBy[1])) meta.byRaw = mBy[1].trim();
+    if (mAt) {
+      const ts = this.parseDormlogTimestamp(Number(mAt[1]));
+      meta.atMs = ts.ms || 0;
+      meta.timeHHMM = ts.timeHHMM || '';
+      meta.dateISO = ts.dateISO || '';
+    }
+    if (mNote && mNote[1]) {
+      let decoded = mNote[1];
+      try { decoded = JSON.parse(`"${mNote[1]}"`); } catch (_) { decoded = this.normalizeDormlogNoteText(mNote[1]); }
+      const cleanNote = this.normalizeDormlogNoteText(decoded);
+      if (cleanNote && !this.isJsonLikeString(cleanNote)) {
+        entries.push({
+          note: cleanNote,
+          byRaw: meta.byRaw || '',
+          timeHHMM: meta.timeHHMM || '',
+          atMs: meta.atMs || 0,
+          dateISO: meta.dateISO || ''
+        });
+      }
+    }
+    return { isJson: true, entries, meta };
   },
 
   parseExcelTimeHHMM(val) {
@@ -2001,7 +2138,7 @@ export const AdminExcelImportMethods = {
       };
       const trackEmail = (rawEmail, shName) => {
         const em = String(rawEmail || '').trim();
-        if (!em) return;
+        if (!this.isValidRecorderId(em)) return;
         const low = em.toLowerCase();
         if (!staffByEmail.has(low)) {
           const cur = unmatchedEmailMap.get(low) || { email: em, low, sheets: new Set(), count: 0 };
@@ -2343,9 +2480,10 @@ export const AdminExcelImportMethods = {
         };
       });
 
-      // 5) แปลงแท็บ "dormlog" (รองรับหลายรูปแบบ: หัวคอลัมน์ / pathKey อยู่คอลัมน์ไหนก็ได้ / วันที่+หอแยกคอลัมน์ / วันที่ไทย / Unix ms)
+      // 5) แปลงแท็บ "dormlog" (รองรับทั้งข้อความล้วนและ JSON object จาก Firebase backup + กัน JSON หลุดเข้าชื่อผู้บันทึก)
       const dormlogDaysMap = new Map();
       const dormlogStudentNotes = [];
+      let dormlogJsonNoNoteSkipped = 0;
       const headerMap = this.detectDormlogHeaderMap(dormlogMatrix);
       const isEmailStr = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
       const isPeriodWord = (s) => /^(เช้า|เย็น|กลางวัน|กลางคืน|ดึก|รอบเช้า|รอบเย็น)$/.test(s);
@@ -2364,7 +2502,7 @@ export const AdminExcelImportMethods = {
           if (usedIdxSet.has(c)) continue;
           const rawVal = row[c];
           const strVal = String(rawVal ?? '').trim();
-          if (!strVal) continue;
+          if (!strVal || this.isJsonLikeString(strVal)) continue;
           if (isEmailStr(strVal)) {
             if (!byRaw) byRaw = strVal;
             continue;
@@ -2397,23 +2535,65 @@ export const AdminExcelImportMethods = {
             noteText = textCandidates[teacherIdx === 0 ? 1 : 0].val;
           } else if (preferFirstTextAsNote && textCandidates[0].val.length + 8 >= textCandidates[1].val.length) {
             noteText = textCandidates[0].val;
-            if (!byRaw) byRaw = textCandidates[1].val;
+            if (!byRaw && this.isValidRecorderId(textCandidates[1].val)) byRaw = textCandidates[1].val;
           } else {
             const sortedByLen = [...textCandidates].sort((a, b) => b.val.length - a.val.length);
             noteText = sortedByLen[0].val;
             if (!byRaw) {
               const other = sortedByLen.find(x => x.idx !== sortedByLen[0].idx);
-              if (other && other.val.length <= 50) byRaw = other.val;
+              if (other && other.val.length <= 50 && this.isValidRecorderId(other.val)) byRaw = other.val;
             }
           }
         }
         return { noteText, byRaw, timeHHMM, atMs, tsDateISO, periodWord };
       };
 
+      const pushDormlogEntry = (dlDate, dlDormId, rawNoteVal, rawByVal, timeVal, msVal) => {
+        const cleanNote = this.normalizeDormlogNoteText(rawNoteVal);
+        if (!dlDate || !dlDormId || !cleanNote || this.isJsonLikeString(cleanNote)) return;
+        const cleanBy = this.isValidRecorderId(rawByVal) ? String(rawByVal).trim() : '';
+        if (isHeaderWord(cleanNote) && (!cleanBy || isHeaderWord(cleanBy))) return;
+
+        allDatesSet.add(dlDate);
+        if (cleanBy) trackEmail(cleanBy, 'dormlog');
+
+        const dlKey = `${dlDate}_${dlDormId}`;
+        if (!dormlogDaysMap.has(dlKey)) {
+          dormlogDaysMap.set(dlKey, { key: dlKey, date: dlDate, dormId: dlDormId, entries: [] });
+        }
+        const bucket = dormlogDaysMap.get(dlKey).entries;
+        const normKey = cleanNote.replace(/\s+/g, ' ').trim();
+        const dupIdx = bucket.findIndex(e => e.note.replace(/\s+/g, ' ').trim() === normKey);
+        if (dupIdx >= 0) {
+          // รวมข้อมูล metadata (เวลา/ผู้บันทึก) แทนการแสดงซ้ำ
+          if (!bucket[dupIdx].byRaw && cleanBy) bucket[dupIdx].byRaw = cleanBy;
+          if (!bucket[dupIdx].timeHHMM && timeVal) bucket[dupIdx].timeHHMM = timeVal;
+          if (!bucket[dupIdx].at && msVal) bucket[dupIdx].at = msVal;
+          return;
+        }
+        bucket.push({ note: cleanNote, byRaw: cleanBy, timeHHMM: timeVal || '', at: msVal || 0 });
+      };
+
       dormlogMatrix.forEach((row, rIdx) => {
         if (!Array.isArray(row)) return;
         if (headerMap && rIdx <= headerMap.headerRowIdx) return;
         if (!row.some(cell => String(cell ?? '').trim() !== '')) return;
+
+        // 0) ตรวจจับและแกะคอลัมน์ที่เป็น JSON string ทั้งหมดในแถวก่อน เพื่อไม่ให้ JSON ดิบหลุดเข้า noteText หรือ byRaw
+        const jsonColIdxs = new Set();
+        const jsonEntries = [];
+        const jsonMeta = { byRaw: '', timeHHMM: '', atMs: 0, dateISO: '' };
+        for (let c = 0; c < row.length; c++) {
+          const parsedCell = this.extractDormlogFromJsonCell(row[c]);
+          if (parsedCell.isJson) {
+            jsonColIdxs.add(c);
+            parsedCell.entries.forEach(e => jsonEntries.push(e));
+            if (!jsonMeta.byRaw && parsedCell.meta.byRaw) jsonMeta.byRaw = parsedCell.meta.byRaw;
+            if (!jsonMeta.timeHHMM && parsedCell.meta.timeHHMM) jsonMeta.timeHHMM = parsedCell.meta.timeHHMM;
+            if (!jsonMeta.atMs && parsedCell.meta.atMs) jsonMeta.atMs = parsedCell.meta.atMs;
+            if (!jsonMeta.dateISO && parsedCell.meta.dateISO) jsonMeta.dateISO = parsedCell.meta.dateISO;
+          }
+        }
 
         let date = '';
         let dormId = '';
@@ -2423,119 +2603,139 @@ export const AdminExcelImportMethods = {
         let atMs = 0;
 
         if (headerMap) {
-          if (headerMap.pathCol >= 0) {
+          if (headerMap.pathCol >= 0 && !jsonColIdxs.has(headerMap.pathCol)) {
             const pk = this.parseDormlogPathKey(row[headerMap.pathCol]);
             if (pk) { date = pk.date; dormId = pk.dormId; }
           }
-          if (!date && headerMap.dateCol >= 0) date = this.parseExcelDateISO(row[headerMap.dateCol]);
-          if (!dormId && headerMap.dormCol >= 0) dormId = this.parseExcelDormId(row[headerMap.dormCol]);
-          noteText = headerMap.noteCol >= 0 ? String(row[headerMap.noteCol] ?? '').trim() : '';
-          byRaw = headerMap.byCol >= 0 ? String(row[headerMap.byCol] ?? '').trim() : '';
-          if (headerMap.timeCol >= 0) {
+          if (!date && headerMap.dateCol >= 0 && !jsonColIdxs.has(headerMap.dateCol)) {
+            date = this.parseExcelDateISO(row[headerMap.dateCol]);
+          }
+          if (!dormId && headerMap.dormCol >= 0 && !jsonColIdxs.has(headerMap.dormCol)) {
+            dormId = this.parseExcelDormId(row[headerMap.dormCol]);
+          }
+          if (headerMap.noteCol >= 0 && !jsonColIdxs.has(headerMap.noteCol)) {
+            const cand = String(row[headerMap.noteCol] ?? '').trim();
+            if (!this.isJsonLikeString(cand)) noteText = cand;
+          }
+          if (headerMap.byCol >= 0 && !jsonColIdxs.has(headerMap.byCol)) {
+            const cand = String(row[headerMap.byCol] ?? '').trim();
+            if (this.isValidRecorderId(cand)) byRaw = cand;
+          }
+          if (headerMap.timeCol >= 0 && !jsonColIdxs.has(headerMap.timeCol)) {
             const ts = this.parseDormlogTimestamp(row[headerMap.timeCol]);
             timeHHMM = ts.timeHHMM || '';
             atMs = ts.ms || 0;
             if (!date && ts.dateISO) date = ts.dateISO;
           }
-          if (!timeHHMM && headerMap.periodCol >= 0) {
+          if (!timeHHMM && headerMap.periodCol >= 0 && !jsonColIdxs.has(headerMap.periodCol)) {
             const pv = String(row[headerMap.periodCol] ?? '').trim();
             if (/เย็น|ค่ำ|ดึก|กลางคืน/.test(pv)) timeHHMM = '18:00';
             else if (/เช้า/.test(pv)) timeHHMM = '08:00';
           }
         }
 
-        // Fallback 1: หา pathKey (YYYY-MM-DD_dorm หรือ dailyDormPrivate/...) จากทุกคอลัมน์
-        if (!date || !dormId || !noteText) {
-          let pathIdx = -1;
+        // Fallback 1: หา pathKey (YYYY-MM-DD_dorm หรือ dailyDormPrivate/...) จากทุกคอลัมน์ที่ไม่ใช่ JSON
+        let usedMetaIdxs = new Set([...jsonColIdxs]);
+        if (!date || !dormId) {
           for (let c = 0; c < row.length; c++) {
+            if (jsonColIdxs.has(c)) continue;
             const pk = this.parseDormlogPathKey(row[c]);
-            if (pk) { date = pk.date; dormId = pk.dormId; pathIdx = c; break; }
-          }
-          if (pathIdx >= 0) {
-            const nextB = pathIdx === 0 ? String(row[1] ?? '').trim() : '';
-            const nextBLooksMeta = !nextB || isEmailStr(nextB) || Boolean(this.parseStrictDormId(nextB)) || this.isStandaloneDateCell(row[1]) || Boolean(this.parseDormlogTimestamp(row[1]).ms) || Boolean(this.parseDormlogTimestamp(row[1]).timeHHMM) || isHeaderWord(nextB);
-            if (pathIdx === 0 && !nextBLooksMeta) {
-              noteText = nextB;
-              byRaw = String(row[2] ?? '').trim();
-              const tsE = this.parseDormlogTimestamp(row[4]);
-              timeHHMM = tsE.timeHHMM || '';
-              atMs = tsE.ms || 0;
-              if (!timeHHMM && !atMs) {
-                for (let c = 3; c < row.length; c++) {
-                  const ts = this.parseDormlogTimestamp(row[c]);
-                  if (ts.ms || ts.timeHHMM) { timeHHMM = ts.timeHHMM; atMs = ts.ms; break; }
-                }
-              }
-            } else {
-              const info = classifyRestCols(row, new Set([pathIdx]), true);
-              noteText = info.noteText;
-              byRaw = info.byRaw;
-              timeHHMM = info.timeHHMM;
-              atMs = info.atMs;
-            }
+            if (pk) { date = pk.date; dormId = pk.dormId; usedMetaIdxs.add(c); break; }
           }
         }
 
-        // Fallback 2: แยกคอลัมน์วันที่ (หรือ Unix ms) + คอลัมน์หอนอน อยู่ตรงไหนของแถวก็ได้
-        if (!date || !dormId || !noteText) {
-          let dateIdx = -1, dormIdx = -1, tsFallbackIdx = -1;
+        // Fallback 2: แยกคอลัมน์วันที่ + คอลัมน์หอนอน อยู่ตรงไหนก็ได้
+        if (!date || !dormId) {
+          let dateIdx = -1, dormIdx = -1;
           for (let c = 0; c < row.length; c++) {
-            if (this.isStandaloneDateCell(row[c]) && dateIdx < 0) {
+            if (jsonColIdxs.has(c)) continue;
+            if (!date && this.isStandaloneDateCell(row[c])) {
               date = this.parseExcelDateISO(row[c]);
               dateIdx = c;
+              usedMetaIdxs.add(c);
             }
           }
           for (let c = 0; c < row.length; c++) {
-            if (c === dateIdx) continue;
-            const dm = this.parseStrictDormId(row[c]);
-            if (dm && dormIdx < 0) { dormId = dm; dormIdx = c; break; }
+            if (jsonColIdxs.has(c) || c === dateIdx) continue;
+            if (!dormId) {
+              const dm = this.parseStrictDormId(row[c]);
+              if (dm) { dormId = dm; dormIdx = c; usedMetaIdxs.add(c); break; }
+            }
+          }
+          if (!date && dormId && jsonMeta.dateISO) {
+            date = jsonMeta.dateISO;
           }
           if (!date && dormId) {
             for (let c = 0; c < row.length; c++) {
-              if (c === dormIdx) continue;
+              if (jsonColIdxs.has(c) || c === dormIdx) continue;
               const ts = this.parseDormlogTimestamp(row[c]);
               if (ts.dateISO) {
                 date = ts.dateISO;
-                timeHHMM = ts.timeHHMM || '';
-                atMs = ts.ms || 0;
-                tsFallbackIdx = c;
+                if (!timeHHMM) timeHHMM = ts.timeHHMM || '';
+                if (!atMs) atMs = ts.ms || 0;
+                usedMetaIdxs.add(c);
                 break;
               }
             }
           }
-          if (date && dormId) {
-            const used = new Set([dateIdx, dormIdx, tsFallbackIdx].filter(x => x >= 0));
-            const info = classifyRestCols(row, used, true);
-            noteText = info.noteText;
-            byRaw = info.byRaw;
-            if (!timeHHMM) timeHHMM = info.timeHHMM;
-            if (!atMs) atMs = info.atMs;
-            if (!timeHHMM && info.periodWord) {
-              if (/เย็น|ค่ำ|ดึก|กลางคืน/.test(info.periodWord)) timeHHMM = '18:00';
-              else if (/เช้า/.test(info.periodWord)) timeHHMM = '08:00';
-            }
+        }
+
+        // กรณีพบ entry ที่แกะจาก JSON (มี note จริง)
+        if (jsonEntries.length > 0) {
+          const rest = classifyRestCols(row, usedMetaIdxs, true);
+          const fallbackBy = byRaw || rest.byRaw || jsonMeta.byRaw || '';
+          const fallbackTime = timeHHMM || rest.timeHHMM || jsonMeta.timeHHMM || '';
+          const fallbackMs = atMs || rest.atMs || jsonMeta.atMs || 0;
+          jsonEntries.forEach(je => {
+            const entDate = date || je.dateISO || jsonMeta.dateISO;
+            if (!entDate || !dormId) return;
+            pushDormlogEntry(
+              entDate,
+              dormId,
+              je.note,
+              je.byRaw || fallbackBy,
+              je.timeHHMM || fallbackTime,
+              je.atMs || fallbackMs
+            );
+          });
+          // เผื่อมีข้อความบันทึกธรรมดาที่ต่างจาก JSON อยู่ในคอลัมน์อื่นของแถวเดียวกัน
+          if (noteText && date && dormId) {
+            pushDormlogEntry(date, dormId, noteText, fallbackBy, fallbackTime, fallbackMs);
+          }
+          return;
+        }
+
+        // กรณีไม่ใช่ JSON note (อาจเป็นแถวข้อความล้วน หรือแถว JSON ที่มีแต่ behavior/maid/shift ไม่มี note)
+        if (!noteText) {
+          const rest = classifyRestCols(row, usedMetaIdxs, true);
+          noteText = rest.noteText;
+          if (!byRaw) byRaw = rest.byRaw;
+          if (!timeHHMM) timeHHMM = rest.timeHHMM;
+          if (!atMs) atMs = rest.atMs;
+          if (!timeHHMM && rest.periodWord) {
+            if (/เย็น|ค่ำ|ดึก|กลางคืน/.test(rest.periodWord)) timeHHMM = '18:00';
+            else if (/เช้า/.test(rest.periodWord)) timeHHMM = '08:00';
           }
         }
 
-        if (!date || !dormId || !noteText) return;
-        if (isHeaderWord(noteText) && (!byRaw || isHeaderWord(byRaw))) return;
-
-        if (!timeHHMM && !atMs && row.length > 4) {
+        // ผสานข้อมูล metadata จากคอลัมน์ JSON (ถ้ามีแถวแบบ [path, plainNote, jsonMeta])
+        if (!byRaw && jsonMeta.byRaw) byRaw = jsonMeta.byRaw;
+        if (!timeHHMM && jsonMeta.timeHHMM) timeHHMM = jsonMeta.timeHHMM;
+        if (!atMs && jsonMeta.atMs) atMs = jsonMeta.atMs;
+        if (!timeHHMM && !atMs && row.length > 4 && !jsonColIdxs.has(4)) {
           const tsE = this.parseDormlogTimestamp(row[4]);
           if (tsE.ms || tsE.timeHHMM) { timeHHMM = tsE.timeHHMM; atMs = tsE.ms; }
         }
 
-        allDatesSet.add(date);
-        trackEmail(byRaw, 'dormlog');
-
-        const dlKey = `${date}_${dormId}`;
-        if (!dormlogDaysMap.has(dlKey)) {
-          dormlogDaysMap.set(dlKey, { key: dlKey, date, dormId, entries: [] });
+        if (!noteText || !date || !dormId) {
+          if (jsonColIdxs.size > 0) dormlogJsonNoNoteSkipped++;
+          return;
         }
-        dormlogDaysMap.get(dlKey).entries.push({ note: noteText, byRaw, timeHHMM, at: atMs });
+
+        pushDormlogEntry(date, dormId, noteText, byRaw, timeHHMM, atMs);
       });
 
-      const dormlogDebug = (dormlogSheetName && dormlogMatrix.length > 0 && dormlogDaysMap.size === 0)
+      const dormlogDebug = (dormlogSheetName && dormlogMatrix.length > 0 && dormlogDaysMap.size === 0 && dormlogJsonNoNoteSkipped === 0)
         ? {
             sheetName: dormlogSheetName,
             rowCount: dormlogMatrix.length,
