@@ -413,7 +413,7 @@
   <div id="manualPrintArea"></div>
   <datalist id="staffNameDatalist"></datalist>
 
-  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.21) -->
+  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.22) -->
   <script type="module">
     import { FB } from './js/firebase-core.js?v=4.9.14';
     import { SANDBOX } from './js/sandbox-mode.js?v=4.9.14';
@@ -529,7 +529,7 @@
             import('./js/role-admin.js?v=4.9.18'),
             import('./js/admin-sheet-sync.js?v=4.9.18'),
             import('./js/admin-excel-import.js?v=4.9.21'),
-            import('./js/admin-maintenance.js?v=4.9.18')
+            import('./js/admin-maintenance.js?v=4.9.22')
           ]).then(([mAdmin, mSync, mExcel, mMaint]) => {
             Object.assign(
               this,
@@ -1505,7 +1505,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.21</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.22</p>
           </div>
         `, false, false, false);
       },
@@ -1728,7 +1728,7 @@
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
             <div class="min-w-0">
-              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.21)</h3>
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.22)</h3>
               <p class="text-xs text-muted">อ่านง่ายตามบทบาท · สั่งพิมพ์หรือบันทึกเป็น PDF ได้ทันที</p>
             </div>
             <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
