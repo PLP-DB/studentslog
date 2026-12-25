@@ -1,9 +1,9 @@
 /**
- * sw.js — Service Worker สำหรับ PWA (v4.9.22)
+ * sw.js — Service Worker สำหรับ PWA (v4.9.23)
  * ใช้กลยุทธ์ Network-First (cache: 'no-cache') รับอัปเดตทันที + แคชสำรองตอนเข้าจุดอับสัญญาณ
  * แก้ไข: ไม่ส่ง index.html แทนไฟล์ .js และไม่ดักคำขอ Auth / API ภายนอก
  */
-const CACHE_NAME = 'plp-care-v4.9.22';
+const CACHE_NAME = 'plp-care-v4.9.23';
 const CORE_ASSETS = [
   './',
   './index.html',
