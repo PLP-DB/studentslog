@@ -264,10 +264,74 @@
     #splashScreen.is-zooming .sp-shadow { animation: none; opacity: 0; }
     #splashScreen.is-zooming .sp-fade-out { opacity: 0; }
 
+    /* === Dorm Hero Weather SVG Animations (Morning / Noon / Evening) === */
+    @keyframes plpWeatherSunRays {
+      0%, 100% { transform: rotate(-6deg) scale(0.95); opacity: 0.85; }
+      50% { transform: rotate(8deg) scale(1.06); opacity: 1; }
+    }
+    @keyframes plpWeatherSunPulse {
+      0%, 100% { transform: scale(0.97); }
+      50% { transform: scale(1.04); }
+    }
+    @keyframes plpWeatherCloudDrift {
+      0%, 100% { transform: translate(0px, 0px); }
+      50% { transform: translate(6px, -2px); }
+    }
+    @keyframes plpWeatherNoonSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes plpWeatherMoonSway {
+      0%, 100% { transform: translateY(0px) rotate(-3deg); }
+      50% { transform: translateY(-4px) rotate(4deg); }
+    }
+    @keyframes plpWeatherStarTwinkle {
+      0%, 100% { transform: scale(0.65); opacity: 0.35; }
+      50% { transform: scale(1.25); opacity: 1; }
+    }
+
+    .plp-w-sun-rays {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: plpWeatherSunRays 4.4s ease-in-out infinite;
+    }
+    .plp-w-sun-core {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: plpWeatherSunPulse 4.4s ease-in-out infinite;
+    }
+    .plp-w-cloud {
+      animation: plpWeatherCloudDrift 5.2s ease-in-out infinite;
+    }
+    .plp-w-noon-rays {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: plpWeatherNoonSpin 22s linear infinite;
+    }
+    .plp-w-noon-core {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: plpWeatherSunPulse 3.4s ease-in-out infinite;
+    }
+    .plp-w-moon {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: plpWeatherMoonSway 4.8s ease-in-out infinite;
+    }
+    .plp-w-star {
+      transform-box: fill-box;
+      transform-origin: center;
+    }
+    .plp-w-star-1 { animation: plpWeatherStarTwinkle 2.2s ease-in-out infinite; }
+    .plp-w-star-2 { animation: plpWeatherStarTwinkle 2.8s ease-in-out 0.6s infinite; }
+    .plp-w-star-3 { animation: plpWeatherStarTwinkle 3.2s ease-in-out 1.2s infinite; }
+
     @media (prefers-reduced-motion: reduce) {
       #splashScreen.is-breathing #splashLotusWrap,
       #splashScreen.is-breathing .sp-petal,
-      #splashScreen.is-breathing .sp-shadow { animation: none !important; }
+      #splashScreen.is-breathing .sp-shadow,
+      .plp-w-sun-rays, .plp-w-sun-core, .plp-w-cloud,
+      .plp-w-noon-rays, .plp-w-noon-core, .plp-w-moon, .plp-w-star { animation: none !important; }
       #splashScreen.is-zooming #splashLotusWrap { transform: scale(1.05) !important; }
     }
 
@@ -413,7 +477,7 @@
   <div id="manualPrintArea"></div>
   <datalist id="staffNameDatalist"></datalist>
 
-  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.24) -->
+  <!-- 4. โค้ดแกนกลางเชื่อมทุกบทบาท (ES Modules v4.9.26) -->
   <script type="module">
     import { FB } from './js/firebase-core.js?v=4.9.14';
     import { SANDBOX } from './js/sandbox-mode.js?v=4.9.14';
@@ -425,10 +489,10 @@
       todayISO, addDaysISO, formatThaiDate,
       isLineBrowser, setupDayRolloverWatcher, exportCardAsPng
     } from './js/shared-utils.js?v=4.9.14';
-    import { DormRole } from './js/role-dorm.js?v=4.9.14';
+    import { DormRole } from './js/role-dorm.js?v=4.9.26';
     import { DutyRole } from './js/role-duty.js?v=4.9.14';
     import { HomeroomRole } from './js/role-homeroom.js?v=4.9.14';
-    import { NurseRole } from './js/role-nurse.js?v=4.9.24';
+    import { NurseRole } from './js/role-nurse.js?v=4.9.26';
     import { GovRole } from './js/role-gov.js?v=4.9.14';
 
     window.ROLE_DORM = DormRole;
@@ -1505,7 +1569,7 @@
               </button>
             </div>
 
-            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.24</p>
+            <p class="text-center text-[11px] text-muted/80 pt-1">${esc(cfg.schoolName)} · ${esc(cfg.academicYear)}/${esc(cfg.term)} · v4.9.26</p>
           </div>
         `, false, false, false);
       },
@@ -1728,7 +1792,7 @@
         this.openSheet(`
           <div class="p-4 pb-3 border-b border-line flex items-center justify-between shrink-0">
             <div class="min-w-0">
-              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.24)</h3>
+              <h3 class="font-display font-bold text-base text-ink truncate">คู่มือการใช้งานระบบ (v4.9.26)</h3>
               <p class="text-xs text-muted">อ่านง่ายตามบทบาท · สั่งพิมพ์หรือบันทึกเป็น PDF ได้ทันที</p>
             </div>
             <button onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-canvas text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
