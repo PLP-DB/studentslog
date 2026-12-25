@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.14 — Thai Waterlily Native UI · Anti-Flicker & Bugfix Edition)
+ * js/role-nurse.js (v4.9.23 — Compact 2-Row Filters, Export Menu & Scoped ATK Stats)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - Anti-Flicker: scheduleRender() Coalescing, Delayed Skeleton 180ms, ตรึงแถบสมุดบัตร ปชช. + แถบวันไม่กระโดด
  * - สมุดบัตร ปชช. 6 หอ: แถบสรุป 1 บรรทัดด้านบนสุด + ช่องแก้จำนวนบัตรที่นับได้จริง + โน้ตพยาบาล
@@ -741,6 +741,9 @@ export const NurseRole = {
   statsMonthIdx: new Date().getMonth(),
   statsYearBE: new Date().getFullYear() + 543,
   statsTerm: '1',
+  statsScope: 'in_school',         // 'in_school' | 'entry_atk' | 'all'
+  _pathogenExportMenuOpen: false,
+  _statsExportMenuOpen: false,
   medsFilterType: 'all',
   sarDailyMode: 'bar',             // 'bar' | 'calendar' | 'matrix'
   sarHideZeroDays: false,
@@ -4989,7 +4992,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             <span class="text-[11px] font-semibold text-muted tnums">เน้นจุดกระจุก (≥${hotTh})</span>
             <button type="button" role="switch" aria-checked="${this.pathogenClusterHotspotOnly ? 'true' : 'false'}" onclick="window.ROLE_NURSE.togglePathogenClusterHotspot()"
               class="w-9 h-5 rounded-full p-0.5 transition flex items-center ${this.pathogenClusterHotspotOnly ? 'bg-[#203A3C] justify-end' : 'bg-[#CBD5E1] justify-start'}">
-              <span class="w-4 h-4 rounded-full bg-white shadow-2xs block"></span>
+              <span class="w-4 h-4 rounded-full bg-white shadow-sm block"></span>
             </button>
           </label>
         </div>
@@ -5124,7 +5127,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         </div>
         <div class="bg-[#EBF1F6] p-0.5 rounded-xl flex items-center shrink-0">
           ${[['bar','แท่งซ้อน'],['calendar','ปฏิทิน'],['cluster','คลัสเตอร์']].map(([mk, ml]) => `
-            <button type="button" data-epi-mode-btn="${mk}" onclick="window.ROLE_NURSE.setPathogenEpiMode('${mk}')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${mode===mk ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${ml}</button>
+            <button type="button" data-epi-mode-btn="${mk}" onclick="window.ROLE_NURSE.setPathogenEpiMode('${mk}')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${mode===mk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${ml}</button>
           `).join('')}
         </div>
       </div>
@@ -5453,117 +5456,81 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     root.innerHTML = `
       <div class="space-y-4">
-        <!-- แผงควบคุมช่วงข้อมูล ตัวกรอง และส่งออก (สไตล์เดียวกันทั้งกล่อง ไม่ล้นจอ) -->
-        <section class="soft-card p-3.5 space-y-2.5 min-w-0 max-w-full">
-          <!-- แถว 1: หัวข้อ + ช่วงวันที่บรรทัดเดียว + ปุ่มตัวกรอง -->
-          <div class="flex items-center justify-between gap-2 min-w-0">
-            <div class="min-w-0">
-              <p class="font-bold text-sm text-ink leading-tight truncate">ช่วงข้อมูลสถิติ</p>
-              <p class="text-[11px] text-muted tnums truncate mt-0.5">${esc(formatCompactThaiRange(an.start, an.end))}</p>
-            </div>
-            <button type="button" onclick="window.ROLE_NURSE.pathogenFiltersOpen=!window.ROLE_NURSE.pathogenFiltersOpen;window.APP.render();"
-              class="shrink-0 h-8 px-2.5 rounded-xl font-bold text-[11px] flex items-center gap-1.5 transition active:scale-95 ${this.pathogenFiltersOpen || activeExtraFilters.length ? 'bg-[#3F8897] text-white' : 'bg-[#F2F7FD] text-ink'}">
-              <i data-lucide="sliders-horizontal" class="w-3.5 h-3.5"></i>
-              <span>ตัวกรอง${activeExtraFilters.length ? ` (${activeExtraFilters.length})` : ''}</span>
-            </button>
-          </div>
+        <!-- แผงตัวกรอง 2 แถวถาวร (Dropdown ล้วน + ปุ่มส่งออกรวม 1 ปุ่ม) -->
+        ${this._pathogenExportMenuOpen ? `<div onclick="window.ROLE_NURSE.closeExportMenus()" class="fixed inset-0 z-30"></div>` : ''}
+        <section class="soft-card p-3 space-y-2 min-w-0 max-w-full relative ${this._pathogenExportMenuOpen ? 'z-40' : ''}">
+          <!-- แถว 1: ช่วงเวลา + ตัวเลือกย่อย + ปุ่มส่งออก ▾ -->
+          <div class="flex items-center gap-1.5 min-w-0">
+            <select onchange="window.ROLE_NURSE.setPathogenStatsPreset(this.value)" class="h-9 bg-[#F2F7FD] rounded-xl px-2 text-[11.5px] font-bold text-ink outline-none shrink-0">
+              ${[['7d','7 วัน'],['14d','14 วัน'],['month','รายเดือน'],['term','ภาคเรียน'],['year','ปีการศึกษา'],['custom','กำหนดเอง']].map(([k, lbl]) => `
+                <option value="${k}" ${this.pathogenStatsPreset===k?'selected':''}>${lbl}</option>
+              `).join('')}
+            </select>
 
-          <!-- แถว 2: ช่วงเวลา 6 ตัวเลือกแบบกริด 3x2 เห็นครบไม่ต้องเลื่อน -->
-          <div class="grid grid-cols-3 gap-1.5">
-            ${[['7d','7 วัน'],['14d','14 วัน'],['month','รายเดือน'],['term','ภาคเรียน'],['year','ปีการศึกษา'],['custom','กำหนดเอง']].map(([k, lbl]) => `
-              <button type="button" onclick="window.ROLE_NURSE.setPathogenStatsPreset('${k}')"
-                class="h-8 rounded-xl font-bold text-[11.5px] transition active:scale-[0.98] ${this.pathogenStatsPreset===k ? 'bg-[#203A3C] text-white' : 'bg-[#F2F7FD] text-ink'}">${lbl}</button>
-            `).join('')}
-          </div>
-
-          <!-- แถว 2b: ตัวเลือกย่อยตามช่วงเวลาที่เลือก -->
-          ${this.pathogenStatsPreset === 'month' ? `
-            <div class="flex items-center gap-1.5 min-w-0">
-              <select onchange="window.ROLE_NURSE.pathogenStatsMonthIdx=Number(this.value);window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+            ${this.pathogenStatsPreset === 'month' ? `
+              <select onchange="window.ROLE_NURSE.pathogenStatsMonthIdx=Number(this.value);window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none text-[11.5px]">
                 ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.pathogenStatsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
               </select>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'term' ? `
-            <div class="flex items-center gap-1.5 min-w-0">
-              <select onchange="window.ROLE_NURSE.pathogenStatsTerm=this.value;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
-                <option value="1" ${String(this.pathogenStatsTerm)==='1'?'selected':''}>ภาคเรียนที่ 1 (พ.ค. – ต.ค.)</option>
-                <option value="2" ${String(this.pathogenStatsTerm)!=='1'?'selected':''}>ภาคเรียนที่ 2 (พ.ย. – เม.ย.)</option>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-[58px] shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-1.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
+            ` : this.pathogenStatsPreset === 'term' ? `
+              <select onchange="window.ROLE_NURSE.pathogenStatsTerm=this.value;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none text-[11.5px]">
+                <option value="1" ${String(this.pathogenStatsTerm)==='1'?'selected':''}>เทอม 1</option>
+                <option value="2" ${String(this.pathogenStatsTerm)!=='1'?'selected':''}>เทอม 2</option>
               </select>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'year' ? `
-            <div class="flex items-center gap-2 min-w-0">
-              <span class="text-xs font-semibold text-muted shrink-0">ปีการศึกษา (พ.ศ.)</span>
-              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
-            </div>
-          ` : this.pathogenStatsPreset === 'custom' ? `
-            <div class="grid grid-cols-2 gap-1.5">
-              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('start')" class="h-9 px-2.5 rounded-xl bg-[#F2F7FD] flex items-center justify-between gap-1 text-xs font-semibold text-ink tnums">
-                <span class="text-muted font-normal">เริ่ม</span>
-                <span class="truncate">${formatThaiDate(an.start)}</span>
-              </button>
-              <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('end')" class="h-9 px-2.5 rounded-xl bg-[#F2F7FD] flex items-center justify-between gap-1 text-xs font-semibold text-ink tnums">
-                <span class="text-muted font-normal">ถึง</span>
-                <span class="truncate">${formatThaiDate(an.end)}</span>
-              </button>
-            </div>
-          ` : ''}
-
-          <!-- แถว 3: ขอบเขตพื้นที่แบบ Segmented เต็มความกว้าง -->
-          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
-            ${[['in_school','ใน รร.'],['pre_entry','ก่อนเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
-              <button type="button" onclick="window.ROLE_NURSE.pathogenStatsScope='${sk}';window.APP.render();"
-                class="h-7 rounded-lg font-bold text-[11px] transition ${this.pathogenStatsScope===sk ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${sl}</button>
-            `).join('')}
-          </div>
-
-          <!-- แถบตัวกรองที่เลือกอยู่ (เมื่อพับซ่อนลิ้นชักตัวกรอง) -->
-          ${!this.pathogenFiltersOpen && activeExtraFilters.length ? `
-            <div class="flex flex-wrap gap-1.5">
-              ${activeExtraFilters.map(f => `
-                <button type="button" onclick="window.ROLE_NURSE.clearPathogenAnalyticsFilter('${f.key}')" class="h-7 px-2.5 rounded-xl bg-[#E6F1F4] text-[#203A3C] font-semibold text-[11px] inline-flex items-center gap-1">
-                  <span>${esc(f.label)}</span><span class="opacity-70">×</span>
-                </button>
-              `).join('')}
-            </div>
-          ` : ''}
-
-          <!-- แถว 4: ลิ้นชักตัวกรองละเอียด (3 Dropdown ทรงเดียวกัน ไม่มีขอบดำ) -->
-          ${this.pathogenFiltersOpen ? `
-            <div class="pt-2 border-t border-line/60 space-y-2">
-              <div class="grid grid-cols-3 gap-1.5">
-                <select onchange="window.ROLE_NURSE.pathogenStatsDisease=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
-                  <option value="ทั้งหมด">ทุกโรค</option>
-                  ${allDisOpts.map(d => `<option value="${esc(d)}" ${this.pathogenStatsDisease===d?'selected':''}>${esc(d)}</option>`).join('')}
-                </select>
-                <select onchange="window.ROLE_NURSE.pathogenStatsDorm=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
-                  <option value="all">ทุกหอ</option>
-                  ${DORMS.map(dm => `<option value="${dm.id}" ${this.pathogenStatsDorm===dm.id?'selected':''}>หอ${dm.short}</option>`).join('')}
-                  <option value="day" ${this.pathogenStatsDorm==='day'?'selected':''}>ไป-กลับ</option>
-                </select>
-                <select onchange="window.ROLE_NURSE.pathogenStatsClass=this.value;window.APP.render();" class="w-full min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 text-xs font-semibold text-ink outline-none border-0">
-                  <option value="all">ทุกห้อง</option>
-                  ${allClassOpts.map(cl => `<option value="${esc(cl)}" ${this.pathogenStatsClass===cl?'selected':''}>${esc(cl)}</option>`).join('')}
-                </select>
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="w-[58px] shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-1.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
+            ` : this.pathogenStatsPreset === 'year' ? `
+              <input type="number" value="${this.pathogenStatsYearBE}" onchange="window.ROLE_NURSE.pathogenStatsYearBE=Number(this.value)||2569;window.ROLE_NURSE.syncPathogenStatsRangeFromPreset();window.APP.render();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
+            ` : this.pathogenStatsPreset === 'custom' ? `
+              <div class="flex-1 min-w-0 grid grid-cols-2 gap-1">
+                <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('start')" class="h-9 px-2 rounded-xl bg-[#F2F7FD] text-[11px] font-semibold text-ink truncate tnums">${formatThaiDate(an.start)}</button>
+                <button type="button" onclick="window.ROLE_NURSE.pickPathogenStatsDate('end')" class="h-9 px-2 rounded-xl bg-[#F2F7FD] text-[11px] font-semibold text-ink truncate tnums">${formatThaiDate(an.end)}</button>
               </div>
-              ${activeExtraFilters.length ? `
-                <button type="button" onclick="window.ROLE_NURSE.clearPathogenAnalyticsFilter('all')" class="text-[11px] font-bold text-[#3F8897]">ล้างตัวกรองโรค/หอ/ห้องทั้งหมด</button>
+            ` : `
+              <div class="flex-1 min-w-0 h-9 px-2.5 rounded-xl bg-[#F2F7FD] flex items-center text-[11px] font-semibold text-muted truncate tnums">${esc(formatCompactThaiRange(an.start, an.end))}</div>
+            `}
+
+            <div class="relative shrink-0">
+              <button type="button" onclick="window.ROLE_NURSE.togglePathogenExportMenu()" class="h-9 px-2.5 rounded-xl bg-[#203A3C] text-white font-bold text-[11.5px] inline-flex items-center gap-1 active:scale-95 transition">
+                <i data-lucide="share" class="w-3.5 h-3.5"></i>
+                <span>ส่งออก</span>
+                <i data-lucide="chevron-down" class="w-3 h-3 opacity-80"></i>
+              </button>
+              ${this._pathogenExportMenuOpen ? `
+                <div class="absolute right-0 mt-1.5 w-48 rounded-2xl bg-white border border-line shadow-xl py-1.5 z-40 text-xs">
+                  <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.copyPathogenAnalyticsLine();" class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                    <i data-lucide="copy" class="w-4 h-4 text-[#2B825C] shrink-0"></i><span>คัดลอกข้อความ LINE</span>
+                  </button>
+                  <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.openPathogenWordSheet();" ${this.exportingWord ? 'disabled' : ''} class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                    <i data-lucide="file-text" class="w-4 h-4 text-[#2B79AE] shrink-0"></i><span>รายงาน Word (.docx)</span>
+                  </button>
+                  <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.exportPathogenAnalyticsExcel();" class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4 text-[#203A3C] shrink-0"></i><span>ไฟล์ Excel (.xlsx)</span>
+                  </button>
+                </div>
               ` : ''}
             </div>
-          ` : ''}
+          </div>
 
-          <!-- แถว 5: แถบส่งออก 3 ช่องเท่ากัน ทรงเดียวกัน -->
-          <div class="pt-2 border-t border-line/60 grid grid-cols-3 gap-1.5">
-            <button type="button" onclick="window.ROLE_NURSE.copyPathogenAnalyticsLine()" class="h-9 rounded-xl bg-[#F2F7FD] text-ink font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-              <i data-lucide="copy" class="w-3.5 h-3.5 text-[#2B825C]"></i> <span>LINE</span>
-            </button>
-            <button type="button" onclick="window.ROLE_NURSE.openPathogenWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="h-9 rounded-xl bg-[#2B79AE] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-              <i data-lucide="file-text" class="w-3.5 h-3.5"></i> <span>Word</span>
-            </button>
-            <button type="button" onclick="window.ROLE_NURSE.exportPathogenAnalyticsExcel()" class="h-9 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>Excel</span>
-            </button>
+          <!-- แถว 2: ขอบเขต + โรค + หอนอน + ห้องเรียน (4 Dropdown ครบจบในแถวเดียว) -->
+          <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            <select onchange="window.ROLE_NURSE.pathogenStatsScope=this.value;window.APP.render();" class="w-full min-w-0 h-9 rounded-xl px-2 text-[11.5px] font-bold outline-none border-0 ${this.pathogenStatsScope!=='in_school' ? 'bg-[#E6F1F4] text-[#203A3C]' : 'bg-[#F2F7FD] text-ink'}">
+              <option value="in_school" ${this.pathogenStatsScope==='in_school'?'selected':''}>ใน รร.</option>
+              <option value="pre_entry" ${this.pathogenStatsScope==='pre_entry'?'selected':''}>รับเข้า รร.</option>
+              <option value="all" ${this.pathogenStatsScope==='all'?'selected':''}>ทั้งหมด</option>
+            </select>
+            <select onchange="window.ROLE_NURSE.pathogenStatsDisease=this.value;window.APP.render();" class="w-full min-w-0 h-9 rounded-xl px-2 text-[11.5px] font-semibold outline-none border-0 ${this.pathogenStatsDisease!=='ทั้งหมด' ? 'bg-[#E6F1F4] text-[#203A3C]' : 'bg-[#F2F7FD] text-ink'}">
+              <option value="ทั้งหมด">ทุกโรค</option>
+              ${allDisOpts.map(d => `<option value="${esc(d)}" ${this.pathogenStatsDisease===d?'selected':''}>${esc(d)}</option>`).join('')}
+            </select>
+            <select onchange="window.ROLE_NURSE.pathogenStatsDorm=this.value;window.APP.render();" class="w-full min-w-0 h-9 rounded-xl px-2 text-[11.5px] font-semibold outline-none border-0 ${this.pathogenStatsDorm!=='all' ? 'bg-[#E6F1F4] text-[#203A3C]' : 'bg-[#F2F7FD] text-ink'}">
+              <option value="all">ทุกหอ</option>
+              ${DORMS.map(dm => `<option value="${dm.id}" ${this.pathogenStatsDorm===dm.id?'selected':''}>หอ${dm.short}</option>`).join('')}
+              <option value="day" ${this.pathogenStatsDorm==='day'?'selected':''}>ไป-กลับ</option>
+            </select>
+            <select onchange="window.ROLE_NURSE.pathogenStatsClass=this.value;window.APP.render();" class="w-full min-w-0 h-9 rounded-xl px-2 text-[11.5px] font-semibold outline-none border-0 ${this.pathogenStatsClass!=='all' ? 'bg-[#E6F1F4] text-[#203A3C]' : 'bg-[#F2F7FD] text-ink'}">
+              <option value="all">ทุกห้อง</option>
+              ${allClassOpts.map(cl => `<option value="${esc(cl)}" ${this.pathogenStatsClass===cl?'selected':''}>${esc(cl)}</option>`).join('')}
+            </select>
           </div>
         </section>
 
@@ -5701,7 +5668,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
   copyPathogenAnalyticsLine() {
     const an = this.computeFilteredPathogenAnalytics();
     const particle = this.app.profile?.particle || 'ค่ะ';
-    const scopeTxt = this.pathogenStatsScope === 'in_school' ? 'เฉพาะพบในโรงเรียน' : this.pathogenStatsScope === 'pre_entry' ? 'เฉพาะพบก่อนเข้าโรงเรียน' : 'ทั้งหมด';
+    const scopeTxt = this.pathogenStatsScope === 'in_school' ? 'เฉพาะพบในโรงเรียน' : this.pathogenStatsScope === 'pre_entry' ? 'เฉพาะรับเข้าโรงเรียน' : 'ทั้งหมด';
     const schoolName = this.app.getCfg().schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
 
     const dMap = {};
@@ -5779,7 +5746,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         ev.dormId === 'day' ? 'ไป-กลับ' : `หอ${ev.dormShort}`,
         formatDiseaseCombinationLabel(canon),
         canon.length > 1 ? 'โรคพบร่วม' : 'โรคพบเดี่ยว',
-        ev.preEntry ? 'ก่อนเข้า รร. (Pre-entry)' : 'ในโรงเรียน',
+        ev.preEntry ? 'รับเข้า รร. (Pre-entry)' : 'ในโรงเรียน',
         ev.source || '-',
         ev.note || '-'
       ]);
@@ -5851,6 +5818,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       </div>
 
       <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+        <div class="space-y-1.5">
+          <label class="plp-label">ขอบเขตข้อมูลในรายงาน</label>
+          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
+            ${[['in_school','ใน รร.'],['entry_atk','รับเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
+              <button type="button" onclick="window.ROLE_NURSE.statsScope='${sk}';window.ROLE_NURSE.renderNurseSarWordSheet();" class="h-8 rounded-lg font-bold text-[11px] transition ${this.statsScope===sk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${sl}</button>
+            `).join('')}
+          </div>
+          <p class="text-[11px] text-muted">${esc(this.getStatsScopeMeta().full)}</p>
+        </div>
+
         <div class="plp-field">
           <label class="plp-label">ชื่อหัวรายงาน (บรรทัดที่ 1)</label>
           <input type="text" value="${esc(d.titleLine1)}" oninput="window.ROLE_NURSE._pathogenWordDraft.titleLine1=this.value;" class="plp-input font-semibold" />
@@ -6726,9 +6703,90 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     }
   },
 
+  closeExportMenus() {
+    if (!this._pathogenExportMenuOpen && !this._statsExportMenuOpen) return;
+    this._pathogenExportMenuOpen = false;
+    this._statsExportMenuOpen = false;
+    this.app.render();
+  },
+
+  togglePathogenExportMenu() {
+    this._statsExportMenuOpen = false;
+    this._pathogenExportMenuOpen = !this._pathogenExportMenuOpen;
+    this.app.render();
+  },
+
+  toggleStatsExportMenu() {
+    this._pathogenExportMenuOpen = false;
+    this._statsExportMenuOpen = !this._statsExportMenuOpen;
+    this.app.render();
+  },
+
+  getStatsScopeMeta(scope = this.statsScope) {
+    if (scope === 'entry_atk') {
+      return {
+        key: 'entry_atk',
+        short: 'รับเข้า รร.',
+        full: 'เฉพาะการตรวจ ATK รับเข้าโรงเรียน (รวมกรณีมีอาการร่วม)',
+        fileTag: 'รับเข้าโรงเรียน'
+      };
+    }
+    if (scope === 'all') {
+      return {
+        key: 'all',
+        short: 'ทั้งหมด',
+        full: 'ทั้งหมด (รวมเคสในโรงเรียนและการตรวจ ATK รับเข้า)',
+        fileTag: 'ทั้งหมด'
+      };
+    }
+    return {
+      key: 'in_school',
+      short: 'ใน รร.',
+      full: 'เฉพาะเคสเจ็บป่วยในโรงเรียน (ไม่รวมการตรวจ ATK รับเข้า)',
+      fileTag: 'ในโรงเรียน'
+    };
+  },
+
+  isCaseMatchingStatsScope(c, scope = this.statsScope) {
+    if (scope === 'all') return true;
+    const symMaster = this.app?.getCfg()?.symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+    const isEntry = typeof FB.isEntryAtkCase === 'function'
+      ? FB.isEntryAtkCase(c, symMaster)
+      : (Boolean(c?.preEntry) || (() => {
+          const raw = Array.isArray(c?.symptoms) ? c.symptoms.join(' ') : String(c?.symptoms || '');
+          const low = raw.toLowerCase();
+          return low.includes('รับเข้า') && (low.includes('atk') || low.includes('covid') || low.includes('โควิด'));
+        })());
+    return scope === 'entry_atk' ? isEntry : !isEntry;
+  },
+
+  getScopedStatsSlice(stDoc, scope = this.statsScope) {
+    if (!stDoc || stDoc._empty) return null;
+    if (scope === 'all') return stDoc;
+    if (stDoc.byScope) {
+      return scope === 'entry_atk' ? (stDoc.byScope.entryAtk || null) : (stDoc.byScope.inSchool || null);
+    }
+    // fallback สำหรับเดือนเก่าที่ปิดปีการศึกษาไปแล้ว (ไม่มีเคสดิบใน Firestore ให้คำนวณแยกย้อนหลัง)
+    return scope === 'in_school' ? stDoc : null;
+  },
+
+  setStatsScope(scope) {
+    const next = (scope === 'entry_atk' || scope === 'all') ? scope : 'in_school';
+    if (this.statsScope === next) return;
+    this.statsScope = next;
+    this._statsExportMenuOpen = false;
+    this.loadStatsForCurrentPeriod(false);
+  },
+
   async loadStatsForCurrentPeriod(forceRefresh = false) {
     const yms = this.getPeriodMonthKeys();
-    const missing = forceRefresh ? yms : yms.filter(ym => !this.monthlyStatsCache[ym]);
+    const needsScopeUpgrade = (doc) => Boolean(
+      doc && !doc._empty && !doc._archivedLegacy && !doc.byScope && (doc.totalVisits ?? doc.totalCases ?? 0) > 0
+    );
+    const missing = forceRefresh
+      ? yms
+      : yms.filter(ym => !this.monthlyStatsCache[ym] || (this.statsScope !== 'all' && needsScopeUpgrade(this.monthlyStatsCache[ym])));
+
     if (missing.length) {
       this.statsLoading = true;
       if (this.tab === 'stats') this.scheduleAppRender();
@@ -6744,6 +6802,11 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             data = typeof FB.getMonthlyStatsCached === 'function'
               ? await FB.getMonthlyStatsCached(ym, forceRefresh)
               : await FB.getDocOnce(['infirmaryMonthlyStats', ym]);
+          }
+          // อัปเกรดเอกสารเดือนเก่าที่ยังไม่มี byScope ครั้งเดียวจบ (ปลอดภัยกับปีที่ปิดปีการศึกษาไปแล้วด้วย preserveIfEmpty)
+          if (data && !data.byScope && !data._archivedLegacy && (data.totalVisits ?? data.totalCases ?? 0) > 0 && typeof FB.recomputeMonthlyStatsForMonth === 'function') {
+            const upgraded = await FB.recomputeMonthlyStatsForMonth(ym, symMaster, { preserveIfEmpty: true });
+            if (upgraded) data = upgraded;
           }
           this.monthlyStatsCache[ym] = data || { ym, _empty: true };
         } catch (_) {
@@ -6764,7 +6827,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     }
   },
 
-  aggregateStatsForPeriod() {
+  aggregateStatsForPeriod(scopeOverride = null) {
+    const activeScope = scopeOverride || this.statsScope || 'in_school';
     const yms = this.getPeriodMonthKeys();
     const holidays = this.app.getCfg().holidays || [];
     const dormIds = [...DORMS.map(d => d.id), 'day'];
@@ -6780,6 +6844,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     let workDayVisits = 0, workDaysWithData = 0, totalCalendarWorkdays = 0;
     let holidayVisits = 0, holidaysWithData = 0, totalCalendarHolidays = 0;
     let peakDayCount = 0, peakDayISO = '';
+    let hasLegacyUnscopedMonths = false;
 
     const monthlySeries = yms.map(ym => {
       const [yy, mm] = ym.split('-').map(Number);
@@ -6797,8 +6862,14 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         else totalCalendarWorkdays++;
       }
 
-      const stDoc = this.monthlyStatsCache[ym];
-      if (!stDoc || stDoc._empty) return;
+      const rawDoc = this.monthlyStatsCache[ym];
+      if (!rawDoc || rawDoc._empty) return;
+      if (activeScope !== 'all' && !rawDoc.byScope && (rawDoc.totalVisits ?? rawDoc.totalCases ?? 0) > 0) {
+        hasLegacyUnscopedMonths = true;
+      }
+
+      const stDoc = this.getScopedStatsSlice(rawDoc, activeScope);
+      if (!stDoc) return;
 
       totalVisits += (stDoc.totalVisits ?? stDoc.totalCases ?? 0);
       uniqueSum += (stDoc.uniqueCount || 0);
@@ -6860,8 +6931,14 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const topStudentsList = Object.values(freqMap).sort((a, b) => b.count - a.count).slice(0, 3);
     const peakDayLabel = peakDayISO ? `${formatThaiDate(peakDayISO)} (${peakDayCount} ครั้ง)` : '-';
     const refAvgMins = refStats.referDurationCount ? Math.round(refStats.referDurationTotalMins / refStats.referDurationCount) : 0;
+    const singleRawDoc = yms.length === 1 ? (this.monthlyStatsCache[yms[0]] || null) : null;
+    const singleScopedSlice = singleRawDoc ? this.getScopedStatsSlice(singleRawDoc, activeScope) : null;
+    const singleDoc = singleRawDoc
+      ? { ym: singleRawDoc.ym, daysInMonth: singleRawDoc.daysInMonth, ...(singleScopedSlice || {}) }
+      : null;
 
     return {
+      scope: activeScope,
       yms,
       totalVisits,
       uniqueCount: uniqueSum,
@@ -6882,7 +6959,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       peakDayLabel,
       topStudentsList,
       monthlySeries,
-      singleDoc: yms.length === 1 ? (this.monthlyStatsCache[yms[0]] || null) : null
+      singleDoc,
+      hasLegacyUnscopedMonths
     };
   },
 
@@ -6929,10 +7007,15 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     const topSymRows = this.sarShowAllSymptoms ? allSymRows : allSymRows.slice(0, 8);
     const maxSymCnt = Math.max(1, ...allSymRows.map(x => x[1]));
 
-    // นับยอดโรคเฝ้าระวังจริงในโรงเรียนในช่วงเวลา (ตัด Pre-entry และรองรับ Co-infection)
+    const scopeMeta = this.getStatsScopeMeta();
     const livePathogenMap = {};
     this.getNormalizedPathogenEvents()
-      .filter(ev => !ev.preEntry && ev.date >= range.start && ev.date <= range.end)
+      .filter(ev => {
+        if (ev.date < range.start || ev.date > range.end) return false;
+        if (this.statsScope === 'in_school') return !ev.preEntry;
+        if (this.statsScope === 'entry_atk') return Boolean(ev.preEntry);
+        return true;
+      })
       .forEach(ev => {
         ev.diseases.forEach(dis => {
           livePathogenMap[dis] = (livePathogenMap[dis] || 0) + 1;
@@ -6943,6 +7026,11 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       pathogenMap[dis] = Math.max(pathogenMap[dis] || 0, cnt);
     });
     const pathogenEntries = Object.entries(pathogenMap).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+    const pathogenCardTitle = this.statsScope === 'entry_atk'
+      ? 'สรุปโรคระบาด / โรคติดต่อ (รับเข้า รร.)'
+      : this.statsScope === 'all'
+        ? 'สรุปโรคระบาด / โรคติดต่อ (ทั้งหมด)'
+        : 'สรุปโรคระบาด / โรคติดต่อในโรงเรียน';
 
     root.innerHTML = `
       <div class="space-y-4 text-xs">
@@ -6952,45 +7040,64 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         </div>
 
         ${this.statsSubTab === 'meds' ? this.renderMedsAndSleepSubTabHTML() : `
-          <section class="soft-card p-3.5 space-y-2.5 min-w-0 max-w-full">
-            <!-- แถว 1: สลับช่วงเวลา -->
-            <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
-              ${[['month','รายเดือน'],['term','รายภาคเรียน'],['year','รายปีการศึกษา']].map(([gk, glbl]) => {
-                const on = this.statsGranularity === gk;
-                return `<button type="button" onclick="window.ROLE_NURSE.statsGranularity='${gk}';window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${on ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${glbl}</button>`;
-              }).join('')}
-            </div>
-
-            <!-- แถว 2: ตัวเลือกเดือน/ภาคเรียน/ปี + ปุ่มอัปเดต -->
+          ${this._statsExportMenuOpen ? `<div onclick="window.ROLE_NURSE.closeExportMenus()" class="fixed inset-0 z-30"></div>` : ''}
+          <section class="soft-card p-3 space-y-2 min-w-0 max-w-full relative ${this._statsExportMenuOpen ? 'z-40' : ''}">
+            <!-- แถว 1: ช่วงเวลา (Dropdown) + เดือน/เทอม/ปี + ปุ่มส่งออก ▾ -->
             <div class="flex items-center gap-1.5 min-w-0">
+              <select onchange="window.ROLE_NURSE.statsGranularity=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="h-9 bg-[#F2F7FD] rounded-xl px-2 text-[11.5px] font-bold text-ink outline-none shrink-0">
+                <option value="month" ${this.statsGranularity==='month'?'selected':''}>รายเดือน</option>
+                <option value="term" ${this.statsGranularity==='term'?'selected':''}>ภาคเรียน</option>
+                <option value="year" ${this.statsGranularity==='year'?'selected':''}>ปีการศึกษา</option>
+              </select>
+
               ${this.statsGranularity === 'month' ? `
-                <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
+                <select onchange="window.ROLE_NURSE.statsMonthIdx=Number(this.value);window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none text-[11.5px]">
                   ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${this.statsMonthIdx===idx?'selected':''}>${mn}</option>`).join('')}
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-[58px] shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-1.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
               ` : this.statsGranularity === 'term' ? `
-                <select onchange="window.ROLE_NURSE.statsTerm=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none text-xs">
-                  <option value="1" ${this.statsTerm==='1'?'selected':''}>ภาคเรียนที่ 1</option>
-                  <option value="2" ${this.statsTerm==='2'?'selected':''}>ภาคเรียนที่ 2</option>
+                <select onchange="window.ROLE_NURSE.statsTerm=this.value;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none text-[11.5px]">
+                  <option value="1" ${this.statsTerm==='1'?'selected':''}>เทอม 1</option>
+                  <option value="2" ${this.statsTerm==='2'?'selected':''}>เทอม 2</option>
                 </select>
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-20 shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink outline-none tnums text-center text-xs" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="w-[58px] shrink-0 h-9 bg-[#F2F7FD] rounded-xl px-1.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
               ` : `
-                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-3 font-semibold text-ink outline-none tnums text-xs" />
+                <input type="number" value="${this.statsYearBE}" onchange="window.ROLE_NURSE.statsYearBE=Number(this.value)||2569;window.ROLE_NURSE.loadStatsForCurrentPeriod();" class="flex-1 min-w-0 h-9 bg-[#F2F7FD] rounded-xl px-2.5 font-semibold text-ink outline-none tnums text-center text-[11.5px]" />
               `}
-              <button type="button" onclick="window.ROLE_NURSE.loadStatsForCurrentPeriod(true)" ${this.statsLoading ? 'disabled' : ''} class="shrink-0 w-9 h-9 rounded-xl bg-[#F2F7FD] text-ink flex items-center justify-center active:scale-95 transition" title="อัปเดตสถิติล่าสุด">
-                <i data-lucide="refresh-cw" class="w-4 h-4 ${this.statsLoading ? 'animate-spin' : ''}"></i>
-              </button>
+
+              <div class="relative shrink-0">
+                <button type="button" onclick="window.ROLE_NURSE.toggleStatsExportMenu()" class="h-9 px-2.5 rounded-xl bg-[#203A3C] text-white font-bold text-[11.5px] inline-flex items-center gap-1 active:scale-95 transition">
+                  <i data-lucide="share" class="w-3.5 h-3.5"></i>
+                  <span>ส่งออก</span>
+                  <i data-lucide="chevron-down" class="w-3 h-3 opacity-80"></i>
+                </button>
+                ${this._statsExportMenuOpen ? `
+                  <div class="absolute right-0 mt-1.5 w-48 rounded-2xl bg-white border border-line shadow-xl py-1.5 z-40 text-xs">
+                    <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.openNurseSarWordSheet();" ${this.exportingWord ? 'disabled' : ''} class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                      <i data-lucide="file-text" class="w-4 h-4 text-[#2B79AE] shrink-0"></i><span>${this.exportingWord ? 'กำลังสร้าง Word...' : 'รายงาน Word (.docx)'}</span>
+                    </button>
+                    <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.exportNurseExcel();" ${this.exportingExcel ? 'disabled' : ''} class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                      <i data-lucide="file-spreadsheet" class="w-4 h-4 text-[#203A3C] shrink-0"></i><span>${this.exportingExcel ? 'กำลังสร้าง Excel...' : 'ไฟล์ Excel (.xlsx)'}</span>
+                    </button>
+                    <div class="my-1 border-t border-line/60"></div>
+                    <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.loadStatsForCurrentPeriod(true);" ${this.statsLoading ? 'disabled' : ''} class="w-full px-3.5 py-2.5 text-left font-semibold text-muted hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                      <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0 ${this.statsLoading ? 'animate-spin' : ''}"></i><span>อัปเดตสถิติล่าสุด</span>
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
             </div>
 
-            <!-- แถว 3: แถบส่งออก 2 ช่องเท่ากันเต็มความกว้าง -->
-            <div class="pt-2 border-t border-line/60 grid grid-cols-2 gap-1.5">
-              <button type="button" onclick="window.ROLE_NURSE.openNurseSarWordSheet()" ${this.exportingWord ? 'disabled' : ''} class="h-9 rounded-xl bg-[#2B79AE] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition" title="ส่งออกรายงาน Word ภาษาทางการ">
-                <i data-lucide="file-text" class="w-3.5 h-3.5"></i> <span>${this.exportingWord ? 'กำลังสร้าง...' : 'ส่งออก Word'}</span>
-              </button>
-              <button type="button" onclick="window.ROLE_NURSE.exportNurseExcel()" ${this.exportingExcel ? 'disabled' : ''} class="h-9 rounded-xl bg-[#203A3C] text-white font-bold text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i> <span>${this.exportingExcel ? 'กำลังสร้าง...' : 'ส่งออก Excel'}</span>
-              </button>
+            <!-- แถว 2: ขอบเขตเคส 3 ปุ่ม (ใน รร. | รับเข้า รร. | ทั้งหมด) -->
+            <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
+              ${[['in_school','ใน รร.'],['entry_atk','รับเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
+                <button type="button" onclick="window.ROLE_NURSE.setStatsScope('${sk}')" class="h-7 rounded-lg font-bold text-[11px] transition ${this.statsScope===sk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${sl}</button>
+              `).join('')}
             </div>
+
+            ${agg.hasLegacyUnscopedMonths ? `
+              <p class="text-[10.5px] text-amber-800 bg-amber-50/80 rounded-xl px-2.5 py-1.5 leading-snug">บางเดือนเป็นข้อมูลปีเก่าที่ปิดปีการศึกษาแล้ว จึงแสดงยอดรวมเดิมของเดือนนั้นไว้ค่ะ</p>
+            ` : ''}
           </section>
 
           ${this.statsLoading ? renderSkeletonListHTML(3) : `
@@ -7032,7 +7139,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             </section>
 
             <section class="soft-card p-4 bg-rose-50/55 space-y-2">
-              <h3 class="plp-t-card text-rose-900">สรุปโรคระบาด / โรคติดต่อในโรงเรียน</h3>
+              <h3 class="plp-t-card text-rose-900">${esc(pathogenCardTitle)}</h3>
               ${pathogenEntries.length ? `
                 <div class="flex flex-wrap gap-1.5">
                   ${pathogenEntries.map(([k, v]) => `<span class="plp-badge plp-badge-red !bg-white tnums">${esc(k)}: ${v} ราย</span>`).join('')}
@@ -7222,7 +7329,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
         <div>
           <h3 class="plp-t-section text-[#9A313F]">รายการส่งต่อโรงพยาบาล</h3>
-          <p class="text-xs text-muted">${esc(range.label)}</p>
+          <p class="text-xs text-muted">${esc(range.label)} · ${esc(this.getStatsScopeMeta().short)}</p>
         </div>
         <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
@@ -7237,6 +7344,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const rows = (allRows || [])
         .filter(c => {
           if (c.date && (c.date < range.start || c.date > range.end)) return false;
+          if (!this.isCaseMatchingStatsScope(c)) return false;
           const st = normalizeCaseStatus(c.status);
           const care = Array.isArray(c.careActions || c.referral) ? (c.careActions || c.referral).join(' ') : String(c.careActions || c.referral || '');
           return st === 'รอส่งต่อ รพ.' || Boolean((c.hospital || '').trim()) || care.includes('ส่งต่อโรงพยาบาล');
@@ -7358,7 +7466,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         ${isMonth ? `
           <div class="bg-[#EBF1F6] p-0.5 rounded-xl flex items-center shrink-0">
             ${[['bar','แท่งรายวัน'],['calendar','ปฏิทิน'],['matrix','แบบตาราง']].map(([mk, ml]) => `
-              <button type="button" onclick="window.ROLE_NURSE.setSarDailyMode('${mk}')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${mode===mk ? 'bg-white text-ink shadow-2xs' : 'text-muted'}">${ml}</button>
+              <button type="button" onclick="window.ROLE_NURSE.setSarDailyMode('${mk}')" class="px-2.5 py-1 rounded-lg font-bold text-[11px] transition ${mode===mk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${ml}</button>
             `).join('')}
           </div>
         ` : ''}
@@ -7377,7 +7485,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             <span class="text-[11px] font-semibold text-muted">ซ่อนวันที่เป็น 0</span>
             <button type="button" role="switch" aria-checked="${this.sarHideZeroDays ? 'true' : 'false'}" onclick="window.ROLE_NURSE.toggleSarHideZeroDays()"
               class="w-9 h-5 rounded-full p-0.5 transition flex items-center ${this.sarHideZeroDays ? 'bg-[#203A3C] justify-end' : 'bg-[#CBD5E1] justify-start'}">
-              <span class="w-4 h-4 rounded-full bg-white shadow-2xs block"></span>
+              <span class="w-4 h-4 rounded-full bg-white shadow-sm block"></span>
             </button>
           </label>
         </div>
@@ -7897,17 +8005,19 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     try {
       const range = this.getStatsRangeISO();
+      const scopeMeta = this.getStatsScopeMeta();
       const agg = this.aggregateStatsForPeriod();
       const rawCases = await FB.getDocsQuery('infirmaryCases', [
         where('date', '>=', range.start),
         where('date', '<=', range.end)
       ]);
       const allCases = (rawCases || [])
-        .filter(c => !c.date || (c.date >= range.start && c.date <= range.end))
+        .filter(c => (!c.date || (c.date >= range.start && c.date <= range.end)) && this.isCaseMatchingStatsScope(c))
         .sort((a, b) => `${a.date || ''} ${a.time || ''}`.localeCompare(`${b.date || ''} ${b.time || ''}`));
 
       const summaryRows = [
         ['รายงานสถิติเรือนพยาบาล', range.label],
+        ['ขอบเขตข้อมูล', scopeMeta.full],
         ['โรงเรียน', this.app.getCfg().schoolName || ''],
         [],
         ['รายการ', 'จำนวน'],
@@ -7933,7 +8043,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), 'สรุปสถิติ');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detailRows), 'รายการเคสทั้งหมด');
-      XLSX.writeFile(wb, `สถิติเรือนพยาบาล_${range.start}_${range.end}.xlsx`);
+      XLSX.writeFile(wb, `สถิติเรือนพยาบาล_${scopeMeta.fileTag}_${range.start}_${range.end}.xlsx`);
       this.app.toast(`ส่งออก Excel เรียบร้อยแล้ว (${allCases.length} เคส)`, 'success');
     } catch (err) {
       this.app.toast(`ส่งออก Excel ไม่สำเร็จ: ${err.message}`, 'error');
@@ -7977,7 +8087,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
         <div class="min-w-0">
           <h3 class="plp-t-section text-ink truncate">ส่งออก Word รายงานสถิติทางการ</h3>
-          <p class="text-xs text-muted truncate">${esc(d.periodLabel)} · ${agg.totalVisits} ครั้ง · ครบทั้ง ${symCount} กลุ่มอาการ</p>
+          <p class="text-xs text-muted truncate">${esc(d.periodLabel)} · ${esc(this.getStatsScopeMeta().short)} · ${agg.totalVisits} ครั้ง · ${symCount} กลุ่มอาการ</p>
         </div>
         <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
       </div>
@@ -8333,9 +8443,15 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         const totalSymMentions = allSymRows.reduce((acc, [, v]) => acc + v, 0);
         const topSym = allSymRows[0];
 
-        // โรคติดต่อในโรงเรียนในช่วงเวลาที่เลือก (แยกโรคเดี่ยว vs โรคพบร่วม, เฉพาะ > 0)
+        const scopeMeta = this.getStatsScopeMeta();
+        // โรคติดต่อในช่วงเวลาและขอบเขตที่เลือก (แยกโรคเดี่ยว vs โรคพบร่วม, เฉพาะ > 0)
         const periodPathogenEvents = this.getNormalizedPathogenEvents()
-          .filter(ev => !ev.preEntry && ev.date >= range.start && ev.date <= range.end);
+          .filter(ev => {
+            if (ev.date < range.start || ev.date > range.end) return false;
+            if (this.statsScope === 'in_school') return !ev.preEntry;
+            if (this.statsScope === 'entry_atk') return Boolean(ev.preEntry);
+            return true;
+          });
         const pComboMap = {};
         periodPathogenEvents.forEach(ev => {
           const canon = [...new Set(ev.diseases.map(canonicalizeDiseaseName).filter(Boolean))];
@@ -8367,7 +8483,8 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         // ส่วนหัวเอกสารทางการ (ไม่ใช้คำย่อ)
         bodyParts.push(docxPara(docxRun(d.reportTitle || 'รายงานสถิติการให้บริการงานส่งเสริมสุขภาพ', { bold: true, sizePt: 18, color: '152729' }), { align: 'center', before: 0, after: 30 }));
         bodyParts.push(docxPara(docxRun(schoolName, { bold: true, sizePt: 17, color: '152729' }), { align: 'center', before: 0, after: 30 }));
-        bodyParts.push(docxPara(docxRun(`${d.periodLabel || range.label} (ตั้งแต่${formatWordFullThaiDate(range.start, true)} ถึง${formatWordFullThaiDate(range.end, true)})`, { sizePt: 16, color: '334155' }), { align: 'center', before: 0, after: 160, borderBottom: '203A3C', borderBottomSz: 12 }));
+        bodyParts.push(docxPara(docxRun(`${d.periodLabel || range.label} (ตั้งแต่${formatWordFullThaiDate(range.start, true)} ถึง${formatWordFullThaiDate(range.end, true)})`, { sizePt: 16, color: '334155' }), { align: 'center', before: 0, after: 20 }));
+        bodyParts.push(docxPara(docxRun(`ขอบเขตข้อมูล: ${scopeMeta.full}`, { sizePt: 14, color: '5E7275' }), { align: 'center', before: 0, after: 140, borderBottom: '203A3C', borderBottomSz: 12 }));
 
         // 1. สรุปภาพรวม (ความเรียงภาษาสุภาพทางการ · ตัดคำไทย U+200B · จัดกระจายไทย · ย่อหน้า 1.25 ซม.)
         let secNum = 1;

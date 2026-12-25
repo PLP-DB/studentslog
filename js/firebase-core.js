@@ -1,5 +1,5 @@
 /**
- * js/firebase-core.js (v4.9.16 — Fix Multi-Context Token Race + Auto-Heal IndexedDB + Stable Session)
+ * js/firebase-core.js (v4.9.23 — Scoped Monthly Stats byScope (inSchool/entryAtk) + Stable Session)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
  * - ป้องกัน initializeFirestore() ซ้ำด้วย getApps()/try-catch getFirestore()
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
@@ -166,6 +166,43 @@ function buildStaffFingerprintLocal(obj) {
   const particle = (obj.particle === 'ครับ' || obj.particle === 'ค่ะ') ? obj.particle : 'ค่ะ';
   const active = obj.active === false ? '0' : '1';
   return [name, email, roles.slice().sort().join(','), dormId, className, particle, active].join('|');
+}
+
+function cleanSymptomTextLocal(v) {
+  const s = String(v ?? '')
+    .replace(/[\[\]"'“”‘’`´]/g, '')
+    .replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return (!s || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') ? '' : s;
+}
+
+function parseSymptomsLocal(raw, symMaster = []) {
+  if (Array.isArray(raw)) return raw.map(cleanSymptomTextLocal).filter(Boolean);
+  let rem = cleanSymptomTextLocal(raw);
+  if (!rem) return [];
+  const found = [];
+  const sorted = [...(symMaster || [])].map(cleanSymptomTextLocal).filter(Boolean).sort((a, b) => b.length - a.length);
+  for (const term of sorted) {
+    if (rem.includes(term)) { found.push(term); rem = rem.split(term).join(' '); }
+  }
+  rem.split(',').map(cleanSymptomTextLocal).filter(Boolean).forEach(x => found.push(x));
+  return found;
+}
+
+function isEntryAtkSymptomLabel(sym) {
+  const s = String(sym || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  if (!s) return false;
+  return s.includes('รับเข้า') && (s.includes('atk') || s.includes('covid') || s.includes('โควิด'));
+}
+
+function isEntryAtkCaseLocal(c, symMaster = []) {
+  if (!c || typeof c !== 'object') return false;
+  if (c.preEntry === true) return true;
+  const syms = parseSymptomsLocal(c.symptoms, symMaster);
+  if (syms.some(isEntryAtkSymptomLabel)) return true;
+  const rawSymStr = Array.isArray(c.symptoms) ? c.symptoms.join(' ') : String(c.symptoms || '');
+  return isEntryAtkSymptomLabel(rawSymStr);
 }
 
 export const FB = {
@@ -555,143 +592,149 @@ export const FB = {
     });
   },
 
+  isEntryAtkCase(c, symMaster = []) {
+    return isEntryAtkCaseLocal(c, symMaster);
+  },
+
   buildMonthlyStatsDoc(ym, casesList, symMaster = []) {
     const [y, m] = ym.split('-').map(Number);
     const daysInMonth = (y && m) ? new Date(y, m, 0).getDate() : 31;
     const dormIds = ['chai1', 'chai2', 'chai3', 'chai4', 'ying1', 'ying2', 'day'];
-    const dormCnt = {};
-    const dailyStack = {};
-    const dailyTotal = Array(daysInMonth).fill(0);
-    dormIds.forEach(id => { dormCnt[id] = 0; dailyStack[id] = Array(daysInMonth).fill(0); });
 
-    const uniq = new Set();
-    const symCnt = {};
-    const diseaseCounts = {};
-    const studentVisitCounts = {};
-    const peakHours = { morning: 0, lateMorning: 0, noon: 0, afternoon: 0, afterHours: 0 };
-    const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [], referDurationTotalMins: 0, referDurationCount: 0 };
-    let totalVisits = 0, symTotal = 0;
+    const computeBucket = (subsetList, maxReferCases = 45) => {
+      const dormCnt = {};
+      const dailyStack = {};
+      const dailyTotal = Array(daysInMonth).fill(0);
+      dormIds.forEach(id => { dormCnt[id] = 0; dailyStack[id] = Array(daysInMonth).fill(0); });
 
-    const cleanSym = (v) => {
-      const s = String(v ?? '')
-        .replace(/[\[\]"'“”‘’\x60´]/g, '')
-        .replace(/^[\s,;:\-]+|[\s,;:\-]+$/g, '')
-        .replace(/\s{2,}/g, ' ')
-        .trim();
-      return (!s || s === '-' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') ? '' : s;
-    };
+      const uniq = new Set();
+      const symCnt = {};
+      const diseaseCounts = {};
+      const studentVisitCounts = {};
+      const peakHours = { morning: 0, lateMorning: 0, noon: 0, afternoon: 0, afterHours: 0 };
+      const refStats = { opd: 0, dormCare: 0, admit: 0, refer: 0, home: 0, referCases: [], referDurationTotalMins: 0, referDurationCount: 0 };
+      let totalVisits = 0, symTotal = 0;
 
-    const parseSyms = (raw) => {
-      if (Array.isArray(raw)) return raw.map(cleanSym).filter(Boolean);
-      let rem = cleanSym(raw);
-      if (!rem) return [];
-      const found = [];
-      const sorted = [...(symMaster || [])].map(cleanSym).filter(Boolean).sort((a, b) => b.length - a.length);
-      for (const term of sorted) {
-        if (rem.includes(term)) { found.push(term); rem = rem.split(term).join(' '); }
-      }
-      rem.split(',').map(cleanSym).filter(Boolean).forEach(x => found.push(x));
-      return found;
-    };
+      (subsetList || []).forEach(c => {
+        totalVisits++;
+        const stuKey = c.studentId || c.studentNameNoTitle || c.id;
+        uniq.add(stuKey);
 
-    (casesList || []).forEach(c => {
-      if (!c || !c.date || !c.date.startsWith(ym)) return;
-      totalVisits++;
-      const stuKey = c.studentId || c.studentNameNoTitle || c.id;
-      uniq.add(stuKey);
-
-      if (!studentVisitCounts[stuKey]) {
-        studentVisitCounts[stuKey] = {
-          id: c.studentId || '',
-          name: c.studentNameNoTitle || stuKey,
-          className: c.className || '',
-          dormitory: c.dormitory || '-',
-          count: 0
-        };
-      }
-      studentVisitCounts[stuKey].count++;
-
-      const dk = (c.dormId && dormCnt[c.dormId] !== undefined) ? c.dormId : 'day';
-      dormCnt[dk]++;
-      const dayIdx = Number(c.date.slice(8, 10)) - 1;
-      if (dayIdx >= 0 && dayIdx < daysInMonth) {
-        dailyStack[dk][dayIdx]++;
-        dailyTotal[dayIdx]++;
-      }
-
-      const hhmm = String(c.time || '').trim();
-      if (hhmm.includes(':')) {
-        const hh = parseInt(hhmm.split(':')[0], 10);
-        if (!isNaN(hh)) {
-          if (hh >= 6 && hh < 9) peakHours.morning++;
-          else if (hh >= 9 && hh < 12) peakHours.lateMorning++;
-          else if (hh >= 12 && hh < 14) peakHours.noon++;
-          else if (hh >= 14 && hh < 17) peakHours.afternoon++;
-          else peakHours.afterHours++;
+        if (!studentVisitCounts[stuKey]) {
+          studentVisitCounts[stuKey] = {
+            id: c.studentId || '',
+            name: c.studentNameNoTitle || stuKey,
+            className: c.className || '',
+            dormitory: c.dormitory || '-',
+            count: 0
+          };
         }
-      }
+        studentVisitCounts[stuKey].count++;
 
-      const allDis = [
-        ...(Array.isArray(c.atkDiseases) ? c.atkDiseases : []),
-        ...(Array.isArray(c.contagiousDiseases) ? c.contagiousDiseases : []),
-        ...(c.otherDisease ? [String(c.otherDisease).trim()] : [])
-      ].filter(Boolean);
-      allDis.forEach(dName => {
-        diseaseCounts[dName] = (diseaseCounts[dName] || 0) + 1;
+        const dk = (c.dormId && dormCnt[c.dormId] !== undefined) ? c.dormId : 'day';
+        dormCnt[dk]++;
+        const dayIdx = Number(c.date.slice(8, 10)) - 1;
+        if (dayIdx >= 0 && dayIdx < daysInMonth) {
+          dailyStack[dk][dayIdx]++;
+          dailyTotal[dayIdx]++;
+        }
+
+        const hhmm = String(c.time || '').trim();
+        if (hhmm.includes(':')) {
+          const hh = parseInt(hhmm.split(':')[0], 10);
+          if (!isNaN(hh)) {
+            if (hh >= 6 && hh < 9) peakHours.morning++;
+            else if (hh >= 9 && hh < 12) peakHours.lateMorning++;
+            else if (hh >= 12 && hh < 14) peakHours.noon++;
+            else if (hh >= 14 && hh < 17) peakHours.afternoon++;
+            else peakHours.afterHours++;
+          }
+        }
+
+        const allDis = [
+          ...(Array.isArray(c.atkDiseases) ? c.atkDiseases : []),
+          ...(Array.isArray(c.contagiousDiseases) ? c.contagiousDiseases : []),
+          ...(c.otherDisease ? [String(c.otherDisease).trim()] : [])
+        ].filter(Boolean);
+        allDis.forEach(dName => {
+          diseaseCounts[dName] = (diseaseCounts[dName] || 0) + 1;
+        });
+
+        const syms = parseSymptomsLocal(c.symptoms, symMaster);
+        const refStr = Array.isArray(c.referral) ? c.referral.join(', ') : String(c.referral || '');
+        if (refStr.includes('ไป-กลับเรือนพยาบาล')) refStats.opd++;
+        if (refStr.includes('ดูอาการที่เรือนนอน')) refStats.dormCare++;
+        if (refStr.includes('นอนเรือนพยาบาล') || refStr.includes('พักสังเกตอาการ')) refStats.admit++;
+        if (refStr.includes('ส่งกลับบ้าน')) refStats.home++;
+        if (refStr.includes('ส่งต่อโรงพยาบาล')) {
+          refStats.refer++;
+          const durMins = Number(c.referDurationMins);
+          if (!isNaN(durMins) && durMins > 0) {
+            refStats.referDurationTotalMins += durMins;
+            refStats.referDurationCount++;
+          }
+          if (refStats.referCases.length < maxReferCases) {
+            refStats.referCases.push({
+              date: c.date,
+              studentNameNoTitle: c.studentNameNoTitle || '',
+              hospital: c.hospital || 'โรงพยาบาล',
+              dormitory: c.dormitory || '-',
+              symptoms: syms,
+              referOutTime: c.referOutTime || '',
+              referBackTime: c.referBackTime || '',
+              referDurationMins: (!isNaN(durMins) && durMins > 0) ? durMins : null
+            });
+          }
+        }
+
+        syms.forEach(s => { symCnt[s] = (symCnt[s] || 0) + 1; symTotal++; });
       });
 
-      const refStr = Array.isArray(c.referral) ? c.referral.join(', ') : String(c.referral || '');
-      if (refStr.includes('ไป-กลับเรือนพยาบาล')) refStats.opd++;
-      if (refStr.includes('ดูอาการที่เรือนนอน')) refStats.dormCare++;
-      if (refStr.includes('นอนเรือนพยาบาล') || refStr.includes('พักสังเกตอาการ')) refStats.admit++;
-      if (refStr.includes('ส่งกลับบ้าน')) refStats.home++;
-      if (refStr.includes('ส่งต่อโรงพยาบาล')) {
-        refStats.refer++;
-        const durMins = Number(c.referDurationMins);
-        if (!isNaN(durMins) && durMins > 0) {
-          refStats.referDurationTotalMins += durMins;
-          refStats.referDurationCount++;
-        }
-        if (refStats.referCases.length < 60) {
-          refStats.referCases.push({
-            date: c.date,
-            studentNameNoTitle: c.studentNameNoTitle || '',
-            hospital: c.hospital || 'โรงพยาบาล',
-            dormitory: c.dormitory || '-',
-            symptoms: parseSyms(c.symptoms),
-            referOutTime: c.referOutTime || '',
-            referBackTime: c.referBackTime || '',
-            referDurationMins: (!isNaN(durMins) && durMins > 0) ? durMins : null
-          });
-        }
-      }
+      const frequentVisitors = Object.values(studentVisitCounts)
+        .filter(x => x.count >= 2)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 30);
 
-      parseSyms(c.symptoms).forEach(s => { symCnt[s] = (symCnt[s] || 0) + 1; symTotal++; });
+      return {
+        totalVisits,
+        uniqueCount: uniq.size,
+        dormCnt,
+        dailyStack,
+        dailyTotal,
+        symCnt,
+        symTotal,
+        diseaseCounts,
+        peakHours,
+        frequentVisitors,
+        refStats
+      };
+    };
+
+    const validCases = (casesList || []).filter(c => c && c.date && c.date.startsWith(ym));
+    const inSchoolCases = [];
+    const entryAtkCases = [];
+    validCases.forEach(c => {
+      if (isEntryAtkCaseLocal(c, symMaster)) entryAtkCases.push(c);
+      else inSchoolCases.push(c);
     });
 
-    const frequentVisitors = Object.values(studentVisitCounts)
-      .filter(x => x.count >= 2)
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 30);
+    const allAgg = computeBucket(validCases, 60);
+    const inSchoolAgg = computeBucket(inSchoolCases, 45);
+    const entryAtkAgg = computeBucket(entryAtkCases, 30);
 
     return {
       ym,
       daysInMonth,
-      totalVisits,
-      uniqueCount: uniq.size,
-      dormCnt,
-      dailyStack,
-      dailyTotal,
-      symCnt,
-      symTotal,
-      diseaseCounts,
-      peakHours,
-      frequentVisitors,
-      refStats
+      statsSchemaVersion: 2,
+      ...allAgg,
+      byScope: {
+        inSchool: inSchoolAgg,
+        entryAtk: entryAtkAgg
+      }
     };
   },
 
-  async recomputeMonthlyStatsForMonth(ym, symMaster = []) {
+  async recomputeMonthlyStatsForMonth(ym, symMaster = [], opts = {}) {
     if (!ym || !/^\d{4}-\d{2}$/.test(ym)) return null;
     try {
       const q = query(
@@ -701,8 +744,20 @@ export const FB = {
       );
       const snap = await getDocs(q);
       const rows = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      // ป้องกันการเขียนทับสถิติเดือนเก่าที่ถูกปิดปีการศึกษา (Year-End Archive) ไปแล้วจนกลายเป็น 0
+      if (opts?.preserveIfEmpty && rows.length === 0) {
+        const exSnap = await getDoc(doc(db, 'infirmaryMonthlyStats', ym)).catch(() => null);
+        if (exSnap && exSnap.exists()) {
+          const exData = exSnap.data();
+          if ((exData?.totalVisits ?? exData?.totalCases ?? 0) > 0) {
+            return { ...exData, _archivedLegacy: true };
+          }
+        }
+      }
+
       const statsDoc = this.buildMonthlyStatsDoc(ym, rows, symMaster);
-      await this.saveDocMerge(['infirmaryMonthlyStats', ym], statsDoc);
+      await this.setDocPath(['infirmaryMonthlyStats', ym], statsDoc, false);
       await this.saveDocMerge(['infirmaryStats', 'trend'], {
         counts: { [ym]: statsDoc.totalVisits }
       });
@@ -759,12 +814,15 @@ export const FB = {
     if (!forceRefresh && ym < curYm) {
       try {
         const raw = localStorage.getItem(cacheKey);
-        if (raw) return JSON.parse(raw);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.statsSchemaVersion === 2 && parsed.byScope) return parsed;
+        }
       } catch (_) {}
     }
     const snap = await getDoc(doc(db, 'infirmaryMonthlyStats', ym));
     const data = snap.exists() ? snap.data() : null;
-    if (data && ym < curYm) {
+    if (data && ym < curYm && data.statsSchemaVersion === 2 && data.byScope) {
       try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch (_) {}
     }
     return data;
