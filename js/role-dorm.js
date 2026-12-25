@@ -1,5 +1,5 @@
 /**
- * js/role-dorm.js (v4.9.14 — Thai Waterlily Native UI · Anti-Flicker Edition)
+ * js/role-dorm.js (v4.9.26 — Animated Weather Hero Icons + Thai Waterlily Native UI)
  * หน้างานจริงของ ครูหอนอน (รองรับครูนอนหอแทน)
  * - Midnight Auto-Lock (00:00 น.): แก้ไขได้เฉพาะวันนี้ (ยกเว้น Admin / ปลดล็อก)
  * - Anti-Flicker: scheduleRender() Coalescing, Delayed Skeleton 180ms, Inline Weather SVG
@@ -55,16 +55,18 @@ const HANDOVER_ITEMS_4 = [
 ];
 
 const WEATHER_SVGS = {
-  morning: `<svg class="w-28 h-28 drop-shadow-sm" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-    <g stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round">
-      <line x1="74" y1="16" x2="74" y2="25"/>
-      <line x1="104" y1="46" x2="112" y2="46"/>
-      <line x1="95" y1="25" x2="101" y2="19"/>
-      <line x1="53" y1="25" x2="47" y2="19"/>
-      <line x1="95" y1="67" x2="101" y2="73"/>
+  morning: `<svg class="w-28 h-28 drop-shadow-sm plp-weather-svg overflow-visible" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <g class="plp-w-morning-sun">
+      <g class="plp-w-sun-rays" stroke="#F59E0B" stroke-width="4.5" stroke-linecap="round">
+        <line x1="74" y1="16" x2="74" y2="25"/>
+        <line x1="104" y1="46" x2="112" y2="46"/>
+        <line x1="95" y1="25" x2="101" y2="19"/>
+        <line x1="53" y1="25" x2="47" y2="19"/>
+        <line x1="95" y1="67" x2="101" y2="73"/>
+      </g>
+      <circle class="plp-w-sun-core" cx="74" cy="46" r="21" fill="url(#plpSunGrad)"/>
     </g>
-    <circle cx="74" cy="46" r="21" fill="url(#plpSunGrad)"/>
-    <path d="M22 86C14.8 86 9 80.2 9 73C9 66.5 13.8 61.1 20.1 60.2C22.4 49.8 31.7 42 42.8 42C55.6 42 66 52.4 66 65.2C66 65.6 66 66 65.9 66.4C71.7 67.3 76 72.3 76 78.3C76 82.6 72.5 86 68.2 86H22Z" fill="#FFFFFF" opacity="0.96"/>
+    <path class="plp-w-cloud" d="M22 86C14.8 86 9 80.2 9 73C9 66.5 13.8 61.1 20.1 60.2C22.4 49.8 31.7 42 42.8 42C55.6 42 66 52.4 66 65.2C66 65.6 66 66 65.9 66.4C71.7 67.3 76 72.3 76 78.3C76 82.6 72.5 86 68.2 86H22Z" fill="#FFFFFF" opacity="0.96"/>
     <defs>
       <linearGradient id="plpSunGrad" x1="58" y1="28" x2="92" y2="66" gradientUnits="userSpaceOnUse">
         <stop stop-color="#FDE047"/>
@@ -72,8 +74,8 @@ const WEATHER_SVGS = {
       </linearGradient>
     </defs>
   </svg>`,
-  noon: `<svg class="w-28 h-28 drop-shadow-sm" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-    <g stroke="#F97316" stroke-width="5" stroke-linecap="round" opacity="0.9">
+  noon: `<svg class="w-28 h-28 drop-shadow-sm plp-weather-svg overflow-visible" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <g class="plp-w-noon-rays" stroke="#F97316" stroke-width="5" stroke-linecap="round" opacity="0.9">
       <line x1="64" y1="14" x2="64" y2="25"/>
       <line x1="64" y1="95" x2="64" y2="106"/>
       <line x1="18" y1="60" x2="29" y2="60"/>
@@ -83,7 +85,7 @@ const WEATHER_SVGS = {
       <line x1="97" y1="27" x2="89" y2="35"/>
       <line x1="39" y1="85" x2="31" y2="93"/>
     </g>
-    <circle cx="64" cy="60" r="26" fill="url(#plpNoonGrad)"/>
+    <circle class="plp-w-noon-core" cx="64" cy="60" r="26" fill="url(#plpNoonGrad)"/>
     <defs>
       <linearGradient id="plpNoonGrad" x1="42" y1="36" x2="86" y2="86" gradientUnits="userSpaceOnUse">
         <stop stop-color="#FEF08A"/>
@@ -91,11 +93,11 @@ const WEATHER_SVGS = {
       </linearGradient>
     </defs>
   </svg>`,
-  evening: `<svg class="w-28 h-28 drop-shadow-sm" viewBox="0 0 120 120" fill="none" aria-hidden="true">
-    <path d="M84 74C70 77 56 68 53 54C50 42 56 30 66 24C49 23 34 36 33 54C32 72 46 87 64 88C75 89 85 83 91 74C88.7 74.4 86.3 74.4 84 74Z" fill="url(#plpMoonGrad)"/>
-    <circle cx="84" cy="34" r="3.5" fill="#FEF08A"/>
-    <circle cx="96" cy="48" r="2.5" fill="#FFFFFF" opacity="0.9"/>
-    <circle cx="72" cy="48" r="2" fill="#FFFFFF" opacity="0.85"/>
+  evening: `<svg class="w-28 h-28 drop-shadow-sm plp-weather-svg overflow-visible" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+    <path class="plp-w-moon" d="M84 74C70 77 56 68 53 54C50 42 56 30 66 24C49 23 34 36 33 54C32 72 46 87 64 88C75 89 85 83 91 74C88.7 74.4 86.3 74.4 84 74Z" fill="url(#plpMoonGrad)"/>
+    <circle class="plp-w-star plp-w-star-1" cx="84" cy="34" r="3.5" fill="#FEF08A"/>
+    <circle class="plp-w-star plp-w-star-2" cx="96" cy="48" r="2.5" fill="#FFFFFF" opacity="0.9"/>
+    <circle class="plp-w-star plp-w-star-3" cx="72" cy="48" r="2" fill="#FFFFFF" opacity="0.85"/>
     <defs>
       <linearGradient id="plpMoonGrad" x1="40" y1="26" x2="84" y2="86" gradientUnits="userSpaceOnUse">
         <stop stop-color="#FEF9C3"/>

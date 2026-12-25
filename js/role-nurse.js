@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.24 — Auto preEntry Sync for Entry ATK + Fixed Word Scope Sheets + 2-Row Filters)
+ * js/role-nurse.js (v4.9.26 — Sleep Report Excel Export (ป.1–ม.6 / Dorms) + Crisp Word Borders)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - Anti-Flicker: scheduleRender() Coalescing, Delayed Skeleton 180ms, ตรึงแถบสมุดบัตร ปชช. + แถบวันไม่กระโดด
  * - สมุดบัตร ปชช. 6 หอ: แถบสรุป 1 บรรทัดด้านบนสุด + ช่องแก้จำนวนบัตรที่นับได้จริง + โน้ตพยาบาล
@@ -15,7 +15,7 @@ import { where } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-fires
 import {
   DORMS, DAY_STUDENT_COLOR, DEFAULT_SYMPTOMS, DEFAULT_SURVEILLANCE_RULES, getSurveillanceConfig,
   esc, getDorm, todayISO, nowHHMM, addDaysISO, daysBetweenISO,
-  formatThaiDate, formatThaiDateBE, getWeekId, calcParacetamolDose, avatarHTML, exportCardAsPng,
+  isWeekendISO, formatThaiDate, formatThaiDateBE, getWeekId, calcSleepHours, minSleepByAge, calcParacetamolDose, avatarHTML, exportCardAsPng,
   parseKnownMultiSelect, updateMonthlyRollupCase,
   sortStudentsMap, showUndoToast, openEmergencyCardSheet,
   THAI_WEEKDAYS_SHORT, THAI_MONTHS_FULL, THAI_MONTHS_SHORT, isHolidayOrWeekend, getWeekDatesISO, formatDurationThai,
@@ -368,20 +368,29 @@ function docxPara(content, opts = {}) {
   return `<w:p>${pPr.length ? `<w:pPr>${pPr.join('')}</w:pPr>` : ''}${body}</w:p>`;
 }
 
+function docxCellBorders({ top = true, bottom = true, left = true, right = true, color = '334155', sz = 4 } = {}) {
+  const c = String(color || '334155').replace('#', '');
+  const mk = (side, on) => on
+    ? `<w:${side} w:val="single" w:sz="${sz}" w:space="0" w:color="${c}"/>`
+    : `<w:${side} w:val="none" w:sz="0" w:space="0" w:color="auto"/>`;
+  return `${mk('top', top)}${mk('left', left)}${mk('bottom', bottom)}${mk('right', right)}`;
+}
+
 function docxCell(innerXml, opts = {}) {
+  // เรียงลำดับแท็กใน <w:tcPr> ให้ตรงมาตรฐาน OOXML (tcW -> gridSpan -> vMerge -> tcBorders -> shd -> tcMar -> vAlign)
   const tcPr = [];
   if (opts.width) tcPr.push(`<w:tcW w:w="${opts.width}" w:type="dxa"/>`);
   if (opts.gridSpan && opts.gridSpan > 1) tcPr.push(`<w:gridSpan w:val="${opts.gridSpan}"/>`);
   if (opts.vMerge === 'restart') tcPr.push('<w:vMerge w:val="restart"/>');
   else if (opts.vMerge === 'continue') tcPr.push('<w:vMerge/>');
-  if (opts.fill) tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${String(opts.fill).replace('#', '')}"/>`);
   if (opts.borders) tcPr.push(`<w:tcBorders>${opts.borders}</w:tcBorders>`);
-  if (opts.vAlign) tcPr.push(`<w:vAlign w:val="${opts.vAlign}"/>`);
-  const pt = opts.padTop ?? 70;
-  const pb = opts.padBottom ?? 70;
+  if (opts.fill) tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${String(opts.fill).replace('#', '')}"/>`);
+  const pt = opts.padTop ?? 80;
+  const pb = opts.padBottom ?? 80;
   const pl = opts.padLeft ?? 100;
   const pr = opts.padRight ?? 100;
   tcPr.push(`<w:tcMar><w:top w:w="${pt}" w:type="dxa"/><w:bottom w:w="${pb}" w:type="dxa"/><w:left w:w="${pl}" w:type="dxa"/><w:right w:w="${pr}" w:type="dxa"/></w:tcMar>`);
+  if (opts.vAlign) tcPr.push(`<w:vAlign w:val="${opts.vAlign}"/>`);
   const content = opts.vMerge === 'continue' ? '<w:p><w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr></w:p>' : (innerXml || '<w:p/>');
   return `<w:tc><w:tcPr>${tcPr.join('')}</w:tcPr>${content}</w:tc>`;
 }
@@ -402,12 +411,15 @@ function docxTable(rowsXml, colWidths, opts = {}) {
   const bordersXml = bordered
     ? `<w:tblBorders><w:top w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/><w:left w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/><w:bottom w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/><w:right w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/><w:insideH w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/><w:insideV w:val="single" w:sz="${bSz}" w:space="0" w:color="${bColor}"/></w:tblBorders>`
     : '<w:tblBorders><w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>';
+  // เรียงลำดับแท็กใน <w:tblPr> ตามมาตรฐาน OOXML (tblW -> jc -> tblCellSpacing -> tblInd -> tblBorders -> tblLayout -> tblCellMar)
   const tblPr = [
     `<w:tblW w:w="${totalW}" w:type="dxa"/>`,
     opts.align ? `<w:jc w:val="${opts.align}"/>` : '',
+    '<w:tblCellSpacing w:w="0" w:type="dxa"/>',
     opts.indent ? `<w:tblInd w:w="${opts.indent}" w:type="dxa"/>` : '',
+    bordersXml,
     '<w:tblLayout w:type="fixed"/>',
-    bordersXml
+    '<w:tblCellMar><w:top w:w="80" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="80" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar>'
   ].filter(Boolean).join('');
   const gridXml = colWidths.map(w => `<w:gridCol w:w="${w}"/>`).join('');
   return `<w:tbl><w:tblPr>${tblPr}</w:tblPr><w:tblGrid>${gridXml}</w:tblGrid>${rowsXml.join('')}</w:tbl>`;
@@ -676,6 +688,8 @@ export const NurseRole = {
   exportingExcel: false,
   exportingWord: false,
   _sarWordDraft: null,
+  _sleepExportDraft: null,
+  exportingSleep: false,
   _pathogenWordDraft: null,
   weekCaseMap: {},
   _loadedNurseWeek: '',
@@ -6100,17 +6114,20 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
         bodyParts.push(docxPara('', { before: 60, after: 60 }));
 
-        // ตารางรายชื่อ 6 คอลัมน์ (ผสานเซลล์แนวตั้ง โรค + วันที่เต็มไม่ใช้คำย่อ พร้อมสีประจำหอนอน)
-        const colW = [1800, 1750, 2750, 950, 1050, 1446]; // รวม 9,746 twips (เต็มหน้า A4 ขอบ 1.9 ซม.)
+        // ตารางรายชื่อ 6 คอลัมน์ (เส้นตาราง 0.5pt สม่ำเสมอทุกช่องตอนส่งออก PDF + ผสานเซลล์แนวตั้ง + ตัดคำโรคสวยงาม)
+        const tblBorderColor = '334155';
+        const tblBorderSz = 4; // 0.5 pt มาตรฐาน Word ลดอาการเส้นหนา-บางไม่เท่ากันตอนแปลงเป็น PDF
+        const bFull = docxCellBorders({ top: true, bottom: true, left: true, right: true, color: tblBorderColor, sz: tblBorderSz });
+        const colW = [2120, 1750, 2630, 900, 1000, 1346]; // รวม 9,746 twips (เต็มหน้า A4 ขอบ 1.9 ซม.)
         const tableRows = [
           docxRow([
-            docxCell(docxPara(docxRun('โรค', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[0], fill: 'D9D9D9', vAlign: 'center' }),
-            docxCell(docxPara(docxRun('วันที่', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[1], fill: 'D9D9D9', vAlign: 'center' }),
-            docxCell(docxPara(docxRun('ชื่อ-สกุล', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[2], fill: 'D9D9D9', vAlign: 'center' }),
-            docxCell(docxPara(docxRun('ชั้น', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[3], fill: 'D9D9D9', vAlign: 'center' }),
-            docxCell(docxPara(docxRun('หอนอน', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[4], fill: 'D9D9D9', vAlign: 'center' }),
-            docxCell(docxPara(docxRun('หมายเหตุ', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[5], fill: 'D9D9D9', vAlign: 'center' })
-          ], { header: true })
+            docxCell(docxPara(docxRun('โรค', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[0], fill: 'E2E8F0', borders: bFull, vAlign: 'center' }),
+            docxCell(docxPara(docxRun('วันที่', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[1], fill: 'E2E8F0', borders: bFull, vAlign: 'center' }),
+            docxCell(docxPara(docxRun('ชื่อ-สกุล', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[2], fill: 'E2E8F0', borders: bFull, vAlign: 'center' }),
+            docxCell(docxPara(docxRun('ชั้น', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[3], fill: 'E2E8F0', borders: bFull, vAlign: 'center' }),
+            docxCell(docxPara(docxRun('หอนอน', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[4], fill: 'E2E8F0', borders: bFull, vAlign: 'center' }),
+            docxCell(docxPara(docxRun('หมายเหตุ', { bold: true, sizePt: 15 }), { align: 'center', before: 0, after: 0 }), { width: colW[5], fill: 'E2E8F0', borders: bFull, vAlign: 'center' })
+          ], { header: true, height: 480 })
         ];
 
         nonZeroGroups.forEach((g, gIdx) => {
@@ -6119,52 +6136,74 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             String(a.date || '').localeCompare(String(b.date || '')) ||
             String(a.name || '').localeCompare(String(b.name || ''), 'th')
           );
+          const formattedDisLabel = String(g.label || '').includes(' + ')
+            ? String(g.label).replace(/\s*\+\s*/g, '\n+ ')
+            : String(g.label || '');
 
           sortedRows.forEach((row, rIdx) => {
             const isFirstInGroup = rIdx === 0;
+            const isLastInGroup = rIdx === sortedRows.length - 1;
             const isFirstOfDate = rIdx === 0 || sortedRows[rIdx - 1].date !== row.date;
+            const isLastOfDate = rIdx === sortedRows.length - 1 || sortedRows[rIdx + 1].date !== row.date;
             const dStyle = WORD_DORM_COLORS[row.dormKey] || WORD_DORM_COLORS.day;
+
+            const bDisCell = docxCellBorders({
+              top: isFirstInGroup,
+              bottom: isLastInGroup,
+              left: true,
+              right: true,
+              color: tblBorderColor,
+              sz: tblBorderSz
+            });
+            const bDateCell = docxCellBorders({
+              top: isFirstOfDate,
+              bottom: isLastOfDate,
+              left: true,
+              right: true,
+              color: tblBorderColor,
+              sz: tblBorderSz
+            });
 
             tableRows.push(docxRow([
               docxCell(
                 isFirstInGroup
-                  ? docxPara(docxRun(g.label, { bold: true, sizePt: 15, color: pal.labelColor }), { align: 'center', before: 0, after: 0 })
+                  ? docxPara(docxRun(formattedDisLabel, { bold: true, sizePt: 15, color: pal.labelColor, zwsp: true }), { align: 'center', before: 0, after: 0 })
                   : '',
-                { width: colW[0], fill: pal.rowFill, vAlign: 'center', vMerge: isFirstInGroup ? 'restart' : 'continue' }
+                { width: colW[0], fill: pal.rowFill, borders: bDisCell, vAlign: 'center', vMerge: isFirstInGroup ? 'restart' : 'continue' }
               ),
               docxCell(
                 isFirstOfDate
-                  ? docxPara(docxRun(formatWordFullThaiDate(row.date, false), { sizePt: 14.5 }), { align: 'center', before: 0, after: 0 })
+                  ? docxPara(docxRun(formatWordFullThaiDate(row.date, false), { sizePt: 15 }), { align: 'center', before: 0, after: 0 })
                   : '',
-                { width: colW[1], fill: pal.rowFill, vAlign: 'top', vMerge: isFirstOfDate ? 'restart' : 'continue' }
+                { width: colW[1], fill: pal.rowFill, borders: bDateCell, vAlign: 'center', vMerge: isFirstOfDate ? 'restart' : 'continue' }
               ),
               docxCell(
-                docxPara(docxRun(row.name, { sizePt: 14.5 }), { align: 'left', before: 0, after: 0 }),
-                { width: colW[2], fill: pal.rowFill, vAlign: 'center' }
+                docxPara(docxRun(row.name, { sizePt: 15 }), { align: 'left', before: 0, after: 0 }),
+                { width: colW[2], fill: pal.rowFill, borders: bFull, vAlign: 'center' }
               ),
               docxCell(
-                docxPara(docxRun(row.className || '-', { sizePt: 14.5, color: dStyle.text }), { align: 'center', before: 0, after: 0 }),
-                { width: colW[3], fill: dStyle.fill, vAlign: 'center' }
+                docxPara(docxRun(row.className || '-', { sizePt: 15, color: dStyle.text }), { align: 'center', before: 0, after: 0 }),
+                { width: colW[3], fill: dStyle.fill, borders: bFull, vAlign: 'center' }
               ),
               docxCell(
-                docxPara(docxRun(row.dormLabel || '-', { sizePt: 14.5, color: dStyle.text }), { align: 'center', before: 0, after: 0 }),
-                { width: colW[4], fill: dStyle.fill, vAlign: 'center' }
+                docxPara(docxRun(row.dormLabel || '-', { sizePt: 15, color: dStyle.text }), { align: 'center', before: 0, after: 0 }),
+                { width: colW[4], fill: dStyle.fill, borders: bFull, vAlign: 'center' }
               ),
               docxCell(
                 docxPara(docxRun(row.note || '', { sizePt: 14, zwsp: true }), { align: 'left', before: 0, after: 0 }),
-                { width: colW[5], fill: pal.rowFill, vAlign: 'center' }
+                { width: colW[5], fill: pal.rowFill, borders: bFull, vAlign: 'center' }
               )
-            ]));
+            ], { height: 440 }));
           });
         });
 
         if (tableRows.length === 1) {
           tableRows.push(docxRow([
-            docxCell(docxPara(docxRun('ไม่พบรายชื่อผู้ติดเชื้อในช่วงเวลาที่เลือก', { sizePt: 15, color: '5E7275' }), { align: 'center', before: 0, after: 0 }), { width: 9746, gridSpan: 6 })
-          ]));
+            docxCell(docxPara(docxRun('ไม่พบรายชื่อผู้ติดเชื้อในช่วงเวลาที่เลือก', { sizePt: 15, color: '5E7275' }), { align: 'center', before: 0, after: 0 }), { width: 9746, gridSpan: 6, borders: bFull })
+          ], { height: 440 }));
         }
 
-        bodyParts.push(docxTable(tableRows, colW, { bordered: true, borderColor: '1F2937', borderSz: 6 }));
+        bodyParts.push(docxTable(tableRows, colW, { bordered: true, borderColor: tblBorderColor, borderSz: tblBorderSz }));
 
         const blob = await buildDocxBlob(bodyParts.join('\n'), [], { top: 1080, right: 1080, bottom: 1080, left: 1080, pageNumber: true, lineSpacing: 240 });
         this.app.closeSheet(true);
@@ -7344,7 +7383,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
       const sleepDoc = this.sleepWeekDocs[st.dormId] || {};
       const sl = sleepDoc.entriesByDate?.[this.dateISO]?.[st.id] || sleepDoc.entries?.[st.id] || priv.sleepEntries?.[st.id];
-      const minHrs = (Number(st.age) || 12) < 12 ? 9 : 8;
+      const minHrs = this.getMinSleepHoursForStudent(st);
       if (sl && typeof sl.hours === 'number' && sl.hours < minHrs) {
         lowSleepList.push({ st, detail: `นอน ${sl.hours} ชม.` });
       }
@@ -7355,10 +7394,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
 
     return `
       <div class="space-y-4">
-        <div class="flex gap-1.5">
-          ${[['all','ทั้งหมด'],['med','กินยาไม่ครบ'],['sleep','นอนต่ำกว่าเกณฑ์']].map(([k, l]) => `
-            <button type="button" onclick="window.ROLE_NURSE.medsFilterType='${k}';window.APP.render();" class="h-8 px-3 rounded-full text-[11px] font-bold transition ${this.medsFilterType===k ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}">${l}</button>
-          `).join('')}
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex gap-1.5 flex-wrap">
+            ${[['all','ทั้งหมด'],['med','กินยาไม่ครบ'],['sleep','นอนต่ำกว่าเกณฑ์']].map(([k, l]) => `
+              <button type="button" onclick="window.ROLE_NURSE.medsFilterType='${k}';window.APP.render();" class="h-8 px-3 rounded-full text-[11px] font-bold transition ${this.medsFilterType===k ? 'bg-[#203A3C] text-white' : 'bg-white text-ink'}">${l}</button>
+            `).join('')}
+          </div>
+          <button type="button" onclick="window.ROLE_NURSE.openSleepExportSheet()" ${this.exportingSleep ? 'disabled' : ''} class="h-8 px-3 rounded-full bg-[#203A3C] text-white font-bold text-[11px] inline-flex items-center gap-1.5 shrink-0 active:scale-95 transition">
+            <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
+            <span>${this.exportingSleep ? 'กำลังส่งออก...' : 'ส่งออกเวลานอน'}</span>
+          </button>
         </div>
 
         ${showMed ? `
@@ -7401,6 +7446,626 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         ` : ''}
       </div>
     `;
+  },
+
+  /* ========================================================================
+   * ส่งออกรายงานเวลานอนของนักเรียน (.xlsx แบบ B — SheetJS พร้อมสูตรและแยกแท็บ ป.1–ม.6 / หอนอน)
+   * - เกณฑ์ตามอายุ: 6–12 ปี >= 9 ชม./วัน · 13–18 ปี >= 8 ชม./วัน (เกินเกณฑ์บนนับรวมเป็น นอนเพียงพอ)
+   * - กรณีเด็กหอไม่มีบันทึก ส.–อา. (กลับบ้านวันหยุด) เติมค่า Default จากหน้าตั้งค่าแอดมินอัตโนมัติ
+   * ======================================================================== */
+  getMinSleepHoursForStudent(st) {
+    if (!st) return 9;
+    const rawAge = Number(st.age);
+    if (!isNaN(rawAge) && rawAge >= 3 && rawAge <= 25) {
+      return rawAge <= 12 ? 9 : 8;
+    }
+    const bRaw = String(st.birthDate || st.dob || '').trim();
+    if (bRaw) {
+      let yCE = 0, m = 1, d = 1;
+      if (/^\d{4}-\d{1,2}-\d{1,2}/.test(bRaw)) {
+        const parts = bRaw.slice(0, 10).split('-').map(Number);
+        yCE = parts[0] > 2400 ? parts[0] - 543 : parts[0];
+        m = parts[1] || 1;
+        d = parts[2] || 1;
+      } else if (/^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}/.test(bRaw)) {
+        const parts = bRaw.split(/[\/\-]/).map(Number);
+        d = parts[0] || 1;
+        m = parts[1] || 1;
+        yCE = parts[2] > 2400 ? parts[2] - 543 : parts[2];
+      }
+      if (yCE >= 1990 && yCE <= new Date().getFullYear()) {
+        const now = new Date();
+        let calcAge = now.getFullYear() - yCE;
+        if (now.getMonth() + 1 < m || (now.getMonth() + 1 === m && now.getDate() < d)) calcAge--;
+        if (calcAge >= 3 && calcAge <= 25) return calcAge <= 12 ? 9 : 8;
+      }
+    }
+    const cls = String(st.className || '').replace(/\s+/g, '');
+    if (/^ม\./.test(cls)) return 8;
+    return 9;
+  },
+
+  extractSleepGradeTab(className) {
+    const s = String(className || '').replace(/\s+/g, '');
+    const m = s.match(/^(ป\.[1-6]|ม\.[1-6])/);
+    return m ? m[1] : 'อื่นๆ';
+  },
+
+  parseHHMMToMins(hhmm) {
+    const s = String(hhmm || '').trim();
+    const m = s.match(/^(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    const h = Number(m[1]);
+    const mm = Number(m[2]);
+    if (isNaN(h) || isNaN(mm) || h < 0 || h > 23 || mm < 0 || mm > 59) return null;
+    return h * 60 + mm;
+  },
+
+  averageCircularMinutes(minsList) {
+    const valid = (minsList || []).filter(v => typeof v === 'number' && !isNaN(v));
+    if (!valid.length) return null;
+    if (valid.every(v => v === valid[0])) return ((valid[0] % 1440) + 1440) % 1440;
+    let sumSin = 0, sumCos = 0;
+    valid.forEach(m => {
+      const rad = (m / 1440) * 2 * Math.PI;
+      sumSin += Math.sin(rad);
+      sumCos += Math.cos(rad);
+    });
+    let angle = Math.atan2(sumSin, sumCos);
+    if (angle < 0) angle += 2 * Math.PI;
+    const avg = Math.round((angle / (2 * Math.PI)) * 1440) % 1440;
+    return avg;
+  },
+
+  pickModeMood(moodArr, fallback = 'ปกติ') {
+    const clean = (moodArr || []).map(x => String(x || '').trim()).filter(Boolean);
+    if (!clean.length) return fallback;
+    const cnt = {};
+    clean.forEach(m => { cnt[m] = (cnt[m] || 0) + 1; });
+    const sorted = Object.entries(cnt).sort((a, b) => b[1] - a[1]);
+    return sorted[0]?.[0] || fallback;
+  },
+
+  openSleepExportSheet() {
+    const now = new Date();
+    this._sleepExportDraft = {
+      rangeMode: '7d',           // '7d' | 'month'
+      endDate: this.dateISO || todayISO(),
+      monthIdx: this.statsMonthIdx ?? now.getMonth(),
+      yearBE: this.statsYearBE || (now.getFullYear() + 543),
+      groupBy: 'grade',          // 'grade' | 'dorm'
+      includeDayStudents: true,
+      fillMissingWeekdayDefault: false,
+      hideEmptyTabs: false
+    };
+    this.renderSleepExportSheet();
+  },
+
+  getSleepExportDateRange() {
+    const d = this._sleepExportDraft || {};
+    const today = todayISO();
+    if (d.rangeMode === 'month') {
+      const yCE = (Number(d.yearBE) || (new Date().getFullYear() + 543)) - 543;
+      const mIdx = Math.max(0, Math.min(11, Number(d.monthIdx) || 0));
+      const mNum = mIdx + 1;
+      const lastDay = new Date(yCE, mNum, 0).getDate();
+      const ym = `${yCE}-${String(mNum).padStart(2, '0')}`;
+      const start = `${ym}-01`;
+      let end = `${ym}-${String(lastDay).padStart(2, '0')}`;
+      if (end > today && start <= today) end = today;
+      return {
+        start,
+        end,
+        monthLabel: `${THAI_MONTHS_FULL[mIdx]} ${yCE + 543}`,
+        periodTitle: `ประจำเดือน${THAI_MONTHS_FULL[mIdx]} ${yCE + 543}`,
+        fileTag: `${ym}`
+      };
+    }
+    const end = d.endDate || today;
+    const start = addDaysISO(end, -6);
+    const [ey, em] = end.split('-').map(Number);
+    return {
+      start,
+      end,
+      monthLabel: `${THAI_MONTHS_FULL[(em || 1) - 1]} ${(ey || 2026) + 543}`,
+      periodTitle: `รอบ 7 วัน (${formatThaiDate(start)} – ${formatThaiDate(end)})`,
+      fileTag: `7d_${start}_${end}`
+    };
+  },
+
+  pickSleepExportEndDate() {
+    openThaiDatePicker({
+      value: this._sleepExportDraft?.endDate || todayISO(),
+      max: todayISO(),
+      title: 'วันสุดท้ายของรอบ 7 วัน',
+      onSelect: (iso) => {
+        if (!this._sleepExportDraft) return;
+        this._sleepExportDraft.endDate = iso;
+        this.renderSleepExportSheet();
+      }
+    });
+  },
+
+  renderSleepExportSheet() {
+    const d = this._sleepExportDraft;
+    if (!d) return;
+    const cfg = this.app.getCfg();
+    const wkdayBed = cfg.weekdayBed || '21:00';
+    const wkdayWake = cfg.weekdayWake || '06:00';
+    const wkndBed = cfg.weekendBed || '22:00';
+    const wkndWake = cfg.weekendWake || '07:00';
+    const rng = this.getSleepExportDateRange();
+
+    this.app.openSheet(`
+      <div class="p-4 pb-3 border-b border-line/70 flex items-center justify-between shrink-0">
+        <div class="min-w-0">
+          <h3 class="plp-t-section text-ink truncate">ส่งออกรายงานเวลานอน (.xlsx)</h3>
+          <p class="text-xs text-muted truncate">คอลัมน์ A–L ตรงแม่แบบพร้อมสูตรคำนวณ Excel</p>
+        </div>
+        <button type="button" onclick="APP.closeSheet(true)" class="w-8 h-8 rounded-full bg-[#EBF1F6] text-muted flex items-center justify-center shrink-0"><i data-lucide="x" class="w-4 h-4"></i></button>
+      </div>
+
+      <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+        <div class="space-y-1.5">
+          <label class="plp-label">ช่วงข้อมูลที่นำมาเฉลี่ย</label>
+          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-2 gap-1">
+            <button type="button" onclick="window.ROLE_NURSE._sleepExportDraft.rangeMode='7d';window.ROLE_NURSE.renderSleepExportSheet();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${d.rangeMode==='7d'?'bg-white text-ink shadow-sm':'text-muted'}">7 วันล่าสุด (แนะนำ)</button>
+            <button type="button" onclick="window.ROLE_NURSE._sleepExportDraft.rangeMode='month';window.ROLE_NURSE.renderSleepExportSheet();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${d.rangeMode==='month'?'bg-white text-ink shadow-sm':'text-muted'}">รายเดือน</button>
+          </div>
+
+          ${d.rangeMode === '7d' ? `
+            <button type="button" onclick="window.ROLE_NURSE.pickSleepExportEndDate()" class="plp-picker-btn w-full tnums">
+              <span>${formatThaiDate(rng.start)} – ${formatThaiDate(rng.end)}</span>
+              <i data-lucide="calendar" class="w-4 h-4 text-[#3F8897]"></i>
+            </button>
+          ` : `
+            <div class="flex items-center gap-1.5">
+              <select onchange="window.ROLE_NURSE._sleepExportDraft.monthIdx=Number(this.value);window.ROLE_NURSE.renderSleepExportSheet();" class="flex-1 h-10 bg-[#F2F7FD] rounded-xl px-2.5 font-semibold text-ink outline-none">
+                ${THAI_MONTHS_FULL.map((mn, idx) => `<option value="${idx}" ${d.monthIdx===idx?'selected':''}>${mn}</option>`).join('')}
+              </select>
+              <input type="number" value="${d.yearBE}" onchange="window.ROLE_NURSE._sleepExportDraft.yearBE=Number(this.value)||2569;window.ROLE_NURSE.renderSleepExportSheet();" class="w-20 h-10 bg-[#F2F7FD] rounded-xl px-2 font-semibold text-ink text-center tnums outline-none" />
+            </div>
+          `}
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="plp-label">การจัดแยกแท็บในไฟล์ Excel</label>
+          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-2 gap-1">
+            <button type="button" onclick="window.ROLE_NURSE._sleepExportDraft.groupBy='grade';window.ROLE_NURSE.renderSleepExportSheet();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${d.groupBy==='grade'?'bg-white text-ink shadow-sm':'text-muted'}">ระดับชั้น (ป.1–ม.6)</button>
+            <button type="button" onclick="window.ROLE_NURSE._sleepExportDraft.groupBy='dorm';window.ROLE_NURSE.renderSleepExportSheet();" class="h-8 rounded-lg font-bold text-[11.5px] transition ${d.groupBy==='dorm'?'bg-white text-ink shadow-sm':'text-muted'}">หอนอน (6 หอ)</button>
+          </div>
+        </div>
+
+        <div class="p-3 rounded-2xl bg-[#E6F1F4]/70 space-y-1 text-[11.5px] text-[#203A3C] tnums">
+          <p class="font-bold">ค่ามาตรฐานเวลานอนจากหน้าแอดมิน (ใช้อัตโนมัติ)</p>
+          <p>• วันเรียน (จ.–ศ.): <b>${esc(wkdayBed)} – ${esc(wkdayWake)} น.</b> · วันหยุด (ส.–อา.): <b>${esc(wkndBed)} – ${esc(wkndWake)} น.</b></p>
+          <p class="text-[11px] text-muted">เด็กหอที่กลับบ้าน ส.–อา. (มีบันทึกเฉพาะ จ.–ศ.) จะเติมค่าวันหยุดมาตรฐานให้อัตโนมัติ · เกณฑ์เพียงพอ: อายุ 6–12 ปี ≥ 9 ชม. · 13–18 ปี ≥ 8 ชม.</p>
+        </div>
+
+        <div class="space-y-2 pt-0.5">
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F2F7FD] cursor-pointer">
+            <input type="checkbox" ${d.includeDayStudents ? 'checked' : ''} onchange="window.ROLE_NURSE._sleepExportDraft.includeDayStudents=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+            <span><b>รวมรายชื่อนักเรียนไป-กลับ</b> (เว้นช่องเวลานอนว่างไว้ให้กรอกเพิ่ม)</span>
+          </label>
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F2F7FD] cursor-pointer">
+            <input type="checkbox" ${d.fillMissingWeekdayDefault ? 'checked' : ''} onchange="window.ROLE_NURSE._sleepExportDraft.fillMissingWeekdayDefault=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+            <span>เติมค่ามาตรฐานวันเรียนให้เด็กหอที่ยังไม่มีบันทึก จ.–ศ. ในช่วงนี้ด้วย</span>
+          </label>
+          <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-[#F2F7FD] cursor-pointer">
+            <input type="checkbox" ${d.hideEmptyTabs ? 'checked' : ''} onchange="window.ROLE_NURSE._sleepExportDraft.hideEmptyTabs=this.checked;" class="w-4 h-4 mt-0.5 accent-[#203A3C] shrink-0" />
+            <span>ซ่อนแท็บระดับชั้นที่ไม่มีรายชื่อนักเรียน</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="p-4 bg-white border-t border-line/70 shrink-0 sheet-safe-pb">
+        <button type="button" onclick="window.ROLE_NURSE.exportSleepExcel(this)" class="plp-btn plp-btn-primary w-full">สร้างและดาวน์โหลด Excel (.xlsx)</button>
+      </div>
+    `, false, false, false);
+  },
+
+  async fetchSleepExportDocs(datesList) {
+    const startISO = datesList[0];
+    const endISO = datesList[datesList.length - 1];
+    const dormIds = DORMS.map(dm => dm.id);
+    const pubByKey = {};    // `${iso}_${dormId}` -> doc
+    const sleepByKey = {};  // `${iso}_${dormId}` -> { [sid]: { bed, wake, hours } }
+
+    // 1) ดึง sleepLogs รายสัปดาห์ (6–30 reads)
+    const weekIds = [...new Set(datesList.map(iso => getWeekId(iso)))];
+    const weekTasks = [];
+    weekIds.forEach(wkId => {
+      dormIds.forEach(dormId => {
+        weekTasks.push({ wkId, dormId });
+      });
+    });
+    for (let i = 0; i < weekTasks.length; i += 12) {
+      const chunk = weekTasks.slice(i, i + 12);
+      await Promise.all(chunk.map(async ({ wkId, dormId }) => {
+        const sDoc = await FB.getDocOnce(['sleepLogs', `${wkId}_${dormId}`]).catch(() => null);
+        if (!sDoc) return;
+        const byDate = sDoc.entriesByDate || {};
+        datesList.forEach(iso => {
+          if (byDate[iso] && typeof byDate[iso] === 'object') {
+            sleepByKey[`${iso}_${dormId}`] = byDate[iso];
+          }
+        });
+      }));
+    }
+
+    // 2) ดึง dailyDormPublic สำหรับ statuses + morningMoods (ลอง query แบบช่วงวันก่อน ถ้า Rules ไม่เปิด list ให้ fallback เป็น getDocOnce)
+    let queriedPub = null;
+    try {
+      queriedPub = await FB.getDocsQuery('dailyDormPublic', [
+        where('date', '>=', startISO),
+        where('date', '<=', endISO)
+      ]);
+    } catch (_) {
+      queriedPub = null;
+    }
+
+    if (Array.isArray(queriedPub)) {
+      queriedPub.forEach(docData => {
+        const iso = String(docData.date || '').slice(0, 10);
+        const dmId = docData.dormId || String(docData.id || '').split('_')[1] || '';
+        if (iso && dmId) pubByKey[`${iso}_${dmId}`] = docData;
+      });
+    } else {
+      const pubTasks = [];
+      datesList.forEach(iso => {
+        dormIds.forEach(dormId => pubTasks.push({ iso, dormId }));
+      });
+      for (let i = 0; i < pubTasks.length; i += 18) {
+        const chunk = pubTasks.slice(i, i + 18);
+        await Promise.all(chunk.map(async ({ iso, dormId }) => {
+          const pDoc = await FB.getDocOnce(['dailyDormPublic', `${iso}_${dormId}`]).catch(() => null);
+          if (pDoc) pubByKey[`${iso}_${dormId}`] = pDoc;
+        }));
+      }
+    }
+
+    // 3) Fallback เฉพาะวันที่มี dailyDormPublic แต่ไม่มีใน sleepLogs.entriesByDate -> ดึง dailyDormPrivate.sleepEntries
+    const missingPriv = [];
+    Object.keys(pubByKey).forEach(k => {
+      if (!sleepByKey[k]) missingPriv.push(k);
+    });
+    for (let i = 0; i < missingPriv.length; i += 18) {
+      const chunk = missingPriv.slice(i, i + 18);
+      await Promise.all(chunk.map(async (key) => {
+        const prDoc = await FB.getDocOnce(['dailyDormPrivate', key]).catch(() => null);
+        if (prDoc?.sleepEntries && typeof prDoc.sleepEntries === 'object') {
+          sleepByKey[key] = prDoc.sleepEntries;
+        }
+      }));
+    }
+
+    return { pubByKey, sleepByKey };
+  },
+
+  async exportSleepExcel(btnEl) {
+    if (this.exportingSleep) return;
+    if (!window.XLSX) return this.app.toast('กำลังโหลดตัวสร้างไฟล์ Excel กรุณาลองอีกครั้งค่ะ', 'error');
+
+    const run = async () => {
+      this.exportingSleep = true;
+      this.app.showLoadingOverlay?.('กำลังรวบรวมข้อมูลเวลานอน', 'กำลังดึงบันทึกเวลานอนและอารมณ์ตอนเช้าของทุกหอนอน...');
+      try {
+        await this.ensureAllStudentsLoaded();
+        const d = this._sleepExportDraft || {};
+        const cfg = this.app.getCfg();
+        const schoolName = cfg.schoolName || 'โรงเรียนพิษณุโลกปัญญานุกูล';
+        const rng = this.getSleepExportDateRange();
+
+        // สร้างรายการวันที่ทั้งหมดในช่วงที่เลือก
+        const datesList = [];
+        let cur = rng.start;
+        let guard = 0;
+        while (cur <= rng.end && guard < 35) {
+          datesList.push(cur);
+          if (cur === rng.end) break;
+          cur = addDaysISO(cur, 1);
+          guard++;
+        }
+
+        const { pubByKey, sleepByKey } = await this.fetchSleepExportDocs(datesList);
+
+        const defWkdayBedMin = this.parseHHMMToMins(cfg.weekdayBed || '21:00') ?? 1260;
+        const defWkdayWakeMin = this.parseHHMMToMins(cfg.weekdayWake || '06:00') ?? 360;
+        const defWkndBedMin = this.parseHHMMToMins(cfg.weekendBed || '22:00') ?? 1320;
+        const defWkndWakeMin = this.parseHHMMToMins(cfg.weekendWake || '07:00') ?? 420;
+
+        // คำนวณสรุปเวลานอนรายคน
+        const stuRecords = [];
+        this.allStudentsIndex.forEach(st => {
+          if (st.isDayStudent && !d.includeDayStudents) return;
+          const minHrs = this.getMinSleepHoursForStudent(st);
+          const gradeTab = this.extractSleepGradeTab(st.className);
+          const dormTab = st.isDayStudent ? 'ไป-กลับ' : (st.dormShort || getDorm(st.dormId).short);
+          const displayName = st.fullName || st.fullNameNoTitle || st.nickname || '-';
+
+          let wkdayBeds = [], wkdayWakes = [], wkdayMoods = [];
+          let wkndBeds = [], wkndWakes = [], wkndMoods = [];
+
+          if (!st.isDayStudent && st.dormId) {
+            datesList.forEach(iso => {
+              const key = `${iso}_${st.dormId}`;
+              const pub = pubByKey[key];
+              const slMap = sleepByKey[key];
+              if (!pub && !slMap) return;
+              if (pub?.statuses?.[st.id] === 'AT_HOME') return; // กลับบ้านไม่นับจากค่าตั้งต้นหอ
+
+              const sl = slMap?.[st.id];
+              const bMin = this.parseHHMMToMins(sl?.bed);
+              const wMin = this.parseHHMMToMins(sl?.wake);
+              const mood = String(pub?.morningMoods?.[st.id] || '').trim();
+              const isWknd = isWeekendISO(iso);
+
+              if (bMin !== null && wMin !== null) {
+                if (isWknd) {
+                  wkndBeds.push(bMin);
+                  wkndWakes.push(wMin);
+                  if (mood) wkndMoods.push(mood);
+                } else {
+                  wkdayBeds.push(bMin);
+                  wkdayWakes.push(wMin);
+                  if (mood) wkdayMoods.push(mood);
+                }
+              }
+            });
+          }
+
+          let wdBedMin = this.averageCircularMinutes(wkdayBeds);
+          let wdWakeMin = this.averageCircularMinutes(wkdayWakes);
+          let wdMood = wkdayMoods.length ? this.pickModeMood(wkdayMoods, 'ปกติ') : (wdBedMin !== null ? 'ปกติ' : '');
+
+          if (!st.isDayStudent && wdBedMin === null && d.fillMissingWeekdayDefault) {
+            wdBedMin = defWkdayBedMin;
+            wdWakeMin = defWkdayWakeMin;
+            wdMood = 'ปกติ';
+          }
+
+          let weBedMin = this.averageCircularMinutes(wkndBeds);
+          let weWakeMin = this.averageCircularMinutes(wkndWakes);
+          let weMood = wkndMoods.length ? this.pickModeMood(wkndMoods, wdMood || 'ปกติ') : '';
+
+          // กรณีเด็กหอกลับบ้าน ส.–อา. (มีบันทึก จ.–ศ. แต่ไม่มีข้อมูล ส.–อา.) -> เติมค่า Default จากหน้าแอดมินอัตโนมัติ
+          if (!st.isDayStudent && weBedMin === null && (wdBedMin !== null || d.fillMissingWeekdayDefault)) {
+            weBedMin = defWkndBedMin;
+            weWakeMin = defWkndWakeMin;
+            weMood = wdMood || 'ปกติ';
+          } else if (weBedMin !== null && !weMood) {
+            weMood = wdMood || 'ปกติ';
+          }
+
+          const calcDurFrac = (bM, wM) => {
+            if (bM === null || wM === null) return null;
+            let diff = wM - bM;
+            if (diff <= 0) diff += 1440;
+            return diff / 1440;
+          };
+          const wdDur = calcDurFrac(wdBedMin, wdWakeMin);
+          const weDur = calcDurFrac(weBedMin, weWakeMin);
+          let avgDur = null;
+          if (wdDur !== null && weDur !== null) avgDur = ((wdDur * 5) + (weDur * 2)) / 7;
+          else if (wdDur !== null) avgDur = wdDur;
+          else if (weDur !== null) avgDur = weDur;
+
+          const summaryTxt = avgDur === null
+            ? ''
+            : (Math.round(avgDur * 1440) >= minHrs * 60 ? 'นอนเพียงพอ' : 'ควรเพิ่มเวลานอน');
+
+          stuRecords.push({
+            st,
+            displayName,
+            className: st.className || '',
+            gradeTab,
+            dormTab,
+            minHrs,
+            wdBedFrac: wdBedMin !== null ? wdBedMin / 1440 : null,
+            wdWakeFrac: wdWakeMin !== null ? wdWakeMin / 1440 : null,
+            wdDur,
+            wdMood,
+            weBedFrac: weBedMin !== null ? weBedMin / 1440 : null,
+            weWakeFrac: weWakeMin !== null ? weWakeMin / 1440 : null,
+            weDur,
+            weMood,
+            avgDur,
+            summaryTxt
+          });
+        });
+
+        // จัดกลุ่มเป็นแท็บตามที่เลือก
+        const GRADE_ORDER = ['ป.1', 'ป.2', 'ป.3', 'ป.4', 'ป.5', 'ป.6', 'ม.1', 'ม.2', 'ม.3', 'ม.4', 'ม.5', 'ม.6'];
+        const DORM_ORDER = [...DORMS.map(dm => dm.short), ...(d.includeDayStudents ? ['ไป-กลับ'] : [])];
+
+        const grouped = new Map();
+        const tabOrder = d.groupBy === 'dorm' ? [...DORM_ORDER] : [...GRADE_ORDER];
+        tabOrder.forEach(t => grouped.set(t, []));
+
+        stuRecords.forEach(rec => {
+          const k = d.groupBy === 'dorm' ? rec.dormTab : rec.gradeTab;
+          if (!grouped.has(k)) grouped.set(k, []);
+          grouped.get(k).push(rec);
+        });
+
+        // เรียงรายชื่อภายในแต่ละแท็บตามห้องเรียน -> ชื่อ-สกุล
+        grouped.forEach(list => {
+          list.sort((a, b) =>
+            String(a.className || '').localeCompare(String(b.className || ''), 'th') ||
+            String(a.displayName || '').localeCompare(String(b.displayName || ''), 'th')
+          );
+        });
+
+        const wb = XLSX.utils.book_new();
+        const overviewRows = [
+          [`สรุปภาพรวมการนอนหลับของนักเรียน · ${schoolName}`],
+          [`ช่วงข้อมูล: ${rng.periodTitle} · เกณฑ์อายุ 6–12 ปี ≥ 9 ชม. · 13–18 ปี ≥ 8 ชม.`],
+          [],
+          [d.groupBy === 'dorm' ? 'หอนอน' : 'ระดับชั้น', 'นักเรียนทั้งหมด (คน)', 'มีข้อมูลเวลานอน (คน)', 'นอนเพียงพอ (คน)', 'ควรเพิ่มเวลานอน (คน)', 'ร้อยละนอนเพียงพอ', 'เฉลี่ยชั่วโมงนอน/วัน']
+        ];
+
+        const setCell = (ws, r1, c0, cellObj) => {
+          const addr = XLSX.utils.encode_cell({ r: r1 - 1, c: c0 });
+          ws[addr] = cellObj;
+        };
+
+        let sheetsAdded = 0;
+        for (const [tabName, list] of grouped.entries()) {
+          if (d.hideEmptyTabs && list.length === 0) continue;
+          if (tabName === 'อื่นๆ' && list.length === 0) continue;
+
+          const aoa = [
+            [`รายงานข้อมูลการนอนหลับของนักเรียน (${rng.periodTitle})`],
+            ['วิธีคำนวณ: ชั่วโมงการนอนเฉลี่ยรายคน ต่อวันในรอบ 7 วัน = [(ชั่วโมงการนอนวันจันทร์–ศุกร์ × 5) + (ชั่วโมงการนอนวันเสาร์–อาทิตย์ × 2)] ÷ 7'],
+            ['เกณฑ์การนอนเพียงพอตามอายุ: 6–12 ปี ≥ 9 ชม./วัน · 13–18 ปี ≥ 8 ชม./วัน (นอนเกินเกณฑ์บนนับรวมเป็น นอนเพียงพอ)'],
+            [],
+            ['ชื่อโรงเรียน', '', schoolName, '', '', '', 'ประจำเดือน', rng.monthLabel, '', '', d.groupBy === 'dorm' ? 'หอนอน' : 'ระดับชั้น', tabName],
+            [],
+            ['ลำดับ', 'ชื่อ-สกุล', 'จันทร์ - ศุกร์', '', '', '', 'วันเสาร์ - อาทิตย์', '', '', '', 'ชั่วโมงการนอนเฉลี่ยต่อวัน', 'สรุป'],
+            ['', '', 'เวลาเข้านอน', 'เวลาตื่นนอน', 'ชั่วโมงนอน', 'ความรู้สึกตอนเช้า', 'เวลาเข้านอน', 'เวลาตื่นนอน', 'ชั่วโมงนอน', 'ความรู้สึกตอนเช้า', '', '']
+          ];
+
+          const ws = XLSX.utils.aoa_to_sheet(aoa);
+          const merges = [
+            { s: { r: 0, c: 0 }, e: { r: 0, c: 11 } },
+            { s: { r: 1, c: 0 }, e: { r: 1, c: 11 } },
+            { s: { r: 2, c: 0 }, e: { r: 2, c: 11 } },
+            { s: { r: 4, c: 0 }, e: { r: 4, c: 1 } },
+            { s: { r: 4, c: 2 }, e: { r: 4, c: 5 } },
+            { s: { r: 4, c: 7 }, e: { r: 4, c: 9 } },
+            { s: { r: 6, c: 0 }, e: { r: 7, c: 0 } },
+            { s: { r: 6, c: 1 }, e: { r: 7, c: 1 } },
+            { s: { r: 6, c: 2 }, e: { r: 6, c: 5 } },
+            { s: { r: 6, c: 6 }, e: { r: 6, c: 9 } },
+            { s: { r: 6, c: 10 }, e: { r: 7, c: 10 } },
+            { s: { r: 6, c: 11 }, e: { r: 7, c: 11 } }
+          ];
+
+          const firstDataRow = 9;
+          let withDataCnt = 0, okCnt = 0, lowCnt = 0, durSumFrac = 0;
+
+          list.forEach((rec, idx) => {
+            const r = firstDataRow + idx;
+            setCell(ws, r, 0, { t: 'n', v: idx + 1 });
+            setCell(ws, r, 1, { t: 's', v: rec.displayName });
+
+            if (rec.wdBedFrac !== null) setCell(ws, r, 2, { t: 'n', v: rec.wdBedFrac, z: 'hh:mm' });
+            if (rec.wdWakeFrac !== null) setCell(ws, r, 3, { t: 'n', v: rec.wdWakeFrac, z: 'hh:mm' });
+            setCell(ws, r, 4, rec.wdDur !== null
+              ? { t: 'n', f: `IF(OR(C${r}="",D${r}=""),"",MOD(D${r}-C${r},1))`, v: rec.wdDur, z: 'hh:mm' }
+              : { t: 's', f: `IF(OR(C${r}="",D${r}=""),"",MOD(D${r}-C${r},1))`, v: '', z: 'hh:mm' }
+            );
+            if (rec.wdMood) setCell(ws, r, 5, { t: 's', v: rec.wdMood });
+
+            if (rec.weBedFrac !== null) setCell(ws, r, 6, { t: 'n', v: rec.weBedFrac, z: 'hh:mm' });
+            if (rec.weWakeFrac !== null) setCell(ws, r, 7, { t: 'n', v: rec.weWakeFrac, z: 'hh:mm' });
+            setCell(ws, r, 8, rec.weDur !== null
+              ? { t: 'n', f: `IF(OR(G${r}="",H${r}=""),"",MOD(H${r}-G${r},1))`, v: rec.weDur, z: 'hh:mm' }
+              : { t: 's', f: `IF(OR(G${r}="",H${r}=""),"",MOD(H${r}-G${r},1))`, v: '', z: 'hh:mm' }
+            );
+            if (rec.weMood) setCell(ws, r, 9, { t: 's', v: rec.weMood });
+
+            const avgFormula = `IF(AND(E${r}="",I${r}=""),"",IF(I${r}="",E${r},IF(E${r}="",I${r},((E${r}*5)+(I${r}*2))/7)))`;
+            setCell(ws, r, 10, rec.avgDur !== null
+              ? { t: 'n', f: avgFormula, v: rec.avgDur, z: 'hh:mm' }
+              : { t: 's', f: avgFormula, v: '', z: 'hh:mm' }
+            );
+
+            const minMins = rec.minHrs * 60;
+            const sumFormula = `IF(K${r}="","",IF(ROUND(K${r}*1440,0)>=${minMins},"นอนเพียงพอ","ควรเพิ่มเวลานอน"))`;
+            setCell(ws, r, 11, { t: 's', f: sumFormula, v: rec.summaryTxt });
+
+            if (rec.avgDur !== null) {
+              withDataCnt++;
+              durSumFrac += rec.avgDur;
+              if (rec.summaryTxt === 'นอนเพียงพอ') okCnt++;
+              else lowCnt++;
+            }
+          });
+
+          let finalRow = Math.max(firstDataRow, firstDataRow + list.length - 1);
+          if (list.length > 0) {
+            const lastDataRow = firstDataRow + list.length - 1;
+            const avgRow = lastDataRow + 2;
+            const pctRow = lastDataRow + 3;
+            const meanFrac = withDataCnt ? (durSumFrac / withDataCnt) : null;
+            const okRatio = withDataCnt ? (okCnt / withDataCnt) : 0;
+
+            setCell(ws, avgRow, 0, { t: 's', v: `ค่าเฉลี่ยชั่วโมงการนอนของ${d.groupBy === 'dorm' ? 'หอนอน' : 'ระดับชั้น'} ${tabName}` });
+            merges.push({ s: { r: avgRow - 1, c: 0 }, e: { r: avgRow - 1, c: 9 } });
+            setCell(ws, avgRow, 10, meanFrac !== null
+              ? { t: 'n', f: `IF(COUNT(K${firstDataRow}:K${lastDataRow})=0,"",AVERAGE(K${firstDataRow}:K${lastDataRow}))`, v: meanFrac, z: 'hh:mm' }
+              : { t: 's', f: `IF(COUNT(K${firstDataRow}:K${lastDataRow})=0,"",AVERAGE(K${firstDataRow}:K${lastDataRow}))`, v: '', z: 'hh:mm' }
+            );
+            setCell(ws, avgRow, 11, { t: 's', v: 'ชม./วัน' });
+
+            setCell(ws, pctRow, 0, { t: 's', v: 'จำนวนและร้อยละของนักเรียนที่นอนหลับเพียงพอ' });
+            merges.push({ s: { r: pctRow - 1, c: 0 }, e: { r: pctRow - 1, c: 9 } });
+            setCell(ws, pctRow, 10, { t: 'n', f: `COUNTIF(L${firstDataRow}:L${lastDataRow},"นอนเพียงพอ")`, v: okCnt });
+            setCell(ws, pctRow, 11, { t: 'n', f: `IF(COUNT(K${firstDataRow}:K${lastDataRow})=0,0,COUNTIF(L${firstDataRow}:L${lastDataRow},"นอนเพียงพอ")/COUNT(K${firstDataRow}:K${lastDataRow}))`, v: okRatio, z: '0.0%' });
+            finalRow = pctRow;
+          }
+
+          ws['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: finalRow - 1, c: 11 } });
+          ws['!merges'] = merges;
+          ws['!cols'] = [
+            { wch: 7 },  // A ลำดับ
+            { wch: 28 }, // B ชื่อ-สกุล
+            { wch: 12 }, // C เข้านอน จ-ศ
+            { wch: 12 }, // D ตื่นนอน จ-ศ
+            { wch: 12 }, // E ชม.นอน จ-ศ
+            { wch: 16 }, // F ความรู้สึก จ-ศ
+            { wch: 12 }, // G เข้านอน ส-อา
+            { wch: 12 }, // H ตื่นนอน ส-อา
+            { wch: 12 }, // I ชม.นอน ส-อา
+            { wch: 16 }, // J ความรู้สึก ส-อา
+            { wch: 18 }, // K เฉลี่ยต่อวัน
+            { wch: 18 }  // L สรุป
+          ];
+
+          const safeTabName = String(tabName).replace(/[\\/?*\[\]:]/g, '').slice(0, 31) || `Tab${sheetsAdded + 1}`;
+          XLSX.utils.book_append_sheet(wb, ws, safeTabName);
+          sheetsAdded++;
+
+          const avgMinsTab = withDataCnt ? Math.round((durSumFrac / withDataCnt) * 1440) : null;
+          const avgStrTab = avgMinsTab !== null
+            ? `${String(Math.floor(avgMinsTab / 60)).padStart(2, '0')}:${String(avgMinsTab % 60).padStart(2, '0')}`
+            : '-';
+          overviewRows.push([
+            tabName,
+            list.length,
+            withDataCnt,
+            okCnt,
+            lowCnt,
+            withDataCnt ? `${((okCnt / withDataCnt) * 100).toFixed(1)}%` : '-',
+            avgStrTab
+          ]);
+        }
+
+        const wsOverview = XLSX.utils.aoa_to_sheet(overviewRows);
+        wsOverview['!merges'] = [
+          { s: { r: 0, c: 0 }, e: { r: 0, c: 6 } },
+          { s: { r: 1, c: 0 }, e: { r: 1, c: 6 } }
+        ];
+        wsOverview['!cols'] = [{ wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 16 }, { wch: 18 }, { wch: 16 }, { wch: 18 }];
+        XLSX.utils.book_append_sheet(wb, wsOverview, 'สรุปภาพรวม');
+
+        const fname = `รายงานเวลานอนนักเรียน_${d.groupBy === 'dorm' ? 'แยกหอนอน' : 'ป1-ม6'}_${rng.fileTag}.xlsx`;
+        XLSX.writeFile(wb, fname);
+        this.app.closeSheet(true);
+        this.app.toast(`ส่งออกรายงานเวลานอนเรียบร้อย (${sheetsAdded} แท็บ) ค่ะ`, 'success');
+      } catch (err) {
+        console.error('Sleep export error:', err);
+        this.app.toast(`ส่งออกเวลานอนไม่สำเร็จ: ${err.message}`, 'error');
+      } finally {
+        this.exportingSleep = false;
+        this.app.hideLoadingOverlay?.();
+        this.app.render();
+      }
+    };
+
+    if (window.PLP?.withButtonLock && btnEl) await window.PLP.withButtonLock(btnEl, run, 'กำลังสร้างไฟล์ Excel...');
+    else await run();
   },
 
   async openReferListSheet() {
