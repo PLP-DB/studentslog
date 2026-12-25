@@ -1,5 +1,5 @@
 /**
- * js/firebase-core.js (v4.9.23 — Scoped Monthly Stats byScope (inSchool/entryAtk) + Stable Session)
+ * js/firebase-core.js (v4.9.24 — Auto preEntry for Entry ATK Cases + Scoped Monthly Stats + Stable Session)
  * แกนกลางเชื่อมต่อระบบยืนยันตัวตน ฐานข้อมูล และ Google Sheets Bridge
  * - ป้องกัน initializeFirestore() ซ้ำด้วย getApps()/try-catch getFirestore()
  * - รองรับหลายตำแหน่ง (Multi-Role) และสิทธิ์ครูนอนหอแทนชั่วคราว (subDorm)
@@ -1085,9 +1085,11 @@ export const FB = {
   async saveInfirmaryCase(caseId, data) {
     const id = caseId || ('C' + Date.now());
     const actor = this.userProfile?.name || this.userProfile?.email || 'พยาบาล';
+    const isEntryAtk = isEntryAtkCaseLocal(data);
     const basePayload = {
       id,
       ...data,
+      preEntry: Boolean(data.preEntry || isEntryAtk),
       isLegacySheet: Boolean(data.isLegacySheet),
       sheetSyncStatus: 'PENDING',
       sheetSyncError: '',
@@ -1117,7 +1119,7 @@ export const FB = {
         className: basePayload.className || '',
         diseases: [...new Set(combinedDiseases)],
         preEntry: Boolean(basePayload.preEntry),
-        source: 'เรือนพยาบาล (จากเคส)',
+        source: basePayload.preEntry ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : 'เรือนพยาบาล (จากเคส)',
         createdAt: serverTimestamp(),
         updatedBy: actor
       }, { merge: true }).catch(() => {});

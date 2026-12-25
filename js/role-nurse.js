@@ -1,5 +1,5 @@
 /**
- * js/role-nurse.js (v4.9.23 — Compact 2-Row Filters, Export Menu & Scoped ATK Stats)
+ * js/role-nurse.js (v4.9.24 — Auto preEntry Sync for Entry ATK + Fixed Word Scope Sheets + 2-Row Filters)
  * หน้างานจริงของ ครูพยาบาล (งานส่งเสริมสุขภาพ)
  * - Anti-Flicker: scheduleRender() Coalescing, Delayed Skeleton 180ms, ตรึงแถบสมุดบัตร ปชช. + แถบวันไม่กระโดด
  * - สมุดบัตร ปชช. 6 หอ: แถบสรุป 1 บรรทัดด้านบนสุด + ช่องแก้จำนวนบัตรที่นับได้จริง + โน้ตพยาบาล
@@ -3202,8 +3202,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         const isKnownDorm = DORMS.some(dm => dm.id === finalDormId);
         const dormName = isKnownDorm ? getDorm(finalDormId).short : (finalDormId === 'day' ? 'ไป-กลับ' : '-');
 
+        const symMasterSave = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+        const isEntryAtkSave = typeof FB.isEntryAtkCase === 'function'
+          ? FB.isEntryAtkCase({ symptoms: d.symptoms || [] }, symMasterSave)
+          : (d.symptoms || []).some(s => {
+              const low = String(s || '').toLowerCase();
+              return low.includes('รับเข้า') && (low.includes('atk') || low.includes('covid') || low.includes('โควิด'));
+            });
         const record = {
           date: d.date || this.dateISO,
+          preEntry: isEntryAtkSave,
           time: d.time || nowHHMM(),
           closedTime: CLOSED_STATUSES.includes(d.status) ? (d.closedTime || nowHHMM()) : (d.closedTime || ''),
           studentId: d.studentId || '',
@@ -3262,9 +3270,9 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             className: resolveStudyRoom(matchedStu, record.className) || record.className,
             diseases: allDiseases,
             pathogen: pathogenStr,
-            preEntry: false,
+            preEntry: Boolean(record.preEntry),
             caseId: docId,
-            source: 'เรือนพยาบาล',
+            source: record.preEntry ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : 'เรือนพยาบาล',
             updatedBy: actor
           };
           const canonicalDocId = `case_${docId}`;
@@ -3280,7 +3288,7 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
           }
           this.callBridgePostNurse('upsertPathogenLogRow', {
             caseId: docId,
-            data: { ...record, diseases: allDiseases, source: 'เรือนพยาบาล', updatedBy: actor }
+            data: { ...record, diseases: allDiseases, preEntry: Boolean(record.preEntry), source: record.preEntry ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : 'เรือนพยาบาล', updatedBy: actor }
           }).catch(() => {});
           this.checkAndShowOutbreakAlertModal(allDiseases, { id: canonicalDocId, ...logPayload });
         } else {
@@ -5506,6 +5514,10 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
                   <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.exportPathogenAnalyticsExcel();" class="w-full px-3.5 py-2.5 text-left font-semibold text-ink hover:bg-[#F2F7FD] flex items-center gap-2.5">
                     <i data-lucide="file-spreadsheet" class="w-4 h-4 text-[#203A3C] shrink-0"></i><span>ไฟล์ Excel (.xlsx)</span>
                   </button>
+                  <div class="my-1 border-t border-line/60"></div>
+                  <button type="button" onclick="window.ROLE_NURSE.closeExportMenus();window.ROLE_NURSE.syncPathogenPreEntryFromCases();" class="w-full px-3.5 py-2.5 text-left font-semibold text-muted hover:bg-[#F2F7FD] flex items-center gap-2.5">
+                    <i data-lucide="refresh-cw" class="w-4 h-4 shrink-0"></i><span>ซิงก์แยกเคสรับเข้าเดิม</span>
+                  </button>
                 </div>
               ` : ''}
             </div>
@@ -5533,6 +5545,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
             </select>
           </div>
         </section>
+
+        ${this.pathogenStatsScope === 'pre_entry' && an.totalEventsCount === 0 ? `
+          <div class="soft-card p-3.5 bg-amber-50/85 border border-amber-200/80 space-y-2 text-[11.5px] text-amber-950">
+            <p class="leading-snug"><b>หน้าเฝ้าระวังแสดงเฉพาะเคสที่พบเชื้อ/เป็นโรคติดต่อ</b> หากต้องการดูยอดตรวจ ATK รับเข้าทั้งหมด (รวมผลลบ) ให้ดูที่แท็บ <b>สถิติ → รับเข้า รร.</b> หรือกดซิงก์เคสพบเชื้อรับเข้าเดิมด้านล่างค่ะ</p>
+            <div class="flex flex-wrap gap-1.5">
+              <button type="button" onclick="window.ROLE_NURSE.syncPathogenPreEntryFromCases()" class="h-8 px-3 rounded-xl bg-[#203A3C] text-white font-bold text-[11px] active:scale-95 transition">ซิงก์แยกเคสพบเชื้อรับเข้าเดิม</button>
+              <button type="button" onclick="window.ROLE_NURSE.goToStatsEntryAtkTab()" class="h-8 px-3 rounded-xl bg-white text-ink font-bold text-[11px] border border-amber-300/80 active:scale-95 transition">เปิดแท็บ สถิติ → รับเข้า รร.</button>
+            </div>
+          </div>
+        ` : ''}
 
         <!-- การ์ด KPI 3 ช่อง (ยอดโรคเดี่ยว + โรคพบร่วม = ผู้ป่วยจริง 100%) -->
         <div class="grid grid-cols-3 gap-2.5 text-center tnums">
@@ -5656,6 +5678,65 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
     if (an.totalEventsCount > 0 && (this.pathogenEpiMode === 'bar' || !['calendar', 'cluster'].includes(this.pathogenEpiMode))) {
       setTimeout(() => this.renderPathogenEpiChart(an), 40);
     }
+  },
+
+  async syncPathogenPreEntryFromCases() {
+    if (this._syncingPathogenPreEntry) return;
+    const candidates = (this.pathogenLogs || []).filter(r => !r.preEntry && (r.caseId || String(r.id || '').startsWith('case_')));
+    if (!candidates.length) {
+      this.app.toast('ตรวจสอบแล้ว ไม่พบเคสพบเชื้อรับเข้าที่ค้างอยู่ค่ะ', 'info');
+      return;
+    }
+    this._syncingPathogenPreEntry = true;
+    this.app.showSavingPill?.('กำลังตรวจแยกเคสพบเชื้อรับเข้า...');
+    try {
+      const symMaster = this.app.getCfg().symptomsList?.length ? this.app.getCfg().symptomsList : DEFAULT_SYMPTOMS;
+      let updated = 0;
+      const chunk = 12;
+      for (let i = 0; i < candidates.length; i += chunk) {
+        const batch = candidates.slice(i, i + chunk);
+        await Promise.all(batch.map(async (logDoc) => {
+          const cid = logDoc.caseId || (String(logDoc.id || '').startsWith('case_') ? String(logDoc.id).slice(5) : '');
+          if (!cid) return;
+          const cDoc = await FB.getDocOnce(['infirmaryCases', cid]).catch(() => null);
+          if (!cDoc) return;
+          const isEntry = typeof FB.isEntryAtkCase === 'function'
+            ? FB.isEntryAtkCase(cDoc, symMaster)
+            : (() => {
+                const raw = Array.isArray(cDoc.symptoms) ? cDoc.symptoms.join(' ') : String(cDoc.symptoms || '');
+                const low = raw.toLowerCase();
+                return low.includes('รับเข้า') && (low.includes('atk') || low.includes('covid') || low.includes('โควิด'));
+              })();
+          if (isEntry) {
+            await FB.saveDocMerge(['pathogenLogs', logDoc.id], {
+              preEntry: true,
+              source: 'ตรวจพบก่อนเข้า รร. (รับเข้า)'
+            }).catch(() => {});
+            await FB.saveDocMerge(['infirmaryCases', cid], { preEntry: true }).catch(() => {});
+            updated++;
+          }
+        }));
+      }
+      if (updated > 0) {
+        this.app.toast(`แยกเคสพบเชื้อรับเข้าเรียบร้อย (${updated} รายการ)`, 'success');
+      } else {
+        this.app.toast('ไม่มีเคสที่พบเชื้อตอนรับเข้า (ยอดตรวจรับเข้าทั้งหมดรวมผลลบดูที่แท็บ สถิติ → รับเข้า รร.)', 'info');
+      }
+    } catch (err) {
+      this.app.toast(`ซิงก์ไม่สำเร็จ: ${err.message}`, 'error');
+    } finally {
+      this._syncingPathogenPreEntry = false;
+      this.app.hideSavingPill?.();
+      this.app.render();
+    }
+  },
+
+  goToStatsEntryAtkTab() {
+    this.tab = 'stats';
+    this.statsSubTab = 'sar';
+    this.statsScope = 'entry_atk';
+    this.loadStatsForCurrentPeriod(false);
+    this.app.render();
   },
 
   clearPathogenAnalyticsFilter(which) {
@@ -5821,11 +5902,10 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
         <div class="space-y-1.5">
           <label class="plp-label">ขอบเขตข้อมูลในรายงาน</label>
           <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
-            ${[['in_school','ใน รร.'],['entry_atk','รับเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
-              <button type="button" onclick="window.ROLE_NURSE.statsScope='${sk}';window.ROLE_NURSE.renderNurseSarWordSheet();" class="h-8 rounded-lg font-bold text-[11px] transition ${this.statsScope===sk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${sl}</button>
+            ${[['in_school','ใน รร.'],['pre_entry','รับเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
+              <button type="button" onclick="window.ROLE_NURSE.pathogenStatsScope='${sk}';window.ROLE_NURSE.renderPathogenWordSheet();" class="h-8 rounded-lg font-bold text-[11px] transition ${this.pathogenStatsScope===sk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${sl}</button>
             `).join('')}
           </div>
-          <p class="text-[11px] text-muted">${esc(this.getStatsScopeMeta().full)}</p>
         </div>
 
         <div class="plp-field">
@@ -8093,6 +8173,16 @@ buildUILikeExportPngHTML({ heading, dateISO, barBg, barText, dot, items, emptyTe
       </div>
 
       <div class="p-4 space-y-3.5 overflow-y-auto flex-1 text-xs">
+        <div class="space-y-1.5">
+          <label class="plp-label">ขอบเขตข้อมูลในรายงาน</label>
+          <div class="bg-[#F2F7FD] p-1 rounded-xl grid grid-cols-3 gap-1">
+            ${[['in_school','ใน รร.'],['entry_atk','รับเข้า รร.'],['all','ทั้งหมด']].map(([sk, sl]) => `
+              <button type="button" onclick="window.ROLE_NURSE.statsScope='${sk}';window.ROLE_NURSE.renderNurseSarWordSheet();" class="h-8 rounded-lg font-bold text-[11px] transition ${this.statsScope===sk ? 'bg-white text-ink shadow-sm' : 'text-muted'}">${sl}</button>
+            `).join('')}
+          </div>
+          <p class="text-[11px] text-muted">${esc(this.getStatsScopeMeta().full)}</p>
+        </div>
+
         <div class="plp-field">
           <label class="plp-label">ชื่อหัวรายงาน</label>
           <input type="text" value="${esc(d.reportTitle)}" oninput="window.ROLE_NURSE._sarWordDraft.reportTitle=this.value;" class="plp-input font-semibold" />

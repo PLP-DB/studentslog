@@ -1,5 +1,5 @@
 /**
- * js/admin-maintenance.js (v4.9.22 — True Full-Replace Custom Reset, Zero-Jump Chips & Year-End Archive)
+ * js/admin-maintenance.js (v4.9.24 — Entry-ATK Pre-Entry Sync in Pathogen Repair + Custom Reset & Year-End Archive)
  * เครื่องมือซ่อมบำรุงและดูแลวงจรข้อมูลสำหรับผู้ดูแลระบบ:
  * - ตรวจสอบและซ่อมแซมข้อมูลโรคติดต่อทั้ง 3 แหล่ง (infirmaryCases ↔ pathogenLogs ↔ ชีต PathogenLogs)
  * - เครื่องมือรีเซตข้อมูลรายวันแบบคัสตอม (Custom Reset — ใช้ setDocPath แทน saveDocMerge เพื่อให้ล้าง Map ใน Firestore ได้จริง + รองรับช่วงวัน + จิ้มชิปไม่เด้งขึ้นบน)
@@ -136,11 +136,21 @@ export const AdminMaintenanceMethods = {
       const toBackfillCases = new Map(); // caseId -> { caseId, diseases }
       const finalMap = new Map(); // key = docId in Firestore pathogenLogs
 
+      const isCaseEntryAtk = (caseObj) => {
+        if (!caseObj) return false;
+        if (typeof FB.isEntryAtkCase === 'function') return FB.isEntryAtkCase(caseObj);
+        if (caseObj.preEntry === true) return true;
+        const raw = Array.isArray(caseObj.symptoms) ? caseObj.symptoms.join(' ') : String(caseObj.symptoms || '');
+        const low = raw.toLowerCase();
+        return low.includes('รับเข้า') && (low.includes('atk') || low.includes('covid') || low.includes('โควิด'));
+      };
+
       // 1) เคสจาก infirmaryCases ที่มีโรคติดต่อเป็นแหล่งข้อมูลหลัก
       casesWithDisease.forEach(({ c, diseases }, cid) => {
         const docId = `case_${cid}`;
         const dormId = c.dormId || 'day';
         const dormLabel = c.dormitory || (DORMS.some(dm => dm.id === dormId) ? getDorm(dormId).short : 'ไป-กลับ');
+        const isPre = isCaseEntryAtk(c);
         finalMap.set(docId, {
           docId,
           caseId: cid,
@@ -153,8 +163,8 @@ export const AdminMaintenanceMethods = {
           className: c.className || '-',
           diseases,
           pathogen: diseases.join(', '),
-          preEntry: false,
-          source: 'เรือนพยาบาล',
+          preEntry: isPre,
+          source: isPre ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : 'เรือนพยาบาล',
           updatedBy: c.updatedBy || 'ซ่อมแซมข้อมูลอัตโนมัติ'
         });
       });
@@ -194,8 +204,8 @@ export const AdminMaintenanceMethods = {
                   className: exCase.className || l.className || '-',
                   diseases: dis,
                   pathogen: dis.join(', '),
-                  preEntry: false,
-                  source: l.source || 'เรือนพยาบาล',
+                  preEntry: Boolean(l.preEntry || isCaseEntryAtk(exCase)),
+                  source: (l.preEntry || isCaseEntryAtk(exCase)) ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : (l.source || 'เรือนพยาบาล'),
                   updatedBy: l.updatedBy || 'เชื่อมเคสเก่าอัตโนมัติ'
                 });
               }
@@ -234,8 +244,8 @@ export const AdminMaintenanceMethods = {
               className: matchedCase.className || l.className || '-',
               diseases: dis,
               pathogen: dis.join(', '),
-              preEntry: false,
-              source: l.source || 'เรือนพยาบาล',
+              preEntry: Boolean(l.preEntry || isCaseEntryAtk(matchedCase)),
+              source: (l.preEntry || isCaseEntryAtk(matchedCase)) ? 'ตรวจพบก่อนเข้า รร. (รับเข้า)' : (l.source || 'เรือนพยาบาล'),
               updatedBy: l.updatedBy || 'เชื่อมเคสเก่าอัตโนมัติ'
             });
           }
@@ -323,7 +333,7 @@ export const AdminMaintenanceMethods = {
         const cur = fsById.get(rec.docId);
         const curDis = cur ? this.extractDiseasesFromCaseAdmin(cur).slice().sort().join('|') : '';
         const nextDis = rec.diseases.slice().sort().join('|');
-        if (!cur || curDis !== nextDis || String(cur.date || '').slice(0, 10) !== rec.date || String(cur.caseId || '') !== String(rec.caseId || '')) {
+        if (!cur || curDis !== nextDis || String(cur.date || '').slice(0, 10) !== rec.date || String(cur.caseId || '') !== String(rec.caseId || '') || Boolean(cur.preEntry) !== Boolean(rec.preEntry)) {
           toUpsertFs.push(rec);
         }
       });
